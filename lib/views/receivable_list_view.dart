@@ -1,3 +1,7 @@
+import 'dart:typed_data';
+import 'package:image_picker/image_picker.dart';
+import 'package:file_picker/file_picker.dart';
+import '../services/firebase_service.dart';
 import '../widgets/receivable_payment_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -1901,6 +1905,24 @@ class _ReceivableListViewState extends State<ReceivableListView> {
                                                     ),
                                                   ),
                                                 ),
+                                              ] else ...[
+                                                const SizedBox(width: 6),
+                                                Tooltip(
+                                                  message: 'Unggah / Tambah Bukti Transfer',
+                                                  child: InkWell(
+                                                    onTap: () => _showAttachReceiptDialog(context, item),
+                                                    borderRadius: BorderRadius.circular(6),
+                                                    child: Container(
+                                                      padding: const EdgeInsets.all(5),
+                                                      decoration: BoxDecoration(
+                                                        color: const Color(0xFF1E293B),
+                                                        borderRadius: BorderRadius.circular(6),
+                                                        border: Border.all(color: const Color(0xFF64748B).withOpacity(0.7)),
+                                                      ),
+                                                      child: const Icon(Icons.add_a_photo_outlined, color: Color(0xFF94A3B8), size: 14),
+                                                    ),
+                                                  ),
+                                                ),
                                               ],
                                             ],
                                           ),
@@ -1919,6 +1941,8 @@ class _ReceivableListViewState extends State<ReceivableListView> {
                                                       customerId: group.customerId,
                                                       depositBalance: group.depositBalance,
                                                     );
+                                                  } else if (value == 'attach_receipt') {
+                                                    _showAttachReceiptDialog(context, item);
                                                   } else if (value == 'edit') {
                                                     _showAddEditPiutangDialog(item);
                                                   } else if (value == 'delete') {
@@ -1933,6 +1957,16 @@ class _ReceivableListViewState extends State<ReceivableListView> {
                                                         Icon(Icons.payment_rounded, color: Colors.greenAccent, size: 18),
                                                         SizedBox(width: 8),
                                                         Text('Catat Pembayaran', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                  PopupMenuItem(
+                                                    value: 'attach_receipt',
+                                                    child: Row(
+                                                      children: const [
+                                                        Icon(Icons.add_a_photo_rounded, color: Color(0xFF38BDF8), size: 18),
+                                                        SizedBox(width: 8),
+                                                        Text('Unggah / Ganti Bukti Transfer', style: TextStyle(color: Colors.white, fontSize: 13)),
                                                       ],
                                                     ),
                                                   ),
@@ -2401,6 +2435,263 @@ class _ReceivableListViewState extends State<ReceivableListView> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  void _showAttachReceiptDialog(BuildContext context, Receivable item) {
+    Uint8List? selectedImageBytes;
+    String? selectedFileName;
+    bool isUploading = false;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) {
+          final currencyFormatter = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
+
+          return AlertDialog(
+            backgroundColor: const Color(0xFF1E293B),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            title: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF38BDF8).withOpacity(0.15),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(Icons.add_a_photo_rounded, color: Color(0xFF38BDF8), size: 22),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Lampirkan Bukti Transfer #${item.noInvoice}',
+                        style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
+                      Text(
+                        '${item.toko} - Nominal: ${currencyFormatter.format(item.effectiveNominal)}',
+                        style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: 480,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0F172A),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFF334155)),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            item.isLunas ? Icons.check_circle_rounded : Icons.info_outline_rounded,
+                            color: item.isLunas ? Colors.greenAccent : Colors.orangeAccent,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              item.isLunas
+                                  ? 'Faktur ini sudah berstatus LUNAS. Anda dapat melampirkan foto bukti transfer arsip.'
+                                  : 'Faktur belum lunas (Sisa: ${currencyFormatter.format(item.remainingAmount)}). Foto akan tersimpan sebagai bukti transfer arsip.',
+                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    const Text('Pilih Foto Bukti Transfer:', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 8),
+
+                    if (selectedImageBytes != null) ...[
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0F172A),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: Colors.tealAccent.withOpacity(0.5)),
+                        ),
+                        child: Column(
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(maxHeight: 220),
+                                child: Image.memory(
+                                  selectedImageBytes!,
+                                  width: double.infinity,
+                                  fit: BoxFit.contain,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    selectedFileName ?? 'bukti_transfer.jpg',
+                                    style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                TextButton.icon(
+                                  style: TextButton.styleFrom(foregroundColor: Colors.redAccent),
+                                  onPressed: () {
+                                    setDlgState(() {
+                                      selectedImageBytes = null;
+                                      selectedFileName = null;
+                                    });
+                                  },
+                                  icon: const Icon(Icons.delete_outline_rounded, size: 16),
+                                  label: const Text('Ganti Foto', style: TextStyle(fontSize: 12)),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ] else ...[
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xFF38BDF8),
+                                side: BorderSide(color: const Color(0xFF38BDF8).withOpacity(0.4)),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                padding: const EdgeInsets.symmetric(vertical: 12),
+                              ),
+                              icon: const Icon(Icons.camera_alt_rounded, size: 18),
+                              label: const Text('Kamera', style: TextStyle(fontSize: 13)),
+                              onPressed: () async {
+                                final picker = ImagePicker();
+                                final photo = await picker.pickImage(source: ImageSource.camera, imageQuality: 85);
+                                if (photo != null) {
+                                  final bytes = await photo.readAsBytes();
+                                  setDlgState(() {
+                                    selectedImageBytes = bytes;
+                                    selectedFileName = photo.name;
+                                  });
+                                }
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xFF38BDF8),
+                                side: BorderSide(color: const Color(0xFF38BDF8).withOpacity(0.4)),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                padding: const EdgeInsets.symmetric(vertical: 12),
+                              ),
+                              icon: const Icon(Icons.photo_library_rounded, size: 18),
+                              label: const Text('Pilih File / Galeri', style: TextStyle(fontSize: 13)),
+                              onPressed: () async {
+                                final result = await FilePicker.platform.pickFiles(
+                                  type: FileType.custom,
+                                  allowedExtensions: ['jpg', 'jpeg', 'png', 'webp'],
+                                  withData: true,
+                                );
+                                if (result != null && result.files.single.bytes != null) {
+                                  setDlgState(() {
+                                    selectedImageBytes = result.files.single.bytes;
+                                    selectedFileName = result.files.single.name;
+                                  });
+                                }
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: isUploading ? null : () => Navigator.pop(ctx),
+                child: const Text('Batal', style: TextStyle(color: Color(0xFF94A3B8))),
+              ),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF0284C7),
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                ),
+                icon: isUploading
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    : const Icon(Icons.cloud_upload_rounded, size: 18),
+                label: Text(isUploading ? 'Mengunggah...' : 'Simpan & Tautkan Foto'),
+                onPressed: (selectedImageBytes == null || isUploading)
+                    ? null
+                    : () async {
+                        setDlgState(() => isUploading = true);
+                        try {
+                          final receiptUrl = await FirebaseService().uploadPaymentReceiptImage(
+                            invoiceNo: item.noInvoice,
+                            imageBytes: selectedImageBytes!,
+                          );
+
+                          final provider = Provider.of<ReceivableProvider>(context, listen: false);
+                          final ok = await provider.attachReceiptToReceivable(
+                            receivableId: item.id,
+                            noInvoice: item.noInvoice,
+                            receiptUrl: receiptUrl,
+                          );
+
+                          if (ctx.mounted) Navigator.pop(ctx);
+
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Row(
+                                  children: [
+                                    const Icon(Icons.check_circle_rounded, color: Colors.white, size: 18),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      ok
+                                          ? 'Foto bukti transfer Faktur #${item.noInvoice} berhasil disimpan & diarsipkan!'
+                                          : 'Gagal memperbarui data piutang.',
+                                    ),
+                                  ],
+                                ),
+                                backgroundColor: ok ? const Color(0xFF059669) : Colors.redAccent,
+                              ),
+                            );
+                          }
+                        } catch (err) {
+                          setDlgState(() => isUploading = false);
+                          if (ctx.mounted) {
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                              SnackBar(content: Text('Gagal unggah foto: $err'), backgroundColor: Colors.redAccent),
+                            );
+                          }
+                        }
+                      },
+              ),
+            ],
+          );
+        },
       ),
     );
   }

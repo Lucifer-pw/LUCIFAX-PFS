@@ -180,6 +180,87 @@ class ReceivableProvider with ChangeNotifier {
     }
   }
 
+  /// Menautkan atau memperbarui foto bukti transfer pada faktur piutang
+  Future<bool> attachReceiptToReceivable({
+    required String receivableId,
+    required String noInvoice,
+    required String receiptUrl,
+  }) async {
+    try {
+      final index = _receivables.indexWhere((r) => r.id == receivableId);
+      if (index == -1) return false;
+      final current = _receivables[index];
+
+      List<PaymentRecord> updatedPayments = List<PaymentRecord>.from(current.payments);
+      if (updatedPayments.isNotEmpty) {
+        final last = updatedPayments.last;
+        updatedPayments[updatedPayments.length - 1] = PaymentRecord(
+          id: last.id,
+          amount: last.amount,
+          date: last.date,
+          note: last.note,
+          paymentMethod: last.paymentMethod,
+          receiptUrl: receiptUrl,
+          createdAt: last.createdAt,
+        );
+      } else {
+        updatedPayments.add(PaymentRecord(
+          id: 'pay_receipt_${DateTime.now().millisecondsSinceEpoch}',
+          amount: current.effectivePaidAmount > 0 ? current.effectivePaidAmount : current.effectiveNominal,
+          date: current.tglKirim ?? DateTime.now(),
+          note: 'Lampiran Bukti Transfer Susulan',
+          paymentMethod: 'Transfer',
+          receiptUrl: receiptUrl,
+          createdAt: DateTime.now(),
+        ));
+      }
+
+      await _db.collection('receivables').doc(receivableId).update({
+        'latestReceiptUrl': receiptUrl,
+        'transferReceiptUrl': receiptUrl,
+        'payments': updatedPayments.map((p) => p.toMap()).toList(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+
+      _receivables[index] = current.copyWith(
+        payments: updatedPayments,
+        directReceiptUrl: receiptUrl,
+      );
+
+      // Sinkronisasi ke koleksi transactions
+      final invClean = noInvoice.replaceAll('#', '').trim();
+      try {
+        final trDoc = await _db.collection('transactions').doc(invClean).get();
+        if (trDoc.exists) {
+          await trDoc.reference.update({
+            'transferReceiptUrl': receiptUrl,
+            'receiptUrl': receiptUrl,
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+        } else {
+          final trSnap = await _db.collection('transactions').where('invoiceNo', isEqualTo: invClean).limit(1).get();
+          if (trSnap.docs.isNotEmpty) {
+            await trSnap.docs.first.reference.update({
+              'transferReceiptUrl': receiptUrl,
+              'receiptUrl': receiptUrl,
+              'updatedAt': FieldValue.serverTimestamp(),
+            });
+          }
+        }
+      } catch (txErr) {
+        debugPrint('Sync receipt to transactions notice: $txErr');
+      }
+
+      notifyListeners();
+      return true;
+    } catch (e) {
+      _error = e.toString();
+      debugPrint("Error attachReceiptToReceivable: $e");
+      notifyListeners();
+      return false;
+    }
+  }
+
   Future<bool> deletePaymentRecord({
     required String receivableId,
     required String noInvoice,

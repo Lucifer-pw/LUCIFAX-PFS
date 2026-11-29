@@ -24,7 +24,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.338'; // v3.3.338 - Pola baru slip fisik teller BCA (Setoran Tunai), rekonstruksi nominal juta, pemisahan no HP dari berita, dan toleransi setoran kasir
+const GATEWAY_VERSION = '3.3.339'; // v3.3.339 - Fitur scanning bukti transfer manual admin & add bukti transfer faktur lunas
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
@@ -181,6 +181,20 @@ function getDeviceDetails() {
     fullModelName = os.hostname() || process.platform;
   }
 
+  let localIp = '127.0.0.1';
+  try {
+    const interfaces = os.networkInterfaces();
+    for (const name of Object.keys(interfaces)) {
+      for (const iface of interfaces[name]) {
+        if (iface.family === 'IPv4' && !iface.internal) {
+          localIp = iface.address;
+          break;
+        }
+      }
+      if (localIp !== '127.0.0.1') break;
+    }
+  } catch (_) {}
+
   return {
     gatewayVersion: GATEWAY_VERSION,
     brand: brand ? brand.toUpperCase() : (isWindows ? 'PC/Laptop' : 'Android'),
@@ -190,6 +204,7 @@ function getDeviceDetails() {
     ramInfo: `${freeRamGb} GB free / ${totalRamGb} GB`,
     batteryInfo: battery ? `${battery}${batteryStatus ? ` (${batteryStatus})` : ''}` : null,
     hostname: os.hostname() || '',
+    localIp: localIp,
     platform: process.platform,
     nodeVersion: process.version
   };
@@ -2524,6 +2539,61 @@ app.post('/api/simulate-chat', async (req, res) => {
   recentChats.unshift({ ...payload, receivedAt: new Date() });
   res.json({ success: true, docId, message: 'Simulasi pesan berhasil disimpan ke Firestore!' });
 });
+
+// Endpoint Scanning Bukti Transfer via AI OCR (Dipanggil oleh Web / Mobile Admin)
+app.post('/api/scan-receipt', async (req, res) => {
+  try {
+    const { imageBase64, imageBuffer } = req.body;
+    let buf = null;
+    if (imageBase64) {
+      const cleanBase64 = imageBase64.replace(/^data:image\/\w+;base64,/, '');
+      buf = Buffer.from(cleanBase64, 'base64');
+    } else if (imageBuffer) {
+      buf = Buffer.from(imageBuffer);
+    }
+    if (!buf || buf.length === 0) {
+      return res.status(400).json({ success: false, error: 'Tidak ada data gambar untuk di-scan' });
+    }
+
+    console.log(`[API SCAN RECEIPT] 🔍 Menerima permintaan scan struk (${Math.round(buf.length / 1024)} KB)...`);
+    const ocrRes = await ocrEngine.recognizeImage(buf);
+    const ocrText = (ocrRes?.text || '').trim();
+    const bankResult = bankSlipParser.parseBankReceipt(ocrText);
+
+    console.log(`[API SCAN RECEIPT] ✅ Berhasil scan: Bank ${bankResult.bank || 'Unknown'} | Rp ${(bankResult.amount || 0).toLocaleString('id-ID')} | Ref: ${bankResult.refNumber || '-'}`);
+
+    return res.json({
+      success: true,
+      rawOcrText: ocrText,
+      ...bankResult
+    });
+  } catch (err) {
+    console.error('[API SCAN RECEIPT ERROR]:', err.message);
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Listener antrean OCR dari Firestore (untuk web client yang mengakses dari jaringan luar)
+try {
+  if (firebaseAdapter && typeof firebaseAdapter.listenToOcrRequests === 'function') {
+    firebaseAdapter.listenToOcrRequests(async (data) => {
+      const { imageBase64 } = data || {};
+      if (!imageBase64) throw new Error('Tidak ada imageBase64');
+      const cleanBase64 = imageBase64.replace(/^data:image\/\w+;base64,/, '');
+      const buf = Buffer.from(cleanBase64, 'base64');
+      const ocrRes = await ocrEngine.recognizeImage(buf);
+      const ocrText = (ocrRes?.text || '').trim();
+      const bankResult = bankSlipParser.parseBankReceipt(ocrText);
+      return {
+        rawOcrText: ocrText,
+        ...bankResult
+      };
+    });
+    console.log('[OCR QUEUE] 👂 Mendengarkan antrean ocr_requests dari Firestore untuk Web Admin.');
+  }
+} catch (e) {
+  console.warn('[OCR QUEUE NOTICE]:', e.message);
+}
 
 // HTML Dashboard
 app.get('/', (req, res) => {

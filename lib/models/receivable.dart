@@ -72,6 +72,7 @@ class Receivable {
   final double returnAmount;
   final double paidAmount;
   final List<PaymentRecord> payments;
+  final String? directReceiptUrl;
 
   Receivable({
     required this.id,
@@ -88,6 +89,7 @@ class Receivable {
     this.returnAmount = 0.0,
     this.paidAmount = 0.0,
     this.payments = const [],
+    this.directReceiptUrl,
   });
 
   double get effectiveNominal => (nominal - returnAmount).clamp(0.0, double.infinity);
@@ -102,6 +104,9 @@ class Receivable {
       if (p.receiptUrl != null && p.receiptUrl!.isNotEmpty) {
         return p.receiptUrl;
       }
+    }
+    if (directReceiptUrl != null && directReceiptUrl!.isNotEmpty) {
+      return directReceiptUrl;
     }
     return null;
   }
@@ -145,6 +150,8 @@ class Receivable {
       parsedPaidAmount = paymentsList.fold(0.0, (acc, p) => acc + p.amount);
     }
 
+    final directReceipt = (data['latestReceiptUrl'] ?? data['transferReceiptUrl'] ?? data['receiptUrl'])?.toString();
+
     return Receivable(
       id: doc.id,
       toko: data['toko'] ?? '',
@@ -160,6 +167,7 @@ class Receivable {
       returnAmount: (data['returnAmount'] is num) ? (data['returnAmount'] as num).toDouble() : 0.0,
       paidAmount: parsedPaidAmount,
       payments: paymentsList,
+      directReceiptUrl: directReceipt,
     );
   }
 
@@ -196,6 +204,7 @@ class Receivable {
     double? returnAmount,
     double? paidAmount,
     List<PaymentRecord>? payments,
+    String? directReceiptUrl,
   }) {
     return Receivable(
       id: id ?? this.id,
@@ -212,6 +221,7 @@ class Receivable {
       returnAmount: returnAmount ?? this.returnAmount,
       paidAmount: paidAmount ?? this.paidAmount,
       payments: payments ?? this.payments,
+      directReceiptUrl: directReceiptUrl ?? this.directReceiptUrl,
     );
   }
 }

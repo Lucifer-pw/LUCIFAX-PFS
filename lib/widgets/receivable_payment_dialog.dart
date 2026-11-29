@@ -8,6 +8,8 @@ import '../models/receivable.dart';
 import '../providers/receivable_provider.dart';
 import '../providers/customer_provider.dart';
 import '../services/firebase_service.dart';
+import '../services/bank_receipt_scanner_service.dart';
+import '../services/bank_slip_parser.dart';
 
 Future<void> showReceivablePaymentDialog(
   BuildContext context, {
@@ -27,6 +29,38 @@ Future<void> showReceivablePaymentDialog(
   Uint8List? selectedReceiptBytes;
   String? selectedReceiptFileName;
   bool isUploadingReceipt = false;
+  bool isScanningReceipt = false;
+  ParsedBankReceipt? scannedReceipt;
+
+  Future<void> doScanReceipt(Uint8List bytes, StateSetter setDlgState) async {
+    setDlgState(() => isScanningReceipt = true);
+    try {
+      final parsed = await BankReceiptScannerService.scanReceipt(bytes);
+      if (parsed != null && (parsed.isBankSlip || parsed.amount > 0)) {
+        scannedReceipt = parsed;
+        if (parsed.date != null) {
+          chosenDate = parsed.date!;
+        }
+        if (parsed.mappedPaymentMethod.isNotEmpty) {
+          selectedMethod = parsed.mappedPaymentMethod;
+        }
+        if (parsed.amount > 0) {
+          amountController.text = parsed.amount.toStringAsFixed(0);
+        }
+        final noteParts = <String>[];
+        if (parsed.refNumber.isNotEmpty) noteParts.add('Ref: ${parsed.refNumber}');
+        if (parsed.sender.isNotEmpty) noteParts.add('Penyetor: ${parsed.sender}');
+        if (parsed.berita.isNotEmpty) noteParts.add('Berita: ${parsed.berita}');
+        if (noteParts.isNotEmpty) {
+          noteController.text = noteParts.join(' | ');
+        }
+      }
+    } catch (e) {
+      debugPrint('Scan error: $e');
+    } finally {
+      setDlgState(() => isScanningReceipt = false);
+    }
+  }
 
   if (item.remainingAmount > 0) {
     amountController.text = item.remainingAmount.toStringAsFixed(0);
@@ -418,13 +452,13 @@ Future<void> showReceivablePaymentDialog(
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                   const SizedBox(height: 3),
-                                  const Row(
+                                  Row(
                                     children: [
-                                      Icon(Icons.check_circle_rounded, color: Colors.tealAccent, size: 14),
-                                      SizedBox(width: 4),
+                                      const Icon(Icons.check_circle_rounded, color: Colors.tealAccent, size: 14),
+                                      const SizedBox(width: 4),
                                       Text(
-                                        'Foto siap diarsipkan',
-                                        style: TextStyle(color: Colors.tealAccent, fontSize: 11),
+                                        scannedReceipt != null ? 'Data struk terbaca AI' : 'Foto siap diarsipkan',
+                                        style: const TextStyle(color: Colors.tealAccent, fontSize: 11),
                                       ),
                                     ],
                                   ),
@@ -434,6 +468,94 @@ Future<void> showReceivablePaymentDialog(
                           ],
                         ),
                       ),
+                      if (isScanningReceipt) ...[
+                        Container(
+                          margin: const EdgeInsets.only(top: 8),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0369A1).withOpacity(0.15),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.4)),
+                          ),
+                          child: const Row(
+                            children: [
+                              SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF38BDF8))),
+                              SizedBox(width: 8),
+                              Expanded(
+                                child: Text('🔍 Sedang memindai struk dengan AI Vision (Auto-Fill)...', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11)),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ] else if (scannedReceipt != null) ...[
+                        Container(
+                          margin: const EdgeInsets.only(top: 8),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF065F46).withOpacity(0.2),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: Colors.greenAccent.withOpacity(0.5)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  const Row(
+                                    children: [
+                                      Icon(Icons.auto_awesome, color: Colors.greenAccent, size: 14),
+                                      SizedBox(width: 6),
+                                      Text('Terisi Otomatis via AI Vision', style: TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold, fontSize: 11)),
+                                    ],
+                                  ),
+                                  InkWell(
+                                    onTap: () {
+                                      if (selectedReceiptBytes != null) {
+                                        doScanReceipt(selectedReceiptBytes!, setDlgState);
+                                      }
+                                    },
+                                    child: const Text('Scan Ulang', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11, decoration: TextDecoration.underline)),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Bank: ${scannedReceipt!.bank.isNotEmpty ? scannedReceipt!.bank : "-"} | Nominal: ${currencyFormatter.format(scannedReceipt!.amount)} | Tgl: ${scannedReceipt!.rawDate.isNotEmpty ? scannedReceipt!.rawDate : dateFormatter.format(chosenDate)}',
+                                style: const TextStyle(color: Colors.white, fontSize: 11),
+                              ),
+                              if (scannedReceipt!.refNumber.isNotEmpty || scannedReceipt!.sender.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: Text(
+                                    '${scannedReceipt!.refNumber.isNotEmpty ? "Ref: ${scannedReceipt!.refNumber} " : ""}${scannedReceipt!.sender.isNotEmpty ? "• Penyetor: ${scannedReceipt!.sender}" : ""}',
+                                    style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 10.5),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ] else ...[
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xFF38BDF8),
+                                side: BorderSide(color: const Color(0xFF38BDF8).withOpacity(0.4)),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                padding: const EdgeInsets.symmetric(vertical: 8),
+                              ),
+                              icon: const Icon(Icons.auto_awesome, size: 14),
+                              label: const Text('✨ Pindai Struk dengan AI Vision (Auto-Fill Form)', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
+                              onPressed: () => doScanReceipt(selectedReceiptBytes!, setDlgState),
+                            ),
+                          ),
+                        ),
+                      ],
                     ] else ...[
                       Row(
                         children: [
@@ -449,13 +571,14 @@ Future<void> showReceivablePaymentDialog(
                               label: const Text('Kamera', style: TextStyle(fontSize: 12)),
                               onPressed: () async {
                                 final picker = ImagePicker();
-                                final photo = await picker.pickImage(source: ImageSource.camera, imageQuality: 80);
+                                final photo = await picker.pickImage(source: ImageSource.camera, imageQuality: 85);
                                 if (photo != null) {
                                   final bytes = await photo.readAsBytes();
                                   setDlgState(() {
                                     selectedReceiptBytes = bytes;
                                     selectedReceiptFileName = photo.name;
                                   });
+                                  doScanReceipt(bytes, setDlgState);
                                 }
                               },
                             ),
@@ -474,13 +597,14 @@ Future<void> showReceivablePaymentDialog(
                               onPressed: () async {
                                 try {
                                   final picker = ImagePicker();
-                                  final photo = await picker.pickImage(source: ImageSource.gallery, imageQuality: 80);
+                                  final photo = await picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
                                   if (photo != null) {
                                     final bytes = await photo.readAsBytes();
                                     setDlgState(() {
                                       selectedReceiptBytes = bytes;
                                       selectedReceiptFileName = photo.name;
                                     });
+                                    doScanReceipt(bytes, setDlgState);
                                     return;
                                   }
                                 } catch (_) {}
@@ -488,7 +612,7 @@ Future<void> showReceivablePaymentDialog(
                                 try {
                                   final result = await FilePicker.platform.pickFiles(
                                     type: FileType.custom,
-                                    allowedExtensions: ['jpg', 'jpeg', 'png', 'webp', 'pdf'],
+                                    allowedExtensions: ['jpg', 'jpeg', 'png', 'webp'],
                                     withData: true,
                                   );
                                   if (result != null && result.files.isNotEmpty) {
@@ -498,6 +622,7 @@ Future<void> showReceivablePaymentDialog(
                                         selectedReceiptBytes = f.bytes;
                                         selectedReceiptFileName = f.name;
                                       });
+                                      doScanReceipt(f.bytes!, setDlgState);
                                     }
                                   }
                                 } catch (e) {

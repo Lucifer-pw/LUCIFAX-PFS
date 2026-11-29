@@ -275,6 +275,54 @@ class FirebaseAdapter {
     }
   }
 
+  listenToOcrRequests(processor) {
+    if (this.mode === 'admin') {
+      try {
+        this.db.collection('ocr_requests').where('status', '==', 'pending').limit(5).onSnapshot(snap => {
+          if (!snap || snap.empty) return;
+          snap.docChanges().forEach(async change => {
+            if (change.type === 'added') {
+              const doc = change.doc;
+              const data = doc.data();
+              try {
+                await doc.ref.update({ status: 'processing', pickedAt: new Date() });
+                const result = await processor(data);
+                await doc.ref.update({ status: 'completed', result, completedAt: new Date() });
+              } catch (err) {
+                await doc.ref.update({ status: 'error', error: err.message });
+              }
+            }
+          });
+        });
+      } catch (err) {
+        console.warn('[FIREBASE] listenToOcrRequests admin warning:', err.message);
+      }
+    } else if (this.mode === 'client') {
+      try {
+        const { collection, query, where, limit, onSnapshot, updateDoc, doc } = this.clientSdk;
+        const q = query(collection(this.clientDb, 'ocr_requests'), where('status', '==', 'pending'), limit(5));
+        onSnapshot(q, snap => {
+          if (!snap || snap.empty) return;
+          snap.docChanges().forEach(async change => {
+            if (change.type === 'added') {
+              const d = change.doc;
+              const data = d.data();
+              try {
+                await updateDoc(doc(this.clientDb, 'ocr_requests', d.id), { status: 'processing', pickedAt: new Date() });
+                const result = await processor(data);
+                await updateDoc(doc(this.clientDb, 'ocr_requests', d.id), { status: 'completed', result, completedAt: new Date() });
+              } catch (err) {
+                await updateDoc(doc(this.clientDb, 'ocr_requests', d.id), { status: 'error', error: err.message });
+              }
+            }
+          });
+        });
+      } catch (err) {
+        console.warn('[FIREBASE] listenToOcrRequests client warning:', err.message);
+      }
+    }
+  }
+
   async saveIncomingChat(chatData) {
     await this.ensureAuthenticated();
     const payload = {
