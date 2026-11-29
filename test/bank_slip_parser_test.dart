@@ -86,5 +86,28 @@ Jumlah : Rp 3.781.759
       expect(parsedDash.amount, 3781759.0);
       expect(parsedDash.date, DateTime(2026, 10, 1));
     });
+
+    test('SeaBank to BCA (Wimbo Wiek Kustanto Rp 32.801.970)', () {
+      const ocrSeaBank = '''
+SeaBank
+Bukti Transaksi
+Rp 32.801.970
+Dari Wimbo Wiek Kustanto (SeaBank)
+Ke Putra Fiva Sejahtera Pt (BCA)
+Jumlah Transfer Rp 32.801.970
+Biaya Transfer Rp 2.500 GRATIS
+Jumlah Total Rp 32.801.970
+No. Transaksi 2026100643509602757971914
+Metode Transaksi BI-FAST
+Waktu Transaksi 06 Okt 2026, 10:35
+''';
+      final parsed = BankSlipParser.parse(ocrSeaBank);
+      expect(parsed.isBankSlip, isTrue);
+      expect(parsed.amount, 32801970.0);
+      expect(parsed.bank, 'BCA');
+      expect(parsed.mappedPaymentMethod, 'Transfer BCA');
+      expect(parsed.date, DateTime(2026, 10, 6));
+      expect(parsed.refNumber, '2026100643509602757971914');
+    });
   });
 }

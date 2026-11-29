@@ -1272,5 +1272,42 @@ Status : Dalam Proses
   console.log(`  ✓ 23B PASSED: Chat teks mutasi Bu Silvi berhasil terdeteksi sebagai TRANSFER_SLIP!`);
   console.log('✅ Test 23 PASSED: Deteksi Mutasi Rekening Koran & Ekstraksi ESL ZULIANA Terverifikasi 100%!');
 
+  // --- Test 24: Ekstraksi Struk SeaBank BI-FAST (Wimbo Wiek Kustanto) & Teller BCA ---
+  console.log('\n--- Test 24: Ekstraksi Struk SeaBank BI-FAST & Teller BCA ---');
+  const sampleSeaBank = `SeaBank
+Bukti Transaksi
+Rp 32.801.970
+Dari Wimbo Wiek Kustanto (SeaBank: *******7538)
+Ke Putra Fiva Sejahtera Pt (BCA: ******9099)
+Jumlah Transfer Rp 32.801.970
+Biaya Transfer Rp 2.500 GRATIS
+Jumlah Total Rp 32.801.970
+No. Transaksi 2026100643509602757971914
+Metode Transaksi BI-FAST
+Waktu Pemrosesan Realtime
+Waktu Transaksi 06 Okt 2026, 10:35`;
+  const resSeaBank = parseBankReceipt(sampleSeaBank);
+  assert.strictEqual(resSeaBank.isBankSlip, true, 'SeaBank slip harus terdeteksi');
+  assert.strictEqual(resSeaBank.amount, 32801970, 'Nominal SeaBank harus tepat Rp 32.801.970 (bukan 33 atau 32.801)');
+  assert.strictEqual(resSeaBank.bank, 'BCA', 'Bank tujuan harus BCA');
+  assert.strictEqual(resSeaBank.refNumber, '2026100643509602757971914', 'No referensi SeaBank harus cocok');
+  assert.strictEqual(resSeaBank.rawDate, '06 Okt 2026', 'Tanggal harus 06 Okt 2026');
+  console.log(`  ✓ 24A PASSED: Struk SeaBank Rp ${resSeaBank.amount.toLocaleString('id-ID')} berhasil diekstrak tanpa rounding bug!`);
+
+  const sampleTeller = `Cabang 26/11/2026 Purbalingga
+Transaksi SETORAN TUNAI
+Rekening 306039099 PUTRA FIVA SEJAHTERA
+Nama Pengirim PUTRA VA SEJA
+an N @ina) Rp 74,844
+be, 4.844, 962.00 rR
+Nama Penyetor HANA MAKMUR
+No Rek/No ID Penyetor 979022222
+FS N. Refara MLT9772846`;
+  const resTeller = parseBankReceipt(sampleTeller);
+  assert.strictEqual(resTeller.isBankSlip, true, 'Teller slip harus terdeteksi');
+  assert.strictEqual(resTeller.amount, 74844962, 'Nominal teller harus tepat Rp 74.844.962');
+  console.log(`  ✓ 24B PASSED: Struk Teller BCA Rp ${resTeller.amount.toLocaleString('id-ID')} berhasil diekstrak!`);
+  console.log('✅ Test 24 PASSED: Ekstraksi SeaBank & Teller BCA Terverifikasi 100%!');
+
   console.log('\n🎉 SEMUA PENGUJIAN UNIT WavisInteractiveEngine LULUS 100%! 🚀');
 })();

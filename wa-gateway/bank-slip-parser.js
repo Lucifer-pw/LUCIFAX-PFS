@@ -220,8 +220,7 @@ function parseBankReceipt(rawText) {
   // Pola 0: Khusus Slip Cetakan Teller BCA / Bank (Format koma ribuan ganda e.g. "74,844,962.00" atau "74.844.962,00")
   const fullTellerMatch = clean.match(/\b([0-9]{1,3}(?:[.,][0-9]{3}){2}(?:[.,][0-9]{2})?)\b/);
   if (fullTellerMatch) {
-    const s = fullTellerMatch[1].replace(/,/g, '');
-    const p = parseFloat(s);
+    const p = parseCurrencyString(fullTellerMatch[1]);
     if (p > 0) amount = p;
   }
 
