@@ -45,7 +45,16 @@ Future<void> showReceivablePaymentDialog(
           selectedMethod = parsed.mappedPaymentMethod;
         }
         if (parsed.amount > 0) {
-          amountController.text = parsed.amount.toStringAsFixed(0);
+          final rem = item.remainingAmount;
+          if (useDeposit && depositAmountToUse >= rem) {
+            // Tagihan sudah 100% tertutup oleh Saldo Deposit, nominal pembayaran baru tetap 0
+            amountController.text = '0';
+          } else if (useDeposit) {
+            final leftover = rem - depositAmountToUse;
+            amountController.text = leftover > 0 ? leftover.toStringAsFixed(0) : '0';
+          } else {
+            amountController.text = parsed.amount.toStringAsFixed(0);
+          }
         }
         final noteParts = <String>[];
         if (parsed.refNumber.isNotEmpty) noteParts.add('Ref: ${parsed.refNumber}');
