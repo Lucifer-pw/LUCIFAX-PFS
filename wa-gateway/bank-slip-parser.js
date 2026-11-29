@@ -584,9 +584,10 @@ function parseBankReceipt(rawText) {
   // Extract Date
   let rawDate = '';
   const dateMatch =
-    clean.match(/(?:Tanggal|Tanggal Efektif|Tgl)\s*[:=]?\s*([0-9]{1,2}[\/\-\s][0-9A-Za-z]{2,8}[\/\-\s][0-9]{2,4})/i) ||
-    clean.match(/(\d{1,2}\s+[A-Za-z]{3}\s+\d{4})/i) ||
-    clean.match(/(\d{1,2}\/\d{1,2}\/\d{2,4})/);
+    clean.match(/(?:Tanggal|Tanggal Efektif|Tgl|Waktu|Date)\s*[:=]?\s*([0-9]{1,2}[\/\.\-\s][0-9A-Za-z]{2,8}[\/\.\-\s][0-9]{2,4})/i) ||
+    clean.match(/(\d{1,2}\s+[A-Za-z]{3,9}\s+\d{2,4})/i) ||
+    clean.match(/\b(\d{1,2}[\/\.\-]\d{1,2}[\/\.\-]\d{2,4})\b/) ||
+    clean.match(/\b(\d{4}[\/\.\-]\d{1,2}[\/\.\-]\d{1,2})\b/);
   if (dateMatch) {
     rawDate = dateMatch[1].trim();
   }

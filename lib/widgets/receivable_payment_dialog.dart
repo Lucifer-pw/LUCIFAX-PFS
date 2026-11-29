@@ -36,12 +36,12 @@ Future<void> showReceivablePaymentDialog(
     setDlgState(() => isScanningReceipt = true);
     try {
       final parsed = await BankReceiptScannerService.scanReceipt(bytes);
-      if (parsed != null && (parsed.isBankSlip || parsed.amount > 0)) {
+      if (parsed != null && (parsed.isBankSlip || parsed.amount > 0 || parsed.date != null)) {
         scannedReceipt = parsed;
         if (parsed.date != null) {
           chosenDate = parsed.date!;
         }
-        if (parsed.mappedPaymentMethod.isNotEmpty) {
+        if (parsed.mappedPaymentMethod.isNotEmpty && parsed.mappedPaymentMethod != 'Lainnya') {
           selectedMethod = parsed.mappedPaymentMethod;
         }
         if (parsed.amount > 0) {
@@ -53,6 +53,16 @@ Future<void> showReceivablePaymentDialog(
         if (parsed.berita.isNotEmpty) noteParts.add('Berita: ${parsed.berita}');
         if (noteParts.isNotEmpty) {
           noteController.text = noteParts.join(' | ');
+        }
+      } else {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('⚠️ AI belum mendeteksi teks struk. Silakan atur tanggal & nominal secara manual.'),
+              backgroundColor: Colors.orangeAccent,
+              duration: Duration(seconds: 4),
+            ),
+          );
         }
       }
     } catch (e) {

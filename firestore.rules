@@ -325,6 +325,13 @@ service cloud.firestore {
     }
 
 
+    // 32. OCR_REQUESTS — Antrean Scan Struk AI
+    // ═══════════════════════════════════════════════════
+    match /ocr_requests/{reqId} {
+      allow read, write: if isAuthenticated();
+    }
+
+
     // ═══════════════════════════════════════════════════
     // CATCH-ALL: Blokir collection lain
     // ═══════════════════════════════════════════════════

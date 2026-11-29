@@ -133,17 +133,30 @@ class BankSlipParser {
     final clean = raw.trim();
     if (clean.isEmpty) return null;
 
-    // 1. dd/MM/yyyy atau dd-MM-yyyy
-    final slashMatch = RegExp(r'(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})').firstMatch(clean);
-    if (slashMatch != null) {
-      final day = int.tryParse(slashMatch.group(1)!) ?? 1;
-      final month = int.tryParse(slashMatch.group(2)!) ?? 1;
-      int year = int.tryParse(slashMatch.group(3)!) ?? DateTime.now().year;
+    // 1. dd/MM/yyyy atau dd-MM-yyyy atau dd.MM.yyyy
+    final dmyMatch = RegExp(r'\b(\d{1,2})[\/\.\-](\d{1,2})[\/\.\-](\d{2,4})\b').firstMatch(clean);
+    if (dmyMatch != null) {
+      final day = int.tryParse(dmyMatch.group(1)!) ?? 1;
+      final month = int.tryParse(dmyMatch.group(2)!) ?? 1;
+      int year = int.tryParse(dmyMatch.group(3)!) ?? DateTime.now().year;
       if (year < 100) year += 2000;
-      return DateTime(year, month, day);
+      if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+        return DateTime(year, month, day);
+      }
     }
 
-    // 2. dd MMM yyyy (e.g. 26 Nov 2026 atau 26 November 2026)
+    // 2. yyyy-MM-dd atau yyyy/MM/dd atau yyyy.MM.dd
+    final ymdMatch = RegExp(r'\b(\d{4})[\/\.\-](\d{1,2})[\/\.\-](\d{1,2})\b').firstMatch(clean);
+    if (ymdMatch != null) {
+      final year = int.tryParse(ymdMatch.group(1)!) ?? DateTime.now().year;
+      final month = int.tryParse(ymdMatch.group(2)!) ?? 1;
+      final day = int.tryParse(ymdMatch.group(3)!) ?? 1;
+      if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+        return DateTime(year, month, day);
+      }
+    }
+
+    // 3. dd MMM yyyy (e.g. 26 Nov 2026 atau 01 Oktober 2026)
     final textMatch = RegExp(r'(\d{1,2})\s+([A-Za-z]{3,9})\s+(\d{2,4})').firstMatch(clean);
     if (textMatch != null) {
       final day = int.tryParse(textMatch.group(1)!) ?? 1;
@@ -200,9 +213,15 @@ class BankSlipParser {
     // 2. Deteksi Tanggal
     String rawDate = '';
     DateTime? parsedDate;
-    final dateMatch = RegExp(r'(?:Tanggal|Tanggal Efektif|Tgl|Waktu)\s*[:=]?\s*([0-9]{1,2}[\/\-\s][0-9A-Za-z]{2,8}[\/\-\s][0-9]{2,4})', caseSensitive: false).firstMatch(clean) ??
-        RegExp(r'(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})').firstMatch(clean) ??
-        RegExp(r'(\d{1,2}\s+[A-Za-z]{3}\s+\d{4})').firstMatch(clean);
+    final dateMatch = RegExp(r'(?:Tanggal|Tanggal Efektif|Tgl|Waktu|Date)\s*[:=]?\s*([0-9]{1,2}[\/\.\-\s][0-9A-Za-z]{2,8}[\/\.\-\s][0-9]{2,4})', caseSensitive: false).firstMatch(clean) ??
+        RegExp(r'(\d{1,2}\s+[A-Za-z]{3,9}\s+\d{2,4})').firstMatch(clean) ??
+        RegExp(r'\b(\d{1,2}[\/\.\-]\d{1,2}[\/\.\-]\d{2,4})\b').firstMatch(clean) ??
+        RegExp(r'\b(\d{4}[\/\.\-]\d{1,2}[\/\.\-]\d{1,2})\b').firstMatch(clean);
+
+    if (dateMatch != null) {
+      rawDate = dateMatch.group(1)!.trim();
+      parsedDate = parseDateString(rawDate);
+    }
 
     if (dateMatch != null) {
       rawDate = dateMatch.group(1)!.trim();

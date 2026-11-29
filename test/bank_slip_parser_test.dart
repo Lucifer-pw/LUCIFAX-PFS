@@ -65,5 +65,26 @@ Status : TRANSAKSI BERHASIL
       expect(parsed.amount, 32900000.0);
       expect(parsed.date, DateTime(2026, 11, 24));
     });
+
+    test('Date with dots and dashes (Faktur #625 LG FF: 01.10.2026 or 01-10-2026)', () {
+      const ocrDot = '''
+BCA TRANSFER
+TGL : 01.10.2026
+NOMINAL : RP 3.781.759
+BERITA : LUNAS 625 LG
+''';
+      final parsedDot = BankSlipParser.parse(ocrDot);
+      expect(parsedDot.amount, 3781759.0);
+      expect(parsedDot.date, DateTime(2026, 10, 1));
+
+      const ocrDash = '''
+m-BCA TRANSFER BERHASIL
+Tanggal : 01-10-2026 10:25:00
+Jumlah : Rp 3.781.759
+''';
+      final parsedDash = BankSlipParser.parse(ocrDash);
+      expect(parsedDash.amount, 3781759.0);
+      expect(parsedDash.date, DateTime(2026, 10, 1));
+    });
   });
 }
