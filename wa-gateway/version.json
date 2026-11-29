@@ -1,7 +1,7 @@
 {
-  "gateway": "3.3.340",
+  "gateway": "3.3.341",
   "files": {
-    "server.js": "3.3.340",
+    "server.js": "3.3.341",
     "autonomous-po-processor.js": "3.3.326",
     "wavis-interactive-engine.js": "3.3.326",
     "wavis-pdf-generator.js": "3.3.301",
@@ -14,5 +14,5 @@
     "update.bat": "3.3.310"
   },
   "updatedAt": "2026-11-29",
-  "changelog": "v3.3.340: Perbaikan parser currency nominal desimal dot-separated (SeaBank & format multi-ribuan)."
+  "changelog": "v3.3.341: Multi-receipt support untuk pembayaran cicilan bertahap & upload per cicilan."
 }

@@ -21,6 +21,7 @@ Future<void> showReceivablePaymentDialog(
   final dateFormatter = DateFormat('dd-MM-yyyy');
 
   DateTime chosenDate = DateTime.now();
+  Receivable currentItem = item;
   final amountController = TextEditingController();
   final noteController = TextEditingController();
   String selectedMethod = 'Transfer BCA';
@@ -31,6 +32,188 @@ Future<void> showReceivablePaymentDialog(
   bool isUploadingReceipt = false;
   bool isScanningReceipt = false;
   ParsedBankReceipt? scannedReceipt;
+
+  Future<void> doUploadReceiptForPayment(BuildContext dialogCtx, PaymentRecord p, StateSetter setDlgState) async {
+    final source = await showModalBottomSheet<int>(
+      context: dialogCtx,
+      backgroundColor: const Color(0xFF1E293B),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      builder: (c) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Unggah Bukti Transfer (${currencyFormatter.format(p.amount)})',
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(color: const Color(0xFF0F172A), borderRadius: BorderRadius.circular(8)),
+                  child: const Icon(Icons.camera_alt_rounded, color: Color(0xFF38BDF8), size: 20),
+                ),
+                title: const Text('Ambil dari Kamera', style: TextStyle(color: Colors.white, fontSize: 13)),
+                onTap: () => Navigator.pop(c, 1),
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(color: const Color(0xFF0F172A), borderRadius: BorderRadius.circular(8)),
+                  child: const Icon(Icons.photo_library_rounded, color: Color(0xFF38BDF8), size: 20),
+                ),
+                title: const Text('Pilih dari Galeri / File', style: TextStyle(color: Colors.white, fontSize: 13)),
+                onTap: () => Navigator.pop(c, 2),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (source == null) return;
+
+    Uint8List? fileBytes;
+    if (source == 1) {
+      final picker = ImagePicker();
+      final photo = await picker.pickImage(source: ImageSource.camera, imageQuality: 85);
+      if (photo != null) fileBytes = await photo.readAsBytes();
+    } else {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['jpg', 'jpeg', 'png', 'webp'],
+        withData: true,
+      );
+      if (result != null && result.files.single.bytes != null) {
+        fileBytes = result.files.single.bytes;
+      }
+    }
+
+    if (fileBytes == null) return;
+
+    setDlgState(() => isUploadingReceipt = true);
+    try {
+      final receiptUrl = await FirebaseService().uploadPaymentReceiptImage(
+        invoiceNo: currentItem.noInvoice,
+        imageBytes: fileBytes,
+      );
+
+      final provider = Provider.of<ReceivableProvider>(context, listen: false);
+      final ok = await provider.attachReceiptToReceivable(
+        receivableId: currentItem.id,
+        noInvoice: currentItem.noInvoice,
+        receiptUrl: receiptUrl,
+        paymentId: p.id,
+      );
+
+      if (ok) {
+        final updatedList = currentItem.payments.map((existing) {
+          if (existing.id == p.id) {
+            return PaymentRecord(
+              id: existing.id,
+              amount: existing.amount,
+              date: existing.date,
+              note: existing.note,
+              paymentMethod: existing.paymentMethod,
+              receiptUrl: receiptUrl,
+              createdAt: existing.createdAt,
+            );
+          }
+          return existing;
+        }).toList();
+
+        setDlgState(() {
+          currentItem = currentItem.copyWith(payments: updatedList);
+        });
+
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Foto bukti transfer berhasil ditautkan ke cicilan!'),
+              backgroundColor: Colors.green,
+            ),
+          );
+        }
+      }
+    } catch (err) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Gagal mengunggah foto: $err'),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
+    } finally {
+      setDlgState(() => isUploadingReceipt = false);
+    }
+  }
+
+  Future<void> doRemoveReceiptFromPayment(BuildContext dialogCtx, PaymentRecord p, StateSetter setDlgState) async {
+    final confirm = await showDialog<bool>(
+      context: dialogCtx,
+      builder: (c) => AlertDialog(
+        backgroundColor: const Color(0xFF1E293B),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        title: const Text('Hapus Foto Bukti Transfer?', style: TextStyle(color: Colors.white, fontSize: 14)),
+        content: const Text(
+          'Foto bukti transfer akan dicopot dari cicilan ini. Catatan pembayaran tetap aman.',
+          style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Batal')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Hapus Foto', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+
+    final provider = Provider.of<ReceivableProvider>(context, listen: false);
+    final ok = await provider.removeReceiptFromPayment(
+      receivableId: currentItem.id,
+      noInvoice: currentItem.noInvoice,
+      paymentId: p.id,
+    );
+
+    if (ok) {
+      final updatedList = currentItem.payments.map((existing) {
+        if (existing.id == p.id) {
+          return PaymentRecord(
+            id: existing.id,
+            amount: existing.amount,
+            date: existing.date,
+            note: existing.note,
+            paymentMethod: existing.paymentMethod,
+            receiptUrl: null,
+            createdAt: existing.createdAt,
+          );
+        }
+        return existing;
+      }).toList();
+
+      setDlgState(() {
+        currentItem = currentItem.copyWith(payments: updatedList);
+      });
+
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Foto bukti transfer berhasil dicopot.'),
+            backgroundColor: Colors.orange,
+          ),
+        );
+      }
+    }
+  }
 
   Future<void> doScanReceipt(Uint8List bytes, StateSetter setDlgState) async {
     setDlgState(() => isScanningReceipt = true);
@@ -656,7 +839,7 @@ Future<void> showReceivablePaymentDialog(
                   ],
 
                   // Riwayat Pembayaran (jika ada)
-                  if (item.payments.isNotEmpty) ...[
+                  if (currentItem.payments.isNotEmpty) ...[
                     const SizedBox(height: 16),
                     const Text('Riwayat Pembayaran / Cicilan:', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
                     const SizedBox(height: 8),
@@ -669,13 +852,13 @@ Future<void> showReceivablePaymentDialog(
                       child: ListView.separated(
                         shrinkWrap: true,
                         physics: const NeverScrollableScrollPhysics(),
-                        itemCount: item.payments.length,
+                        itemCount: currentItem.payments.length,
                         separatorBuilder: (_, __) => const Divider(color: Color(0xFF334155), height: 1),
                         itemBuilder: (context, pIdx) {
-                          final p = item.payments[pIdx];
+                          final p = currentItem.payments[pIdx];
                           return ListTile(
                             dense: true,
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                             title: Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
@@ -695,23 +878,85 @@ Future<void> showReceivablePaymentDialog(
                                 if (p.note.isNotEmpty)
                                   Text(p.note, style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11)),
                                 if (p.receiptUrl != null && p.receiptUrl!.isNotEmpty) ...[
-                                  const SizedBox(height: 5),
+                                  const SizedBox(height: 6),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    crossAxisAlignment: WrapCrossAlignment.center,
+                                    children: [
+                                      InkWell(
+                                        onTap: () => _showReceiptImageDialog(ctx, p.receiptUrl!),
+                                        borderRadius: BorderRadius.circular(6),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFF0284C7).withOpacity(0.2),
+                                            borderRadius: BorderRadius.circular(6),
+                                            border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.6)),
+                                          ),
+                                          child: const Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(Icons.photo_camera_rounded, color: Color(0xFF38BDF8), size: 13),
+                                              SizedBox(width: 5),
+                                              Text('📷 Lihat Foto Bukti', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11, fontWeight: FontWeight.bold)),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                      InkWell(
+                                        onTap: () => doUploadReceiptForPayment(ctx, p, setDlgState),
+                                        borderRadius: BorderRadius.circular(6),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFF1E293B),
+                                            borderRadius: BorderRadius.circular(6),
+                                            border: Border.all(color: const Color(0xFF64748B).withOpacity(0.5)),
+                                          ),
+                                          child: const Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(Icons.edit_outlined, color: Color(0xFF94A3B8), size: 12),
+                                              SizedBox(width: 4),
+                                              Text('Ganti', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11)),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                      InkWell(
+                                        onTap: () => doRemoveReceiptFromPayment(ctx, p, setDlgState),
+                                        borderRadius: BorderRadius.circular(6),
+                                        child: Container(
+                                          padding: const EdgeInsets.all(4),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFF1E293B),
+                                            borderRadius: BorderRadius.circular(6),
+                                            border: Border.all(color: Colors.redAccent.withOpacity(0.4)),
+                                          ),
+                                          child: const Icon(Icons.close_rounded, color: Colors.redAccent, size: 12),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ] else ...[
+                                  const SizedBox(height: 6),
                                   InkWell(
-                                    onTap: () => _showReceiptImageDialog(ctx, p.receiptUrl!),
+                                    onTap: () => doUploadReceiptForPayment(ctx, p, setDlgState),
                                     borderRadius: BorderRadius.circular(6),
                                     child: Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
                                       decoration: BoxDecoration(
-                                        color: const Color(0xFF0284C7).withOpacity(0.2),
+                                        color: const Color(0xFF1E293B),
                                         borderRadius: BorderRadius.circular(6),
-                                        border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.6)),
+                                        border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.5)),
                                       ),
                                       child: const Row(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
-                                          Icon(Icons.photo_camera_rounded, color: Color(0xFF38BDF8), size: 13),
+                                          Icon(Icons.add_a_photo_outlined, color: Color(0xFF38BDF8), size: 13),
                                           SizedBox(width: 5),
-                                          Text('📷 Lihat Foto Bukti Transfer (Arsip Jateng)', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11, fontWeight: FontWeight.bold)),
+                                          Text('+ Tambah Bukti Transfer', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11, fontWeight: FontWeight.bold)),
                                         ],
                                       ),
                                     ),
@@ -745,12 +990,24 @@ Future<void> showReceivablePaymentDialog(
                                 );
                                 if (confirm == true) {
                                   final provider = Provider.of<ReceivableProvider>(context, listen: false);
-                                  await provider.deletePaymentRecord(
-                                    receivableId: item.id,
-                                    noInvoice: item.noInvoice,
+                                  final ok = await provider.deletePaymentRecord(
+                                    receivableId: currentItem.id,
+                                    noInvoice: currentItem.noInvoice,
                                     paymentId: p.id,
                                   );
-                                  Navigator.pop(ctx);
+                                  if (ok) {
+                                    setDlgState(() {
+                                      final updatedList = currentItem.payments.where((x) => x.id != p.id).toList();
+                                      final newPaid = updatedList.fold(0.0, (acc, x) => acc + x.amount);
+                                      final isLun = newPaid >= (currentItem.effectiveNominal - 1.0) && newPaid > 0;
+                                      currentItem = currentItem.copyWith(
+                                        payments: updatedList,
+                                        paidAmount: newPaid,
+                                        isLunas: isLun,
+                                      );
+                                      amountController.text = (currentItem.remainingAmount).toStringAsFixed(0);
+                                    });
+                                  }
                                 }
                               },
                             ),

@@ -24,7 +24,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.340'; // v3.3.340 - Perbaikan parser currency nominal desimal dot-separated (SeaBank & format multi-ribuan)
+const GATEWAY_VERSION = '3.3.341'; // v3.3.341 - Multi-receipt support untuk pembayaran cicilan bertahap & upload per cicilan
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');

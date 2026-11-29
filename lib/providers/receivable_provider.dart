@@ -180,11 +180,12 @@ class ReceivableProvider with ChangeNotifier {
     }
   }
 
-  /// Menautkan atau memperbarui foto bukti transfer pada faktur piutang
+  /// Menautkan atau memperbarui foto bukti transfer pada faktur piutang (bisa spesifik per cicilan via paymentId)
   Future<bool> attachReceiptToReceivable({
     required String receivableId,
     required String noInvoice,
     required String receiptUrl,
+    String? paymentId,
   }) async {
     try {
       final index = _receivables.indexWhere((r) => r.id == receivableId);
@@ -193,15 +194,24 @@ class ReceivableProvider with ChangeNotifier {
 
       List<PaymentRecord> updatedPayments = List<PaymentRecord>.from(current.payments);
       if (updatedPayments.isNotEmpty) {
-        final last = updatedPayments.last;
-        updatedPayments[updatedPayments.length - 1] = PaymentRecord(
-          id: last.id,
-          amount: last.amount,
-          date: last.date,
-          note: last.note,
-          paymentMethod: last.paymentMethod,
+        int targetIdx = -1;
+        if (paymentId != null && paymentId.isNotEmpty) {
+          targetIdx = updatedPayments.indexWhere((p) => p.id == paymentId);
+        }
+        if (targetIdx == -1) {
+          targetIdx = updatedPayments.lastIndexWhere((p) => p.receiptUrl == null || p.receiptUrl!.isEmpty);
+          if (targetIdx == -1) targetIdx = updatedPayments.length - 1;
+        }
+
+        final target = updatedPayments[targetIdx];
+        updatedPayments[targetIdx] = PaymentRecord(
+          id: target.id,
+          amount: target.amount,
+          date: target.date,
+          note: target.note,
+          paymentMethod: target.paymentMethod,
           receiptUrl: receiptUrl,
-          createdAt: last.createdAt,
+          createdAt: target.createdAt,
         );
       } else {
         updatedPayments.add(PaymentRecord(
@@ -226,6 +236,7 @@ class ReceivableProvider with ChangeNotifier {
         payments: updatedPayments,
         directReceiptUrl: receiptUrl,
       );
+      notifyListeners();
 
       // Sinkronisasi ke koleksi transactions
       final invClean = noInvoice.replaceAll('#', '').trim();
@@ -256,6 +267,61 @@ class ReceivableProvider with ChangeNotifier {
     } catch (e) {
       _error = e.toString();
       debugPrint("Error attachReceiptToReceivable: $e");
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Menghapus foto bukti transfer dari cicilan tertentu tanpa menghapus nominal pembayaran
+  Future<bool> removeReceiptFromPayment({
+    required String receivableId,
+    required String noInvoice,
+    required String paymentId,
+  }) async {
+    try {
+      final index = _receivables.indexWhere((r) => r.id == receivableId);
+      if (index == -1) return false;
+      final current = _receivables[index];
+
+      final pIdx = current.payments.indexWhere((p) => p.id == paymentId);
+      if (pIdx == -1) return false;
+
+      final updatedPayments = List<PaymentRecord>.from(current.payments);
+      final target = updatedPayments[pIdx];
+      updatedPayments[pIdx] = PaymentRecord(
+        id: target.id,
+        amount: target.amount,
+        date: target.date,
+        note: target.note,
+        paymentMethod: target.paymentMethod,
+        receiptUrl: null,
+        createdAt: target.createdAt,
+      );
+
+      String? remainingLatest;
+      for (final p in updatedPayments.reversed) {
+        if (p.receiptUrl != null && p.receiptUrl!.isNotEmpty) {
+          remainingLatest = p.receiptUrl;
+          break;
+        }
+      }
+
+      await _db.collection('receivables').doc(receivableId).update({
+        'latestReceiptUrl': remainingLatest,
+        'transferReceiptUrl': remainingLatest,
+        'payments': updatedPayments.map((p) => p.toMap()).toList(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+
+      _receivables[index] = current.copyWith(
+        payments: updatedPayments,
+        directReceiptUrl: remainingLatest,
+      );
+      notifyListeners();
+      return true;
+    } catch (e) {
+      _error = e.toString();
+      debugPrint("Error removeReceiptFromPayment: $e");
       notifyListeners();
       return false;
     }

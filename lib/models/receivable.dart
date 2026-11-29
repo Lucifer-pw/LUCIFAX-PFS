@@ -111,6 +111,18 @@ class Receivable {
     return null;
   }
 
+  /// Daftar seluruh pembayaran / cicilan yang memiliki foto bukti transfer
+  List<PaymentRecord> get paymentsWithReceipt {
+    return payments.where((p) => p.receiptUrl != null && p.receiptUrl!.trim().isNotEmpty).toList();
+  }
+
+  /// Jumlah foto bukti transfer yang tersimpan untuk faktur ini
+  int get receiptCount {
+    final withReceipt = paymentsWithReceipt.length;
+    if (withReceipt > 0) return withReceipt;
+    return (latestReceiptUrl != null && latestReceiptUrl!.trim().isNotEmpty) ? 1 : 0;
+  }
+
   factory Receivable.fromFirestore(DocumentSnapshot doc) {
     final data = doc.data() as Map<String, dynamic>? ?? {};
     

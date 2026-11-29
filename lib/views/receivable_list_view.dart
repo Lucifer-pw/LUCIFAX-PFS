@@ -1887,21 +1887,38 @@ class _ReceivableListViewState extends State<ReceivableListView> {
                                                   ),
                                                 ),
                                               ),
-                                              if (item.latestReceiptUrl != null && item.latestReceiptUrl!.isNotEmpty) ...[
+                                              if (item.receiptCount > 0) ...[
                                                 const SizedBox(width: 6),
                                                 Tooltip(
-                                                  message: 'Lihat Foto Bukti Transfer (Arsip Jateng)',
+                                                  message: item.receiptCount > 1
+                                                      ? 'Lihat ${item.receiptCount} Foto Bukti Transfer (Cicilan)'
+                                                      : 'Lihat Foto Bukti Transfer (Arsip Jateng)',
                                                   child: InkWell(
-                                                    onTap: () => _showReceiptImageDialog(context, item.latestReceiptUrl!),
+                                                    onTap: () => _showMultiReceiptDialog(context, item),
                                                     borderRadius: BorderRadius.circular(6),
                                                     child: Container(
-                                                      padding: const EdgeInsets.all(5),
+                                                      padding: EdgeInsets.symmetric(
+                                                        horizontal: item.receiptCount > 1 ? 6 : 5,
+                                                        vertical: item.receiptCount > 1 ? 3 : 5,
+                                                      ),
                                                       decoration: BoxDecoration(
                                                         color: const Color(0xFF0284C7).withOpacity(0.2),
                                                         borderRadius: BorderRadius.circular(6),
                                                         border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.6)),
                                                       ),
-                                                      child: const Icon(Icons.photo_camera_rounded, color: Color(0xFF38BDF8), size: 14),
+                                                      child: item.receiptCount > 1
+                                                          ? Row(
+                                                              mainAxisSize: MainAxisSize.min,
+                                                              children: [
+                                                                const Icon(Icons.photo_library_rounded, color: Color(0xFF38BDF8), size: 13),
+                                                                const SizedBox(width: 4),
+                                                                Text(
+                                                                  '${item.receiptCount}',
+                                                                  style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 11, fontWeight: FontWeight.bold),
+                                                                ),
+                                                              ],
+                                                            )
+                                                          : const Icon(Icons.photo_camera_rounded, color: Color(0xFF38BDF8), size: 14),
                                                     ),
                                                   ),
                                                 ),
@@ -1941,6 +1958,8 @@ class _ReceivableListViewState extends State<ReceivableListView> {
                                                       customerId: group.customerId,
                                                       depositBalance: group.depositBalance,
                                                     );
+                                                  } else if (value == 'view_receipts') {
+                                                    _showMultiReceiptDialog(context, item);
                                                   } else if (value == 'attach_receipt') {
                                                     _showAttachReceiptDialog(context, item);
                                                   } else if (value == 'edit') {
@@ -1960,6 +1979,17 @@ class _ReceivableListViewState extends State<ReceivableListView> {
                                                       ],
                                                     ),
                                                   ),
+                                                  if (item.receiptCount > 0)
+                                                    PopupMenuItem(
+                                                      value: 'view_receipts',
+                                                      child: Row(
+                                                        children: [
+                                                          const Icon(Icons.photo_library_rounded, color: Color(0xFF38BDF8), size: 18),
+                                                          const SizedBox(width: 8),
+                                                          Text('Lihat Bukti Transfer (${item.receiptCount})', style: const TextStyle(color: Colors.white, fontSize: 13)),
+                                                        ],
+                                                      ),
+                                                    ),
                                                   PopupMenuItem(
                                                     value: 'attach_receipt',
                                                     child: Row(
@@ -2366,6 +2396,221 @@ class _ReceivableListViewState extends State<ReceivableListView> {
     );
   }
 
+  void _showMultiReceiptDialog(BuildContext context, Receivable item, {String? initialPaymentId}) {
+    final currencyFormatter = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
+    final dateFormatter = DateFormat('dd-MM-yyyy');
+
+    final receipts = item.paymentsWithReceipt;
+    int selectedIdx = 0;
+    if (initialPaymentId != null && receipts.isNotEmpty) {
+      final found = receipts.indexWhere((p) => p.id == initialPaymentId);
+      if (found != -1) selectedIdx = found;
+    }
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final activePayment = receipts.isNotEmpty && selectedIdx < receipts.length ? receipts[selectedIdx] : null;
+          final imageUrl = activePayment?.receiptUrl ?? item.latestReceiptUrl ?? '';
+
+          return Dialog(
+            backgroundColor: const Color(0xFF0F172A),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 640, maxHeight: 720),
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(7),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0284C7).withOpacity(0.2),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: const Icon(Icons.receipt_long_rounded, color: Color(0xFF38BDF8), size: 20),
+                          ),
+                          const SizedBox(width: 10),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                receipts.length > 1
+                                    ? 'Bukti Transfer #${item.noInvoice} (${receipts.length} Foto)'
+                                    : 'Bukti Transfer #${item.noInvoice}',
+                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                              ),
+                              Text(
+                                '${item.toko} - ${item.kota}',
+                                style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded, color: Colors.white70),
+                        onPressed: () => Navigator.pop(ctx),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Tab selector per cicilan jika ada lebih dari 1 bukti
+                  if (receipts.length > 1) ...[
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: receipts.asMap().entries.map((entry) {
+                          final idx = entry.key;
+                          final p = entry.value;
+                          final isSel = idx == selectedIdx;
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: InkWell(
+                              onTap: () => setDialogState(() => selectedIdx = idx),
+                              borderRadius: BorderRadius.circular(20),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                decoration: BoxDecoration(
+                                  color: isSel ? const Color(0xFF0284C7) : const Color(0xFF1E293B),
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(
+                                    color: isSel ? const Color(0xFF38BDF8) : const Color(0xFF475569),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.photo_rounded, size: 13, color: isSel ? Colors.white : const Color(0xFF94A3B8)),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      'Cicilan #${idx + 1}: ${currencyFormatter.format(p.amount)}',
+                                      style: TextStyle(
+                                        color: isSel ? Colors.white : const Color(0xFF94A3B8),
+                                        fontSize: 11,
+                                        fontWeight: isSel ? FontWeight.bold : FontWeight.normal,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+
+                  // Gambar Bukti Transfer
+                  Expanded(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: InteractiveViewer(
+                        panEnabled: true,
+                        minScale: 0.8,
+                        maxScale: 4.0,
+                        child: imageUrl.isNotEmpty
+                            ? Image.network(
+                                imageUrl,
+                                fit: BoxFit.contain,
+                                loadingBuilder: (c, child, progress) {
+                                  if (progress == null) return child;
+                                  return const Center(child: CircularProgressIndicator(color: Color(0xFF38BDF8)));
+                                },
+                                errorBuilder: (c, err, st) {
+                                  return const Center(
+                                    child: Text('Gagal memuat gambar bukti transfer.', style: TextStyle(color: Colors.redAccent, fontSize: 12)),
+                                  );
+                                },
+                              )
+                            : const Center(
+                                child: Text('Belum ada foto bukti transfer.', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12)),
+                              ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+
+                  // Keterangan detail cicilan aktif
+                  if (activePayment != null) ...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1E293B),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFF334155)),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Tgl: ${dateFormatter.format(activePayment.date)} • ${activePayment.paymentMethod} • ${currencyFormatter.format(activePayment.amount)}',
+                                  style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                                ),
+                                if (activePayment.note.isNotEmpty)
+                                  Text(
+                                    activePayment.note,
+                                    style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          TextButton.icon(
+                            style: TextButton.styleFrom(foregroundColor: const Color(0xFF38BDF8)),
+                            icon: const Icon(Icons.edit_outlined, size: 14),
+                            label: const Text('Ganti Foto', style: TextStyle(fontSize: 11)),
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              _showAttachReceiptDialog(context, item, initialPaymentId: activePayment.id);
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+
+                  // Tombol navigasi bawah
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      TextButton.icon(
+                        style: TextButton.styleFrom(foregroundColor: const Color(0xFF38BDF8)),
+                        icon: const Icon(Icons.add_a_photo_outlined, size: 15),
+                        label: const Text('Unggah Bukti Cicilan Lain', style: TextStyle(fontSize: 12)),
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _showAttachReceiptDialog(context, item);
+                        },
+                      ),
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('Tutup', style: TextStyle(color: Color(0xFF94A3B8))),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   void _showReceiptImageDialog(BuildContext context, String imageUrl) {
     showDialog(
       context: context,
@@ -2439,10 +2684,18 @@ class _ReceivableListViewState extends State<ReceivableListView> {
     );
   }
 
-  void _showAttachReceiptDialog(BuildContext context, Receivable item) {
+  void _showAttachReceiptDialog(BuildContext context, Receivable item, {String? initialPaymentId}) {
     Uint8List? selectedImageBytes;
     String? selectedFileName;
     bool isUploading = false;
+    String? selectedPaymentId = initialPaymentId;
+    if (selectedPaymentId == null && item.payments.isNotEmpty) {
+      final withoutPic = item.payments.firstWhere(
+        (p) => p.receiptUrl == null || p.receiptUrl!.isEmpty,
+        orElse: () => item.payments.last,
+      );
+      selectedPaymentId = withoutPic.id;
+    }
 
     showDialog(
       context: context,
@@ -2450,6 +2703,7 @@ class _ReceivableListViewState extends State<ReceivableListView> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlgState) {
           final currencyFormatter = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
+          final dateFormatter = DateFormat('dd-MM-yyyy');
 
           return AlertDialog(
             backgroundColor: const Color(0xFF1E293B),
@@ -2515,7 +2769,62 @@ class _ReceivableListViewState extends State<ReceivableListView> {
                         ],
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
+
+                    // Selector Target Cicilan (jika ada lebih dari 1 cicilan)
+                    if (item.payments.length > 1) ...[
+                      const Text('Pilih Cicilan / Pembayaran Target:', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12, fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0F172A),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFF334155)),
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<String>(
+                            value: selectedPaymentId,
+                            isExpanded: true,
+                            dropdownColor: const Color(0xFF1E293B),
+                            items: item.payments.asMap().entries.map((entry) {
+                              final idx = entry.key;
+                              final p = entry.value;
+                              final hasPic = p.receiptUrl != null && p.receiptUrl!.isNotEmpty;
+                              return DropdownMenuItem<String>(
+                                value: p.id,
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      hasPic ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+                                      color: hasPic ? Colors.tealAccent : const Color(0xFF94A3B8),
+                                      size: 14,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        'Cicilan #${idx + 1}: ${currencyFormatter.format(p.amount)} (${dateFormatter.format(p.date)}) ${hasPic ? "[Ada Foto]" : "[Belum Ada]"}',
+                                        style: TextStyle(
+                                          color: hasPic ? Colors.white70 : Colors.white,
+                                          fontSize: 12,
+                                          fontWeight: hasPic ? FontWeight.normal : FontWeight.bold,
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }).toList(),
+                            onChanged: (val) {
+                              if (val != null) setDlgState(() => selectedPaymentId = val);
+                            },
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+
                     const Text('Pilih Foto Bukti Transfer:', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12, fontWeight: FontWeight.bold)),
                     const SizedBox(height: 8),
 
@@ -2657,6 +2966,7 @@ class _ReceivableListViewState extends State<ReceivableListView> {
                             receivableId: item.id,
                             noInvoice: item.noInvoice,
                             receiptUrl: receiptUrl,
+                            paymentId: selectedPaymentId,
                           );
 
                           if (ctx.mounted) Navigator.pop(ctx);
