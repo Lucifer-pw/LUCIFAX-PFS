@@ -255,8 +255,17 @@ class ErpSkimService {
     if (name.contains('BRS COKLAT 24S')) return 'GROUP_BRS_COKLAT_24S_500';
     if (name.contains('BRS COKLAT 7S')) return 'GROUP_BRS_COKLAT_7S_500';
     if (name.contains('BRS MERAH 24') || name.contains('BRS MERAH 24S')) return 'GROUP_BRS_MERAH_24_500';
+    if (name.contains('ROLLADE AYAM 1000')) return 'GROUP_ROLLADE_AYAM_1000_MBG';
+    if (name.contains('ROLLADE SAPI 1000')) return 'GROUP_ROLLADE_SAPI_1000_MBG';
+    if (name.contains('KORNET AYAM 1000')) return 'GROUP_KORNET_AYAM_1000_MBG';
 
-    if (kInduk.isNotEmpty) return kInduk;
+    // Dynamic: use kodeInduk if present (strip '-2')
+    if (kInduk.isNotEmpty) {
+      if (kInduk.endsWith('-2')) return kInduk.substring(0, kInduk.length - 2);
+      return kInduk;
+    }
+    if (pId.endsWith('-2')) return pId.substring(0, pId.length - 2);
+
     return pId;
   }
 

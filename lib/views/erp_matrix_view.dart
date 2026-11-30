@@ -247,9 +247,16 @@ class _ErpMatrixViewState extends State<ErpMatrixView> {
     if (name.contains('BRS COKLAT 24S')) return 'GROUP_BRS_COKLAT_24S_500';
     if (name.contains('BRS COKLAT 7S')) return 'GROUP_BRS_COKLAT_7S_500';
     if (name.contains('BRS MERAH 24') || name.contains('BRS MERAH 24S')) return 'GROUP_BRS_MERAH_24_500';
+    if (name.contains('ROLLADE AYAM 1000')) return 'GROUP_ROLLADE_AYAM_1000_MBG';
+    if (name.contains('ROLLADE SAPI 1000')) return 'GROUP_ROLLADE_SAPI_1000_MBG';
+    if (name.contains('KORNET AYAM 1000')) return 'GROUP_KORNET_AYAM_1000_MBG';
 
-    // Dynamic: use kodeInduk if present
-    if (kInduk.isNotEmpty) return kInduk;
+    // Dynamic: use kodeInduk if present (strip '-2' for twin grouping)
+    if (kInduk.isNotEmpty) {
+      if (kInduk.endsWith('-2')) return kInduk.substring(0, kInduk.length - 2);
+      return kInduk;
+    }
+    if (pId.endsWith('-2')) return pId.substring(0, pId.length - 2);
 
     return pId;
   }
@@ -262,7 +269,7 @@ class _ErpMatrixViewState extends State<ErpMatrixView> {
         : pId;
 
     // 1. Known twin patterns
-    if (name.contains(' 2 ') || name.endsWith(' 2') || name.contains(' 2 400G') || name.contains(' 2 500G')) {
+    if (pId.endsWith('-2') || name.contains(' 2 ') || name.endsWith(' 2') || name.contains(' 2 400G') || name.contains(' 2 500G')) {
       return false; // Child variant
     }
     if (name == 'BRS MERAH 24S 500G' || name == 'BRS MERAH 24S 500 G') {
@@ -273,7 +280,7 @@ class _ErpMatrixViewState extends State<ErpMatrixView> {
     // If kInduk != pId, and another product in allProducts has its ID == kInduk,
     // then that other product is Induk and this product is Anak
     if (kInduk.isNotEmpty && kInduk != pId) {
-      final hasMasterInduk = allProducts.any((p) => p.id.toString().toUpperCase().trim() == kInduk);
+      final hasMasterInduk = allProducts.any((p) => p.id.toString().toUpperCase().trim() == kInduk && !p.id.toString().toUpperCase().trim().endsWith('-2'));
       if (hasMasterInduk) return false;
     }
 
@@ -346,7 +353,7 @@ class _ErpMatrixViewState extends State<ErpMatrixView> {
     return {'penjualan': ownPenjualan, 'sample': ownSample};
   }
 
-  Map<String, double> _calculateProductStats(dynamic prod, Map<int, double> wMap, List<dynamic> allProducts) {
+  Map<String, double> _calculateProductStats(dynamic prod, Map<int, double> wMap, List<dynamic> allProducts, {Map? rawWeeklyMap}) {
     final factor = _showPcs ? 1.0 : (prod.sizeGrams / 1000.0);
     final initialStockVal = _initialStocks[prod.id] ?? 0.0;
     final stockBefore = initialStockVal * factor;
@@ -386,7 +393,45 @@ class _ErpMatrixViewState extends State<ErpMatrixView> {
     final m5 = (wMap[5] ?? 0.0) * factor;
     final totalMasuk = m1 + m2 + m3 + m4 + m5;
 
-    final stockAkhir = stockBefore + totalMasuk - totalKeluar;
+    double stockAkhir;
+    if (!isInduk) {
+      // Barang Anak (Varian): Sesuai Konsep A (Stok Fisik Gabungan),
+      // Stok Akhir fisik mengikuti Stok Akhir Induk dalam grup yang sama.
+      dynamic indukProd;
+      for (var p in allProducts) {
+        if (p.id != prod.id && _isProductInduk(p, allProducts) && _getProductGroupKey(p) == groupKey) {
+          indukProd = p;
+          break;
+        }
+      }
+      if (indukProd != null) {
+        final indukInitialVal = _initialStocks[indukProd.id] ?? 0.0;
+        final indukStockBefore = indukInitialVal * factor;
+        final indukSales = _calculateSingleProductSales(indukProd);
+        double totalGroupPenjualan = indukSales['penjualan'] ?? 0.0;
+        double totalGroupSample = indukSales['sample'] ?? 0.0;
+        for (var otherProd in allProducts) {
+          if (otherProd.id != indukProd.id && _getProductGroupKey(otherProd) == groupKey) {
+            final otherSales = _calculateSingleProductSales(otherProd);
+            totalGroupPenjualan += otherSales['penjualan'] ?? 0.0;
+            totalGroupSample += otherSales['sample'] ?? 0.0;
+          }
+        }
+        final indukTotalKeluar = totalGroupPenjualan + totalGroupSample;
+        final indukWeeklyMap = rawWeeklyMap != null ? _getGroupWeeklyMap(indukProd, rawWeeklyMap, allProducts) : wMap;
+        final im1 = (indukWeeklyMap[1] ?? 0.0) * factor;
+        final im2 = (indukWeeklyMap[2] ?? 0.0) * factor;
+        final im3 = (indukWeeklyMap[3] ?? 0.0) * factor;
+        final im4 = (indukWeeklyMap[4] ?? 0.0) * factor;
+        final im5 = (indukWeeklyMap[5] ?? 0.0) * factor;
+        final indukTotalMasuk = im1 + im2 + im3 + im4 + im5;
+        stockAkhir = indukStockBefore + indukTotalMasuk - indukTotalKeluar;
+      } else {
+        stockAkhir = stockBefore + totalMasuk - totalKeluar;
+      }
+    } else {
+      stockAkhir = stockBefore + totalMasuk - totalKeluar;
+    }
 
     return {
       'totalPenjualan': ownTotalPenjualan,
@@ -478,7 +523,7 @@ class _ErpMatrixViewState extends State<ErpMatrixView> {
                 data: List.generate(products.length, (idx) {
                   final prod = products[idx];
                   final wMap = _getGroupWeeklyMap(prod, weeklyMap, products);
-                  final stats = _calculateProductStats(prod, wMap, products);
+                  final stats = _calculateProductStats(prod, wMap, products, rawWeeklyMap: weeklyMap);
 
                   final fmt = _showPcs ? 0 : 2;
 
@@ -675,7 +720,7 @@ class _ErpMatrixViewState extends State<ErpMatrixView> {
       for (int i = 0; i < products.length; i++) {
         final prod = products[i];
         final wMap = _getGroupWeeklyMap(prod, weeklyMap, products);
-        final stats = _calculateProductStats(prod, wMap, products);
+        final stats = _calculateProductStats(prod, wMap, products, rawWeeklyMap: weeklyMap);
 
         final sizeGrams = prod.sizeGrams > 0 ? prod.sizeGrams : 0.0;
         final totJual = (stats['totalPenjualan'] ?? 0.0).toDouble();
@@ -1146,21 +1191,33 @@ class _ErpMatrixViewState extends State<ErpMatrixView> {
     final prevInitialStocks = await stockProvider.fetchInitialStocks(prevMonthYear);
     final prevWeeklyMap = stockProvider.getWeeklySummary(prevMonthYear);
 
-    final Map<String, double> prevStockAkhirMap = {};
-
+    // 1. Hitung penjualan masing-masing produk di bulan lalu
+    final Map<String, Map<String, double>> salesMap = {};
     for (var prod in products) {
       final String ownId = prod.id.toString().trim().toLowerCase();
       final String ownName = prod.name.toString().trim().toLowerCase();
 
-      final initialStockVal = prevInitialStocks[prod.id] ?? 0.0;
-      final stockBeforePcs = initialStockVal; // in Pcs
+      bool matches(String itemPId, String itemPName) {
+        if (itemPId.isNotEmpty && (itemPId == ownId || itemPId == ownName)) return true;
+        if (itemPName.isNotEmpty && (itemPName == ownName || itemPName == ownId)) return true;
+        String norm(String s) => s.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
+        final nItem = norm(itemPName);
+        final nOwn = norm(ownName);
+        if (nItem.isNotEmpty && nItem == nOwn) return true;
+        String norm2(String s) => norm(s).replaceAll(' g', 'g').replaceAll(' gr', 'g').replaceAll(' gram', 'g');
+        if (nItem.isNotEmpty && norm2(nItem) == norm2(nOwn)) return true;
+        return false;
+      }
 
-      double ownTotalKeluarPcs = 0.0;
+      double ownPenjualan = 0.0;
+      double ownSample = 0.0;
 
       for (var r in prevErpRecords) {
         final invoices = r['invoices'] as List<dynamic>?;
         if (invoices != null && invoices.isNotEmpty) {
           for (var inv in invoices) {
+            final invNoStr = (inv['invoiceNo'] ?? '').toString().toUpperCase();
+            final isSampleInvoice = invNoStr.startsWith('SA') || invNoStr.contains('SAMPLE') || invNoStr.contains('BONUS');
             final items = inv['items'] as List<dynamic>?;
             if (items != null) {
               for (var item in items) {
@@ -1169,12 +1226,14 @@ class _ErpMatrixViewState extends State<ErpMatrixView> {
                 final itemPId = (itemMap['productId'] ?? '').toString().trim().toLowerCase();
                 final itemPName = (itemMap['productName'] ?? '').toString().trim().toLowerCase();
 
-                final isExactMatch = (itemPId.isNotEmpty && (itemPId == ownId || itemPId == ownName)) ||
-                                     (itemPName.isNotEmpty && (itemPName == ownName || itemPName == ownId));
-
-                if (isExactMatch) {
+                if (matches(itemPId, itemPName)) {
                   final qty = (itemMap['qty'] ?? 0.0).toDouble();
-                  ownTotalKeluarPcs += qty;
+                  final isBonusItem = itemMap['isBonus'] == true;
+                  if (isSampleInvoice || isBonusItem) {
+                    ownSample += qty;
+                  } else {
+                    ownPenjualan += qty;
+                  }
                 }
               }
             }
@@ -1182,21 +1241,53 @@ class _ErpMatrixViewState extends State<ErpMatrixView> {
         } else {
           final prodSales = r['products'] as Map<String, dynamic>?;
           if (prodSales != null) {
-            ownTotalKeluarPcs += _getProductSoldQty(prodSales, prod.id, true, prod.sizeGrams);
+            ownPenjualan += _getProductSoldQty(prodSales, prod.id, true, prod.sizeGrams);
           }
         }
       }
+      salesMap[prod.id] = {'penjualan': ownPenjualan, 'sample': ownSample};
+    }
 
+    // 2. Hitung Stok Akhir per Group Key untuk Produk Induk
+    final Map<String, double> groupStockAkhirMap = {};
+    for (var prod in products) {
+      if (!_isProductInduk(prod, products)) continue;
+      final groupKey = _getProductGroupKey(prod);
+      final initialStockVal = prevInitialStocks[prod.id] ?? 0.0;
+
+      double totalGroupPenjualan = salesMap[prod.id]?['penjualan'] ?? 0.0;
+      double totalGroupSample = salesMap[prod.id]?['sample'] ?? 0.0;
+
+      for (var otherProd in products) {
+        if (otherProd.id != prod.id && _getProductGroupKey(otherProd) == groupKey) {
+          totalGroupPenjualan += salesMap[otherProd.id]?['penjualan'] ?? 0.0;
+          totalGroupSample += salesMap[otherProd.id]?['sample'] ?? 0.0;
+        }
+      }
+
+      final totalKeluarPcs = totalGroupPenjualan + totalGroupSample;
       final wMap = _getGroupWeeklyMap(prod, prevWeeklyMap, products);
-      final m1 = wMap[1] ?? 0.0;
-      final m2 = wMap[2] ?? 0.0;
-      final m3 = wMap[3] ?? 0.0;
-      final m4 = wMap[4] ?? 0.0;
-      final m5 = wMap[5] ?? 0.0;
-      final totalMasukPcs = m1 + m2 + m3 + m4 + m5;
+      final totalMasukPcs = (wMap[1] ?? 0.0) + (wMap[2] ?? 0.0) + (wMap[3] ?? 0.0) + (wMap[4] ?? 0.0) + (wMap[5] ?? 0.0);
 
-      final stockAkhirPcs = stockBeforePcs + totalMasukPcs - ownTotalKeluarPcs;
-      prevStockAkhirMap[prod.id] = stockAkhirPcs;
+      final stockAkhirPcs = initialStockVal + totalMasukPcs - totalKeluarPcs;
+      groupStockAkhirMap[groupKey] = stockAkhirPcs;
+    }
+
+    // 3. Masukkan stok akhir ke prevStockAkhirMap:
+    // Sesuai Konsep A (Stok Fisik Gabungan):
+    // Baik Induk maupun Varian (anak) dalam grup yang sama mendapatkan Stok Akhir fisik yang SAMA!
+    final Map<String, double> prevStockAkhirMap = {};
+    for (var prod in products) {
+      final groupKey = _getProductGroupKey(prod);
+      if (groupStockAkhirMap.containsKey(groupKey)) {
+        prevStockAkhirMap[prod.id] = groupStockAkhirMap[groupKey]!;
+      } else {
+        final initialStockVal = prevInitialStocks[prod.id] ?? 0.0;
+        final ownKeluar = (salesMap[prod.id]?['penjualan'] ?? 0.0) + (salesMap[prod.id]?['sample'] ?? 0.0);
+        final wMap = _getGroupWeeklyMap(prod, prevWeeklyMap, products);
+        final totalMasukPcs = (wMap[1] ?? 0.0) + (wMap[2] ?? 0.0) + (wMap[3] ?? 0.0) + (wMap[4] ?? 0.0) + (wMap[5] ?? 0.0);
+        prevStockAkhirMap[prod.id] = initialStockVal + totalMasukPcs - ownKeluar;
+      }
     }
 
     return prevStockAkhirMap;
@@ -2219,7 +2310,7 @@ class _ErpMatrixViewState extends State<ErpMatrixView> {
                     rows: List.generate(filteredProducts.length, (idx) {
                       final prod = filteredProducts[idx];
                       final wMap = _getGroupWeeklyMap(prod, weeklyMap, products);
-                      final stats = _calculateProductStats(prod, wMap, products);
+                      final stats = _calculateProductStats(prod, wMap, products, rawWeeklyMap: weeklyMap);
 
                       final fmt = _showPcs ? 0 : 2;
 
