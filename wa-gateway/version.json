@@ -1,7 +1,7 @@
 {
-  "gateway": "3.3.347",
+  "gateway": "3.3.348",
   "files": {
-    "server.js": "3.3.347",
+    "server.js": "3.3.348",
     "autonomous-po-processor.js": "3.3.326",
     "wavis-interactive-engine.js": "3.3.326",
     "wavis-pdf-generator.js": "3.3.301",
@@ -14,5 +14,5 @@
     "update.bat": "3.3.310"
   },
   "updatedAt": "2026-11-30",
-  "changelog": "v3.3.347: Auto-cascade sinkronisasi ERP faktur Lampiran LA ke faktur anak SA, safety lock & pencegahan double-counting."
+  "changelog": "v3.3.348: Selaraskan Target Stok Awal ERP produk induk tanpa varian & status rekonsiliasi KLOP terhadap stok fisik real gudang."
 }

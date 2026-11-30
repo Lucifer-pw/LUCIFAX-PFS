@@ -46,8 +46,10 @@ class ErpSkimItem {
   double totalQtyBelumErp; // total pcs dari faktur belum ERP terpilih
   double totalKartonBelumErp;
   double totalWeightKg;
-  double erpTargetStockPcs; // Stok Awal ERP target (misal Stok Awal Desember / Stok Akhir November)
+  double erpTargetStockPcs; // Stok Awal ERP target (hanya produk induk)
   double erpTargetStockKtn;
+  final double physicalStockPcs; // Stok Fisik Real Gudang (Master Barang / prod.stock)
+  final double physicalStockKtn;
   final List<ErpSkimAllocation> allocations;
 
   ErpSkimItem({
@@ -60,6 +62,8 @@ class ErpSkimItem {
     required this.totalWeightKg,
     this.erpTargetStockPcs = 0.0,
     this.erpTargetStockKtn = 0.0,
+    this.physicalStockPcs = 0.0,
+    this.physicalStockKtn = 0.0,
     List<ErpSkimAllocation>? allocations,
   }) : allocations = allocations ?? [];
 
@@ -75,22 +79,51 @@ class ErpSkimItem {
     return '${erpTargetStockKtn.toStringAsFixed(1)} Ktn';
   }
 
+  String get physicalStockKtnFormatted {
+    if (physicalStockKtn <= 0) return '0 Ktn';
+    if (physicalStockKtn % 1 == 0) return '${physicalStockKtn.toInt()} Ktn';
+    return '${physicalStockKtn.toStringAsFixed(1)} Ktn';
+  }
+
+  String get physicalStockPcsFormatted {
+    return '${NumberFormat('#,##0', 'id_ID').format(physicalStockPcs)} Pcs';
+  }
+
   // Sisa stok ERP setelah dikurangkan dengan faktur belum ERP
   double get remainingStockPcs => erpTargetStockPcs - totalQtyBelumErp;
   double get remainingStockKtn => erpTargetStockKtn - totalKartonBelumErp;
 
-  // Status Klop (0 Pcs)
-  bool get isKlop => remainingStockPcs.abs() < 0.001;
+  // Selisih antara Sisa Stok ERP dengan Stok Fisik Real di Gudang
+  double get varianceFromPhysicalPcs => remainingStockPcs - physicalStockPcs;
+  double get varianceFromPhysicalKtn => remainingStockKtn - physicalStockKtn;
 
-  // Status Defisit (faktur melebihi stok ERP)
-  bool get isDeficit => remainingStockPcs < -0.001;
+  // Status Klop: Sisa stok ERP tepat sama dengan Stok Fisik Real di gudang
+  bool get isKlop => varianceFromPhysicalPcs.abs() < 0.001;
 
-  // Status Surplus (stok ERP masih bersisa)
-  bool get isSurplus => remainingStockPcs > 0.001;
+  // Status Defisit: Sisa stok ERP lebih sedikit dari Stok Fisik Gudang
+  bool get isDeficit => varianceFromPhysicalPcs < -0.001;
+
+  // Status Surplus: Sisa stok ERP masih lebih banyak dari Stok Fisik Gudang
+  bool get isSurplus => varianceFromPhysicalPcs > 0.001;
+
+  String get varianceFromPhysicalKtnFormatted {
+    final v = varianceFromPhysicalKtn;
+    if (isKlop) return '0 Ktn';
+    final sign = v > 0 ? '+' : '';
+    if (v % 1 == 0) return '$sign${v.toInt()} Ktn';
+    return '$sign${v.toStringAsFixed(1)} Ktn';
+  }
+
+  String get varianceFromPhysicalPcsFormatted {
+    final v = varianceFromPhysicalPcs;
+    if (isKlop) return '0 Pcs';
+    final sign = v > 0 ? '+' : '';
+    return '$sign${NumberFormat('#,##0', 'id_ID').format(v)} Pcs';
+  }
 
   String get remainingStockKtnFormatted {
     final r = remainingStockKtn;
-    if (isKlop) return '0 Ktn';
+    if (r.abs() < 0.001) return '0 Ktn';
     final sign = r > 0 ? '+' : '';
     if (r % 1 == 0) return '$sign${r.toInt()} Ktn';
     return '$sign${r.toStringAsFixed(1)} Ktn';
@@ -98,7 +131,7 @@ class ErpSkimItem {
 
   String get remainingStockPcsFormatted {
     final r = remainingStockPcs;
-    if (isKlop) return '0 Pcs';
+    if (r.abs() < 0.001) return '0 Pcs';
     final sign = r > 0 ? '+' : '';
     return '$sign${NumberFormat('#,##0', 'id_ID').format(r)} Pcs';
   }
@@ -115,6 +148,8 @@ class ErpSkimSummary {
   final double grandTotalWeightKg;
   final double grandTotalErpStockPcs;
   final double grandTotalErpStockKtn;
+  final double grandTotalPhysicalStockPcs;
+  final double grandTotalPhysicalStockKtn;
 
   ErpSkimSummary({
     required this.selectedTransactions,
@@ -126,10 +161,18 @@ class ErpSkimSummary {
     required this.grandTotalWeightKg,
     required this.grandTotalErpStockPcs,
     required this.grandTotalErpStockKtn,
+    this.grandTotalPhysicalStockPcs = 0.0,
+    this.grandTotalPhysicalStockKtn = 0.0,
   });
 
-  double get grandTotalSisaPcs => grandTotalErpStockPcs - grandTotalQtyBelumErp;
-  double get grandTotalSisaKtn => grandTotalErpStockKtn - grandTotalKartonBelumErp;
+  double get grandTotalRemainingPcs => grandTotalErpStockPcs - grandTotalQtyBelumErp;
+  double get grandTotalRemainingKtn => grandTotalErpStockKtn - grandTotalKartonBelumErp;
+
+  double get grandTotalSisaPcs => grandTotalRemainingPcs;
+  double get grandTotalSisaKtn => grandTotalRemainingKtn;
+
+  double get grandTotalVariancePcs => grandTotalRemainingPcs - grandTotalPhysicalStockPcs;
+  double get grandTotalVarianceKtn => grandTotalRemainingKtn - grandTotalPhysicalStockKtn;
 
   int get klopCount => items.where((i) => i.isKlop).length;
   int get deficitCount => items.where((i) => i.isDeficit).length;
@@ -154,6 +197,21 @@ class ErpSkimSummary {
     final sign = s > 0 ? '+' : '';
     if (s % 1 == 0) return '$sign${s.toInt()} Ktn';
     return '$sign${s.toStringAsFixed(1)} Ktn';
+  }
+
+  String get grandTotalVarianceKtnStr {
+    final s = grandTotalVarianceKtn;
+    if (s.abs() < 0.001) return '0 Ktn';
+    final sign = s > 0 ? '+' : '';
+    if (s % 1 == 0) return '$sign${s.toInt()} Ktn';
+    return '$sign${s.toStringAsFixed(1)} Ktn';
+  }
+
+  String get grandTotalVariancePcsStr {
+    final s = grandTotalVariancePcs;
+    if (s.abs() < 0.001) return '0 Pcs';
+    final sign = s > 0 ? '+' : '';
+    return '$sign${NumberFormat('#,##0', 'id_ID').format(s)} Pcs';
   }
 }
 
@@ -209,14 +267,14 @@ class ErpSkimService {
         ? prod.kodeInduk.toString().toUpperCase().trim()
         : pId;
 
-    if (name.contains(' 2 ') || name.endsWith(' 2') || name.contains(' 2 400G') || name.contains(' 2 500G')) {
+    if (pId.endsWith('-2') || name.contains(' 2 ') || name.endsWith(' 2') || name.contains(' 2 400G') || name.contains(' 2 500G')) {
       return false;
     }
     if (name == 'BRS MERAH 24S 500G' || name == 'BRS MERAH 24S 500 G') {
       return false;
     }
     if (kInduk.isNotEmpty && kInduk != pId) {
-      final hasMasterInduk = allProducts.any((p) => p.id.toString().toUpperCase().trim() == kInduk);
+      final hasMasterInduk = allProducts.any((p) => p.id.toString().toUpperCase().trim() == kInduk && !p.id.toString().toUpperCase().trim().endsWith('-2'));
       if (hasMasterInduk) return false;
     }
     return true;
@@ -300,9 +358,10 @@ class ErpSkimService {
 
     if (hasDirectInitial) {
       for (var prod in products) {
+        if (!isProductInduk(prod, products)) continue;
         final kInduk = prod.kodeInduk.trim().isNotEmpty ? prod.kodeInduk.trim().toUpperCase() : prod.id.trim().toUpperCase();
         final val = directInitial[prod.id] ?? directInitial[kInduk] ?? 0.0;
-        result[kInduk] = (result[kInduk] ?? 0.0) + val;
+        result[kInduk] = val;
       }
       return result;
     }
@@ -315,28 +374,23 @@ class ErpSkimService {
     final prevWeeklyMap = stockProvider.getWeeklySummary(prevMonth);
 
     for (var prod in products) {
+      if (!isProductInduk(prod, products)) continue;
       final String kInduk = prod.kodeInduk.trim().isNotEmpty ? prod.kodeInduk.trim().toUpperCase() : prod.id.trim().toUpperCase();
       final initialStockVal = prevInitialStocks[prod.id] ?? prevInitialStocks[kInduk] ?? 0.0;
 
       final ownSales = calculateSingleProductSales(prod, prevErpRecords);
-      final isInduk = isProductInduk(prod, products);
       final groupKey = getProductGroupKey(prod);
 
-      double totalKeluar = 0.0;
-      if (!isInduk) {
-        totalKeluar = 0.0;
-      } else {
-        double totalGroupPenjualan = ownSales['penjualan'] ?? 0.0;
-        double totalGroupSample = ownSales['sample'] ?? 0.0;
-        for (var otherProd in products) {
-          if (otherProd.id != prod.id && getProductGroupKey(otherProd) == groupKey) {
-            final otherSales = calculateSingleProductSales(otherProd, prevErpRecords);
-            totalGroupPenjualan += otherSales['penjualan'] ?? 0.0;
-            totalGroupSample += otherSales['sample'] ?? 0.0;
-          }
+      double totalGroupPenjualan = ownSales['penjualan'] ?? 0.0;
+      double totalGroupSample = ownSales['sample'] ?? 0.0;
+      for (var otherProd in products) {
+        if (otherProd.id != prod.id && getProductGroupKey(otherProd) == groupKey) {
+          final otherSales = calculateSingleProductSales(otherProd, prevErpRecords);
+          totalGroupPenjualan += otherSales['penjualan'] ?? 0.0;
+          totalGroupSample += otherSales['sample'] ?? 0.0;
         }
-        totalKeluar = totalGroupPenjualan + totalGroupSample;
       }
+      final totalKeluar = totalGroupPenjualan + totalGroupSample;
 
       // Group weekly map for influx M1-M5
       Map<int, double> wMap = {};
@@ -367,7 +421,7 @@ class ErpSkimService {
       final totalMasuk = m1 + m2 + m3 + m4 + m5;
 
       final stockAkhir = initialStockVal + totalMasuk - totalKeluar;
-      result[kInduk] = (result[kInduk] ?? 0.0) + stockAkhir;
+      result[kInduk] = stockAkhir;
     }
 
     return result;
@@ -384,7 +438,7 @@ class ErpSkimService {
     final Map<String, Product> productByKodeInduk = {};
     for (var p in products) {
       final k = p.kodeInduk.trim().isNotEmpty ? p.kodeInduk.trim().toUpperCase() : p.id.trim().toUpperCase();
-      if (!productByKodeInduk.containsKey(k)) {
+      if (!productByKodeInduk.containsKey(k) || isProductInduk(p, products)) {
         productByKodeInduk[k] = p;
       }
     }
@@ -412,6 +466,8 @@ class ErpSkimService {
         final isiKtn = refProd?.isiKarton ?? 1;
         final sizeGrams = refProd?.sizeGrams ?? (item.sizeGrams > 0 ? item.sizeGrams : 500.0);
         final canonName = refProd?.name ?? item.cleanProductName;
+        final physicalStockPcs = refProd?.stock ?? 0.0;
+        final physicalStockKtn = isiKtn > 0 ? (physicalStockPcs / isiKtn) : 0.0;
         final ktn = isiKtn > 0 ? (item.qty / isiKtn) : 0.0;
         final wtKg = item.weightKg > 0 ? item.weightKg : (item.qty * sizeGrams / 1000.0);
 
@@ -429,6 +485,8 @@ class ErpSkimService {
             totalWeightKg: 0.0,
             erpTargetStockPcs: targetPcs,
             erpTargetStockKtn: targetKtn,
+            physicalStockPcs: physicalStockPcs,
+            physicalStockKtn: physicalStockKtn,
           );
         }
 
@@ -460,6 +518,8 @@ class ErpSkimService {
     double sumWt = 0;
     double sumErpPcs = 0;
     double sumErpKtn = 0;
+    double sumPhysPcs = 0;
+    double sumPhysKtn = 0;
 
     for (var it in sortedItems) {
       sumQty += it.totalQtyBelumErp;
@@ -467,6 +527,8 @@ class ErpSkimService {
       sumWt += it.totalWeightKg;
       sumErpPcs += it.erpTargetStockPcs;
       sumErpKtn += it.erpTargetStockKtn;
+      sumPhysPcs += it.physicalStockPcs;
+      sumPhysKtn += it.physicalStockKtn;
     }
 
     return ErpSkimSummary(
@@ -479,6 +541,8 @@ class ErpSkimService {
       grandTotalWeightKg: sumWt,
       grandTotalErpStockPcs: sumErpPcs,
       grandTotalErpStockKtn: sumErpKtn,
+      grandTotalPhysicalStockPcs: sumPhysPcs,
+      grandTotalPhysicalStockKtn: sumPhysKtn,
     );
   }
 
@@ -498,15 +562,15 @@ class ErpSkimService {
     buf.writeln('• *Total Stok ERP Awal:* ${summary.grandTotalErpStockKtnStr} (${NumberFormat('#,##0', 'id_ID').format(summary.grandTotalErpStockPcs)} Pcs)');
 
     if (summary.isAllKlop) {
-      buf.writeln('✅ *STATUS: 100% KLOP (Semua Barang Pas Sisa 0)*');
+      buf.writeln('✅ *STATUS: 100% KLOP (Semua Sisa ERP Sesuai Stok Fisik Real)*');
     } else {
       buf.writeln('⚖️ *STATUS HASIL:*');
-      buf.writeln('  - 🟢 Klop (Sisa 0): ${summary.klopCount} Barang');
+      buf.writeln('  - 🟢 Klop (Sesuai Fisik): ${summary.klopCount} Barang');
       if (summary.surplusCount > 0) {
         buf.writeln('  - 🟡 Sisa di ERP: ${summary.surplusCount} Barang');
       }
       if (summary.deficitCount > 0) {
-        buf.writeln('  - 🔴 Faktur Melebihi ERP: ${summary.deficitCount} Barang');
+        buf.writeln('  - 🔴 Defisit di ERP: ${summary.deficitCount} Barang');
       }
     }
     buf.writeln('═════════════════════════════');
@@ -518,19 +582,19 @@ class ErpSkimService {
       String statusText;
       if (it.isKlop) {
         statusIcon = '🟢';
-        statusText = 'KLOP (Sisa 0)';
+        statusText = 'KLOP (Sisa ERP pas Fisik: ${it.physicalStockPcs.toInt()} Pcs)';
       } else if (it.isSurplus) {
         statusIcon = '🟡';
-        statusText = 'SISA ${it.remainingStockKtnFormatted} (${it.remainingStockPcsFormatted})';
+        statusText = 'SISA di ERP ${it.varianceFromPhysicalKtnFormatted} (${it.varianceFromPhysicalPcsFormatted} vs Fisik ${it.physicalStockPcs.toInt()} Pcs)';
       } else {
         statusIcon = '🔴';
-        statusText = 'DEFISIT ${it.remainingStockKtnFormatted} (${it.remainingStockPcsFormatted})';
+        statusText = 'DEFISIT di ERP ${it.varianceFromPhysicalKtnFormatted} (${it.varianceFromPhysicalPcsFormatted} vs Fisik ${it.physicalStockPcs.toInt()} Pcs)';
       }
 
       buf.writeln('$no. $statusIcon *${it.canonicalProductName}* (${it.kodeInduk})');
       buf.writeln('   • Stok ERP Awal: ${it.erpTargetStockKtnFormatted} (${NumberFormat('#,##0', 'id_ID').format(it.erpTargetStockPcs)} Pcs)');
       buf.writeln('   • Faktur Belum ERP: ${it.totalKartonBelumErpFormatted} (${NumberFormat('#,##0', 'id_ID').format(it.totalQtyBelumErp)} Pcs)');
-      buf.writeln('   • Sisa / Selisih: *$statusText*');
+      buf.writeln('   • Sisa ERP / Fisik: *$statusText*');
       no++;
     }
 

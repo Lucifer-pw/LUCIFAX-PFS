@@ -5695,11 +5695,11 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                   const SizedBox(height: 4),
                                   if (summary.isAllKlop) ...[
                                     const Text(
-                                      'SEMUA PAS (SISA 0 PCS)',
+                                      'SEMUA PAS (SESUAI FISIK REAL)',
                                       style: TextStyle(color: Color(0xFF10B981), fontSize: 14, fontWeight: FontWeight.bold),
                                     ),
                                     const Text(
-                                      'Faktur terpilih tepat menghabiskan stok ERP!',
+                                      'Sisa stok ERP tepat sesuai dengan stok fisik gudang!',
                                       style: TextStyle(color: Color(0xFF6EE7B7), fontSize: 10),
                                     ),
                                   ] else ...[
@@ -5722,7 +5722,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                       ],
                                     ),
                                     Text(
-                                      'Sisa Bersih: ${summary.grandTotalSisaKtnStr} (${NumberFormat('#,##0', 'id_ID').format(summary.grandTotalSisaPcs)} Pcs)',
+                                      'Selisih Bersih vs Fisik: ${summary.grandTotalVarianceKtnStr} (${summary.grandTotalVariancePcsStr})',
                                       style: const TextStyle(color: Colors.white70, fontSize: 10),
                                     ),
                                   ],
@@ -5747,7 +5747,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                             ),
                             const SizedBox(width: 8),
                             _buildSkimFilterChip(
-                              label: '🟢 Klop Sisa 0 (${summary.klopCount})',
+                              label: '🟢 Klop Fisik (${summary.klopCount})',
                               isSelected: filterStatus == 'KLOP',
                               activeColor: const Color(0xFF10B981),
                               onTap: () => setDialogState(() => filterStatus = 'KLOP'),
@@ -5834,7 +5834,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                             DataColumn(label: Text('ISI/KTN'), numeric: true),
                                             DataColumn(label: Text('STOK AWAL ERP'), numeric: true),
                                             DataColumn(label: Text('FAKTUR BELUM ERP'), numeric: true),
-                                            DataColumn(label: Text('SISA / SELISIH'), numeric: true),
+                                            DataColumn(label: Text('SISA ERP (FISIK)'), numeric: true),
                                             DataColumn(label: Center(child: Text('STATUS'))),
                                             DataColumn(label: Center(child: Text('DETAIL FAKTUR'))),
                                           ],
@@ -5849,7 +5849,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
 
                                             if (it.isKlop) {
                                               sisaColor = const Color(0xFF34D399);
-                                              statusLabel = '🟢 KLOP (0)';
+                                              statusLabel = it.physicalStockPcs > 0 ? '🟢 KLOP (${it.physicalStockPcs.toInt()})' : '🟢 KLOP (0)';
                                               statusBg = const Color(0xFF065F46).withOpacity(0.5);
                                               statusBorder = const Color(0xFF10B981);
                                             } else if (it.isSurplus) {
@@ -5930,11 +5930,15 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                                     crossAxisAlignment: CrossAxisAlignment.end,
                                                     children: [
                                                       Text(
-                                                        it.remainingStockKtnFormatted,
+                                                        it.isKlop
+                                                            ? (it.physicalStockPcs > 0 ? '${it.remainingStockKtnFormatted} (Klop)' : '0 Ktn (Klop)')
+                                                            : '${it.remainingStockKtnFormatted} (${it.varianceFromPhysicalKtnFormatted})',
                                                         style: TextStyle(color: sisaColor, fontSize: 12, fontWeight: FontWeight.bold),
                                                       ),
                                                       Text(
-                                                        it.remainingStockPcsFormatted,
+                                                        it.isKlop
+                                                            ? (it.physicalStockPcs > 0 ? 'Pas Fisik: ${it.physicalStockPcs.toInt()} Pcs' : 'Pas Fisik: 0 Pcs')
+                                                            : 'Sisa ERP: ${it.remainingStockPcs.toInt()} (Fisik: ${it.physicalStockPcs.toInt()})',
                                                         style: TextStyle(color: sisaColor.withOpacity(0.85), fontSize: 10),
                                                       ),
                                                     ],
@@ -5984,7 +5988,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                       children: [
                         Flexible(
                           child: Text(
-                            '* Status KLOP (0 Pcs) berarti seluruh faktur belum ERP pas menghabiskan stok awal ERP.',
+                            '* Status KLOP berarti sisa stok ERP setelah dikurangi seluruh faktur belum ERP tepat sama dengan stok fisik gudang (tidak harus 0 jika ada stok fisik real).',
                             style: TextStyle(color: const Color(0xFF64748B), fontSize: isMobile ? 9 : 11, fontStyle: FontStyle.italic),
                           ),
                         ),
