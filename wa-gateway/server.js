@@ -24,7 +24,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.344'; // v3.3.344 - Perluasan layout dialog Riwayat Mutasi Stok agar dapat menampilkan 10-15 baris langsung
+const GATEWAY_VERSION = '3.3.345'; // v3.3.345 - Fitur Skim ERP & Rekonsiliasi Stok Opname Belum ERP terhadap Stok Awal Target
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');

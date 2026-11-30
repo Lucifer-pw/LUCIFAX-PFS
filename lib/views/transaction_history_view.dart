@@ -28,6 +28,7 @@ import 'return_transaction_dialog.dart';
 import 'yearly_shipment_chart_dialog.dart';
 import 'repeat_order_dialog.dart';
 import '../services/vehicle_loading_service.dart';
+import '../services/erp_skim_service.dart';
 
 class TransactionHistoryView extends StatefulWidget {
   const TransactionHistoryView({super.key});
@@ -5130,6 +5131,867 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
       },
     );
   }
+
+  // ============================================================
+  // SKIM ERP & REKONSILIASI STOK OPNAME (Stok Awal vs Belum ERP)
+  // ============================================================
+  void _showErpSkimDialog(List<model_tr.Transaction> selectedList) {
+    if (selectedList.isEmpty) return;
+
+    // Filter to invoices that are Belum ERP (erpSyncDate == null and not DIPINDAH)
+    final unErpList = selectedList.where((t) => t.erpSyncDate == null && t.status != 'DIPINDAH').toList();
+    if (unErpList.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('⚠️ Tidak ada invoice dengan status BELUM ERP di antara pilihan.'),
+          backgroundColor: Color(0xFFD97706),
+        ),
+      );
+      return;
+    }
+
+    final productProvider = Provider.of<ProductProvider>(context, listen: false);
+    final screenW = MediaQuery.of(context).size.width;
+    final screenH = MediaQuery.of(context).size.height;
+    final isMobile = screenW < 750;
+
+    final availablePeriods = [
+      {'val': '12-2026', 'label': '12-2026 (Stok Awal Desember 2026)'},
+      {'val': '11-2026', 'label': '11-2026 (Stok Akhir November 2026)'},
+      {'val': '10-2026', 'label': '10-2026 (Stok Akhir Oktober 2026)'},
+      {'val': '01-2027', 'label': '01-2027 (Stok Awal Januari 2027)'},
+    ];
+
+    String selectedPeriod = '12-2026';
+    String filterStatus = 'SEMUA'; // 'SEMUA', 'KLOP', 'SISA', 'DEFISIT'
+    String searchQuery = '';
+    Map<String, double>? targetStockMap;
+    bool isLoading = true;
+
+    showDialog(
+      context: context,
+      builder: (dialogCtx) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            void fetchStock() async {
+              setDialogState(() {
+                isLoading = true;
+              });
+              try {
+                final res = await ErpSkimService.fetchErpTargetStockMap(
+                  context: dialogCtx,
+                  targetMonthYear: selectedPeriod,
+                  products: productProvider.products,
+                );
+                if (dialogCtx.mounted) {
+                  setDialogState(() {
+                    targetStockMap = res;
+                    isLoading = false;
+                  });
+                }
+              } catch (e) {
+                if (dialogCtx.mounted) {
+                  setDialogState(() {
+                    targetStockMap = {};
+                    isLoading = false;
+                  });
+                }
+              }
+            }
+
+            if (isLoading && targetStockMap == null) {
+              Future.microtask(() => fetchStock());
+            }
+
+            final currentPeriodObj = availablePeriods.firstWhere(
+              (p) => p['val'] == selectedPeriod,
+              orElse: () => {'val': selectedPeriod, 'label': selectedPeriod},
+            );
+            final currentPeriodLabel = currentPeriodObj['label'] ?? selectedPeriod;
+
+            ErpSkimSummary? summary;
+            if (targetStockMap != null) {
+              summary = ErpSkimService.calculateSummary(
+                unErpTransactions: unErpList,
+                products: productProvider.products,
+                erpStockMapPcs: targetStockMap!,
+                targetMonthYear: selectedPeriod,
+                targetLabel: currentPeriodLabel,
+              );
+            }
+
+            List<ErpSkimItem> displayedItems = [];
+            if (summary != null) {
+              displayedItems = summary.items.where((it) {
+                if (filterStatus == 'KLOP' && !it.isKlop) return false;
+                if (filterStatus == 'SISA' && !it.isSurplus) return false;
+                if (filterStatus == 'DEFISIT' && !it.isDeficit) return false;
+                if (searchQuery.isNotEmpty) {
+                  final q = searchQuery.toLowerCase();
+                  final matchName = it.canonicalProductName.toLowerCase().contains(q);
+                  final matchKode = it.kodeInduk.toLowerCase().contains(q);
+                  if (!matchName && !matchKode) return false;
+                }
+                return true;
+              }).toList();
+            }
+
+            return AlertDialog(
+              backgroundColor: const Color(0xFF0F172A),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              insetPadding: EdgeInsets.symmetric(
+                horizontal: isMobile ? 8 : 24,
+                vertical: isMobile ? 12 : 20,
+              ),
+              contentPadding: EdgeInsets.fromLTRB(
+                isMobile ? 10 : 20,
+                isMobile ? 12 : 18,
+                isMobile ? 10 : 20,
+                isMobile ? 12 : 16,
+              ),
+              title: Padding(
+                padding: EdgeInsets.only(bottom: isMobile ? 4 : 8),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: EdgeInsets.all(isMobile ? 6 : 8),
+                          decoration: BoxDecoration(
+                            color: Colors.amberAccent.withOpacity(0.15),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: Colors.amberAccent.withOpacity(0.4)),
+                          ),
+                          child: Icon(
+                            Icons.analytics_rounded,
+                            color: Colors.amberAccent,
+                            size: isMobile ? 18 : 22,
+                          ),
+                        ),
+                        SizedBox(width: isMobile ? 8 : 12),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Skim Rekap ERP & Rekonsiliasi Stok Opname',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: isMobile ? 14 : 17,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Audit kesesuaian faktur Belum ERP terhadap Stok Awal Target',
+                              style: TextStyle(
+                                color: const Color(0xFF94A3B8),
+                                fontSize: isMobile ? 10 : 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    IconButton(
+                      icon: Icon(
+                        Icons.close_rounded,
+                        color: const Color(0xFF64748B),
+                        size: isMobile ? 20 : 24,
+                      ),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                  ],
+                ),
+              ),
+              content: SizedBox(
+                width: isMobile ? screenW * 0.96 : (screenW > 1200 ? 1100 : screenW * 0.9),
+                height: screenH * 0.86,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Top Controls: Target Period Dropdown & Search Bar
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1E293B),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFF334155)),
+                      ),
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 12,
+                        runSpacing: 8,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.event_note_rounded, size: 16, color: Colors.amberAccent),
+                              const SizedBox(width: 8),
+                              const Text(
+                                'Target Stok Awal ERP:',
+                                style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600),
+                              ),
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF0F172A),
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(color: Colors.amberAccent.withOpacity(0.5)),
+                                ),
+                                child: DropdownButtonHideUnderline(
+                                  child: DropdownButton<String>(
+                                    value: selectedPeriod,
+                                    dropdownColor: const Color(0xFF1E293B),
+                                    style: const TextStyle(color: Colors.amberAccent, fontWeight: FontWeight.bold, fontSize: 12),
+                                    icon: const Icon(Icons.arrow_drop_down, color: Colors.amberAccent, size: 20),
+                                    items: availablePeriods.map((p) {
+                                      return DropdownMenuItem<String>(
+                                        value: p['val']!,
+                                        child: Text(p['label']!),
+                                      );
+                                    }).toList(),
+                                    onChanged: (newVal) {
+                                      if (newVal != null && newVal != selectedPeriod) {
+                                        selectedPeriod = newVal;
+                                        targetStockMap = null;
+                                        fetchStock();
+                                      }
+                                    },
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          SizedBox(
+                            width: isMobile ? double.infinity : 260,
+                            height: 36,
+                            child: TextField(
+                              onChanged: (val) {
+                                setDialogState(() {
+                                  searchQuery = val.trim();
+                                });
+                              },
+                              style: const TextStyle(color: Colors.white, fontSize: 12),
+                              decoration: InputDecoration(
+                                hintText: 'Cari barang / kode...',
+                                hintStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 11),
+                                prefixIcon: const Icon(Icons.search, size: 16, color: Color(0xFF64748B)),
+                                suffixIcon: searchQuery.isNotEmpty
+                                    ? IconButton(
+                                        icon: const Icon(Icons.clear, size: 14, color: Colors.white70),
+                                        onPressed: () {
+                                          setDialogState(() {
+                                            searchQuery = '';
+                                          });
+                                        },
+                                      )
+                                    : null,
+                                filled: true,
+                                fillColor: const Color(0xFF0F172A),
+                                contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 10),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(6),
+                                  borderSide: const BorderSide(color: Color(0xFF334155)),
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(6),
+                                  borderSide: const BorderSide(color: Color(0xFF334155)),
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(6),
+                                  borderSide: const BorderSide(color: Colors.cyanAccent),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+
+                    // Metrics Dashboard Cards
+                    if (summary != null) ...[
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF1E293B),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: const Color(0xFF334155)),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.fact_check_outlined, size: 14, color: Colors.cyanAccent),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        'Faktur Belum ERP (${summary.selectedTransactions.length})',
+                                        style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11, fontWeight: FontWeight.w600),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    summary.grandTotalKartonBelumErpStr,
+                                    style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold),
+                                  ),
+                                  Text(
+                                    '${NumberFormat('#,##0', 'id_ID').format(summary.grandTotalQtyBelumErp)} Pcs (${summary.grandTotalWeightKg.toStringAsFixed(1)} kg)',
+                                    style: const TextStyle(color: Colors.cyanAccent, fontSize: 10),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF1E293B),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: const Color(0xFF334155)),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.inventory_2_outlined, size: 14, color: Colors.amberAccent),
+                                      const SizedBox(width: 6),
+                                      const Text(
+                                        'Stok Awal ERP Target',
+                                        style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11, fontWeight: FontWeight.w600),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    summary.grandTotalErpStockKtnStr,
+                                    style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold),
+                                  ),
+                                  Text(
+                                    '${NumberFormat('#,##0', 'id_ID').format(summary.grandTotalErpStockPcs)} Pcs',
+                                    style: const TextStyle(color: Colors.amberAccent, fontSize: 10),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            flex: isMobile ? 1 : 2,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: summary.isAllKlop
+                                    ? const Color(0xFF065F46).withOpacity(0.4)
+                                    : const Color(0xFF1E293B),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: summary.isAllKlop ? const Color(0xFF10B981) : const Color(0xFF334155),
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Icon(
+                                        summary.isAllKlop ? Icons.check_circle_rounded : Icons.balance_rounded,
+                                        size: 14,
+                                        color: summary.isAllKlop ? const Color(0xFF10B981) : Colors.amberAccent,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        summary.isAllKlop ? 'Status Rekonsiliasi: 100% KLOP' : 'Status Rekonsiliasi',
+                                        style: TextStyle(
+                                          color: summary.isAllKlop ? const Color(0xFF34D399) : const Color(0xFF94A3B8),
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  if (summary.isAllKlop) ...[
+                                    const Text(
+                                      'SEMUA PAS (SISA 0 PCS)',
+                                      style: TextStyle(color: Color(0xFF10B981), fontSize: 14, fontWeight: FontWeight.bold),
+                                    ),
+                                    const Text(
+                                      'Faktur terpilih tepat menghabiskan stok ERP!',
+                                      style: TextStyle(color: Color(0xFF6EE7B7), fontSize: 10),
+                                    ),
+                                  ] else ...[
+                                    Row(
+                                      children: [
+                                        Text(
+                                          '🟢 Klop: ${summary.klopCount}  ',
+                                          style: const TextStyle(color: Color(0xFF34D399), fontSize: 12, fontWeight: FontWeight.bold),
+                                        ),
+                                        if (summary.surplusCount > 0)
+                                          Text(
+                                            '🟡 Sisa: ${summary.surplusCount}  ',
+                                            style: const TextStyle(color: Colors.amberAccent, fontSize: 12, fontWeight: FontWeight.bold),
+                                          ),
+                                        if (summary.deficitCount > 0)
+                                          Text(
+                                            '🔴 Defisit: ${summary.deficitCount}',
+                                            style: const TextStyle(color: Colors.redAccent, fontSize: 12, fontWeight: FontWeight.bold),
+                                          ),
+                                      ],
+                                    ),
+                                    Text(
+                                      'Sisa Bersih: ${summary.grandTotalSisaKtnStr} (${NumberFormat('#,##0', 'id_ID').format(summary.grandTotalSisaPcs)} Pcs)',
+                                      style: const TextStyle(color: Colors.white70, fontSize: 10),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+
+                      // Filter Status Chips
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            _buildSkimFilterChip(
+                              label: 'Semua (${summary.items.length})',
+                              isSelected: filterStatus == 'SEMUA',
+                              activeColor: Colors.cyanAccent,
+                              onTap: () => setDialogState(() => filterStatus = 'SEMUA'),
+                            ),
+                            const SizedBox(width: 8),
+                            _buildSkimFilterChip(
+                              label: '🟢 Klop Sisa 0 (${summary.klopCount})',
+                              isSelected: filterStatus == 'KLOP',
+                              activeColor: const Color(0xFF10B981),
+                              onTap: () => setDialogState(() => filterStatus = 'KLOP'),
+                            ),
+                            const SizedBox(width: 8),
+                            _buildSkimFilterChip(
+                              label: '🟡 Sisa di ERP (${summary.surplusCount})',
+                              isSelected: filterStatus == 'SISA',
+                              activeColor: Colors.amberAccent,
+                              onTap: () => setDialogState(() => filterStatus = 'SISA'),
+                            ),
+                            const SizedBox(width: 8),
+                            _buildSkimFilterChip(
+                              label: '🔴 Defisit / Kurang (${summary.deficitCount})',
+                              isSelected: filterStatus == 'DEFISIT',
+                              activeColor: Colors.redAccent,
+                              onTap: () => setDialogState(() => filterStatus = 'DEFISIT'),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+
+                    // Main Comparison Table
+                    Expanded(
+                      child: isLoading
+                          ? const Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  CircularProgressIndicator(color: Colors.amberAccent),
+                                  SizedBox(height: 12),
+                                  Text(
+                                    'Mengambil data Stok Awal ERP & menghitung rekonsiliasi...',
+                                    style: TextStyle(color: Colors.white70, fontSize: 12),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : (displayedItems.isEmpty
+                              ? Center(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(Icons.inbox_rounded, size: 48, color: Color(0xFF64748B)),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        summary != null && summary.items.isEmpty
+                                            ? 'Tidak ada item barang dalam faktur belum ERP yang dipilih.'
+                                            : 'Tidak ada data barang yang sesuai dengan filter.',
+                                        style: const TextStyle(color: Colors.white70, fontSize: 13),
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              : Container(
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF1E293B),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: const Color(0xFF334155)),
+                                  ),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: SingleChildScrollView(
+                                      scrollDirection: Axis.vertical,
+                                      child: SingleChildScrollView(
+                                        scrollDirection: Axis.horizontal,
+                                        child: DataTable(
+                                          headingRowColor: MaterialStateProperty.all(const Color(0xFF0F172A)),
+                                          headingTextStyle: const TextStyle(
+                                            color: Color(0xFF94A3B8),
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 11,
+                                          ),
+                                          dataRowMinHeight: 46,
+                                          dataRowMaxHeight: 56,
+                                          columnSpacing: 14,
+                                          horizontalMargin: 12,
+                                          columns: const [
+                                            DataColumn(label: Text('NO')),
+                                            DataColumn(label: Text('KODE INDUK')),
+                                            DataColumn(label: Text('NAMA BARANG')),
+                                            DataColumn(label: Text('ISI/KTN'), numeric: true),
+                                            DataColumn(label: Text('STOK AWAL ERP'), numeric: true),
+                                            DataColumn(label: Text('FAKTUR BELUM ERP'), numeric: true),
+                                            DataColumn(label: Text('SISA / SELISIH'), numeric: true),
+                                            DataColumn(label: Center(child: Text('STATUS'))),
+                                            DataColumn(label: Center(child: Text('DETAIL FAKTUR'))),
+                                          ],
+                                          rows: displayedItems.asMap().entries.map((entry) {
+                                            final idx = entry.key + 1;
+                                            final it = entry.value;
+
+                                            Color sisaColor;
+                                            String statusLabel;
+                                            Color statusBg;
+                                            Color statusBorder;
+
+                                            if (it.isKlop) {
+                                              sisaColor = const Color(0xFF34D399);
+                                              statusLabel = '🟢 KLOP (0)';
+                                              statusBg = const Color(0xFF065F46).withOpacity(0.5);
+                                              statusBorder = const Color(0xFF10B981);
+                                            } else if (it.isSurplus) {
+                                              sisaColor = Colors.amberAccent;
+                                              statusLabel = '🟡 SISA';
+                                              statusBg = const Color(0xFF78350F).withOpacity(0.5);
+                                              statusBorder = Colors.amberAccent;
+                                            } else {
+                                              sisaColor = Colors.redAccent;
+                                              statusLabel = '🔴 DEFISIT';
+                                              statusBg = const Color(0xFF7F1D1D).withOpacity(0.5);
+                                              statusBorder = Colors.redAccent;
+                                            }
+
+                                            return DataRow(
+                                              cells: [
+                                                DataCell(Text('$idx', style: const TextStyle(color: Colors.white70, fontSize: 11))),
+                                                DataCell(
+                                                  Container(
+                                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                    decoration: BoxDecoration(
+                                                      color: Colors.cyanAccent.withOpacity(0.12),
+                                                      borderRadius: BorderRadius.circular(4),
+                                                      border: Border.all(color: Colors.cyanAccent.withOpacity(0.3)),
+                                                    ),
+                                                    child: Text(
+                                                      it.kodeInduk,
+                                                      style: const TextStyle(color: Colors.cyanAccent, fontSize: 11, fontWeight: FontWeight.bold),
+                                                    ),
+                                                  ),
+                                                ),
+                                                DataCell(
+                                                  ConstrainedBox(
+                                                    constraints: const BoxConstraints(maxWidth: 240),
+                                                    child: Text(
+                                                      it.canonicalProductName,
+                                                      style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                                                      overflow: TextOverflow.ellipsis,
+                                                    ),
+                                                  ),
+                                                ),
+                                                DataCell(Text('${it.isiKarton} Pack', style: const TextStyle(color: Colors.white70, fontSize: 11))),
+                                                DataCell(
+                                                  Column(
+                                                    mainAxisAlignment: MainAxisAlignment.center,
+                                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                                    children: [
+                                                      Text(
+                                                        it.erpTargetStockKtnFormatted,
+                                                        style: const TextStyle(color: Colors.amberAccent, fontSize: 12, fontWeight: FontWeight.bold),
+                                                      ),
+                                                      Text(
+                                                        '${NumberFormat('#,##0', 'id_ID').format(it.erpTargetStockPcs)} Pcs',
+                                                        style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 10),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                                DataCell(
+                                                  Column(
+                                                    mainAxisAlignment: MainAxisAlignment.center,
+                                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                                    children: [
+                                                      Text(
+                                                        it.totalKartonBelumErpFormatted,
+                                                        style: const TextStyle(color: Colors.cyanAccent, fontSize: 12, fontWeight: FontWeight.bold),
+                                                      ),
+                                                      Text(
+                                                        '${NumberFormat('#,##0', 'id_ID').format(it.totalQtyBelumErp)} Pcs',
+                                                        style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 10),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                                DataCell(
+                                                  Column(
+                                                    mainAxisAlignment: MainAxisAlignment.center,
+                                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                                    children: [
+                                                      Text(
+                                                        it.remainingStockKtnFormatted,
+                                                        style: TextStyle(color: sisaColor, fontSize: 12, fontWeight: FontWeight.bold),
+                                                      ),
+                                                      Text(
+                                                        it.remainingStockPcsFormatted,
+                                                        style: TextStyle(color: sisaColor.withOpacity(0.85), fontSize: 10),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                                DataCell(
+                                                  Center(
+                                                    child: Container(
+                                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                                      decoration: BoxDecoration(
+                                                        color: statusBg,
+                                                        borderRadius: BorderRadius.circular(6),
+                                                        border: Border.all(color: statusBorder),
+                                                      ),
+                                                      child: Text(
+                                                        statusLabel,
+                                                        style: TextStyle(color: statusBorder, fontSize: 10, fontWeight: FontWeight.bold),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                                DataCell(
+                                                  Center(
+                                                    child: IconButton(
+                                                      tooltip: 'Lihat Faktur Penyumbang (${it.allocations.length})',
+                                                      icon: const Icon(Icons.receipt_long_rounded, size: 16, color: Colors.cyanAccent),
+                                                      onPressed: () {
+                                                        _showErpSkimItemAllocations(it);
+                                                      },
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            );
+                                          }).toList(),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                )),
+                    ),
+                    const SizedBox(height: 10),
+
+                    // Dialog Footer
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            '* Status KLOP (0 Pcs) berarti seluruh faktur belum ERP pas menghabiskan stok awal ERP.',
+                            style: TextStyle(color: const Color(0xFF64748B), fontSize: isMobile ? 9 : 11, fontStyle: FontStyle.italic),
+                          ),
+                        ),
+                        Row(
+                          children: [
+                            if (summary != null)
+                              ElevatedButton.icon(
+                                onPressed: () {
+                                  final text = ErpSkimService.generateWhatsAppReport(summary!);
+                                  Clipboard.setData(ClipboardData(text: text));
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('📋 Rekap Skim ERP berhasil disalin! Silakan paste di WhatsApp.'),
+                                      backgroundColor: Color(0xFF10B981),
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(Icons.share_rounded, size: 15, color: Colors.black),
+                                label: Text(
+                                  'Salin Rekap WA',
+                                  style: TextStyle(color: Colors.black, fontSize: isMobile ? 11 : 12, fontWeight: FontWeight.bold),
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF10B981),
+                                  padding: EdgeInsets.symmetric(horizontal: isMobile ? 10 : 14, vertical: 8),
+                                ),
+                              ),
+                            const SizedBox(width: 8),
+                            OutlinedButton(
+                              onPressed: () => Navigator.pop(context),
+                              style: OutlinedButton.styleFrom(
+                                side: const BorderSide(color: Colors.white38),
+                                padding: EdgeInsets.symmetric(horizontal: isMobile ? 12 : 16, vertical: 8),
+                              ),
+                              child: Text(
+                                'Tutup',
+                                style: TextStyle(color: Colors.white70, fontSize: isMobile ? 11 : 12),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildSkimFilterChip({
+    required String label,
+    required bool isSelected,
+    required Color activeColor,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(20),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        decoration: BoxDecoration(
+          color: isSelected ? activeColor.withOpacity(0.18) : const Color(0xFF1E293B),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: isSelected ? activeColor : const Color(0xFF334155),
+            width: isSelected ? 1.5 : 1,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: isSelected ? activeColor : const Color(0xFF94A3B8),
+            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+            fontSize: 11,
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showErpSkimItemAllocations(ErpSkimItem item) {
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return AlertDialog(
+          backgroundColor: const Color(0xFF1E293B),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          title: Row(
+            children: [
+              const Icon(Icons.receipt_long_rounded, color: Colors.cyanAccent, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${item.canonicalProductName} (${item.kodeInduk})',
+                  style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 480,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Total Terpilih: ${item.totalKartonBelumErpFormatted} (${NumberFormat('#,##0', 'id_ID').format(item.totalQtyBelumErp)} Pcs)',
+                  style: const TextStyle(color: Colors.amberAccent, fontWeight: FontWeight.bold, fontSize: 12),
+                ),
+                const SizedBox(height: 10),
+                const Divider(color: Color(0xFF334155), height: 1),
+                const SizedBox(height: 8),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 300),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: item.allocations.length,
+                    separatorBuilder: (_, __) => const Divider(color: Color(0xFF334155), height: 8),
+                    itemBuilder: (ctx, i) {
+                      final a = item.allocations[i];
+                      return Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '#${a.invoiceNo} · ${a.customerName}',
+                                  style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                                ),
+                                Text(
+                                  '${a.city.isNotEmpty ? a.city : "-"} ${a.isBonus ? "(BONUS)" : ""}',
+                                  style: TextStyle(
+                                    color: a.isBonus ? Colors.amberAccent : const Color(0xFF94A3B8),
+                                    fontSize: 10,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                a.kartonFormatted,
+                                style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 12),
+                              ),
+                              Text(
+                                '${a.qty.toInt()} Pcs',
+                                style: const TextStyle(color: Colors.white70, fontSize: 10),
+                              ),
+                            ],
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Tutup', style: TextStyle(color: Colors.cyanAccent)),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   void _showCreateLampiranDialog(List<model_tr.Transaction> selectedList, {model_tr.Transaction? initialTargetLa}) {
     if (selectedList.isEmpty) return;
 
@@ -7272,15 +8134,29 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
                                                               onPressed: () {
                                                                 _showVehicleLoadingDialog(selectedTrList);
                                                               },
-                                                              icon: const Icon(Icons.local_shipping_rounded, size: 15, color: Colors.black),
-                                                              label: const Text('Skim Muatan', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 11)),
+                                                              icon: const Icon(Icons.local_shipping_rounded, size: 14, color: Colors.black),
+                                                              label: const Text('Skim Muatan', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 10)),
                                                               style: ElevatedButton.styleFrom(
                                                                 backgroundColor: const Color(0xFF10B981),
                                                                 padding: const EdgeInsets.symmetric(vertical: 8),
                                                               ),
                                                             ),
                                                           ),
-                                                          const SizedBox(width: 8),
+                                                          const SizedBox(width: 6),
+                                                          Expanded(
+                                                            child: ElevatedButton.icon(
+                                                              onPressed: () {
+                                                                _showErpSkimDialog(selectedTrList);
+                                                              },
+                                                              icon: const Icon(Icons.analytics_rounded, size: 14, color: Colors.black),
+                                                              label: const Text('Skim ERP', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 10)),
+                                                              style: ElevatedButton.styleFrom(
+                                                                backgroundColor: Colors.amberAccent,
+                                                                padding: const EdgeInsets.symmetric(vertical: 8),
+                                                              ),
+                                                            ),
+                                                          ),
+                                                          const SizedBox(width: 6),
                                                           Expanded(
                                                             child: ElevatedButton.icon(
                                                               onPressed: canCreateOrMergeLa
@@ -7288,13 +8164,13 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
                                                                       _showCreateLampiranDialog(selectedTrList);
                                                                     }
                                                                   : null,
-                                                              icon: Icon(Icons.description_rounded, size: 15, color: canCreateOrMergeLa ? Colors.black : Colors.white38),
+                                                              icon: Icon(Icons.description_rounded, size: 14, color: canCreateOrMergeLa ? Colors.black : Colors.white38),
                                                               label: Text(
-                                                                'Buat / Gabung LA',
+                                                                'Buat LA',
                                                                 style: TextStyle(
                                                                   color: canCreateOrMergeLa ? Colors.black : Colors.white38,
                                                                   fontWeight: FontWeight.bold,
-                                                                  fontSize: 11,
+                                                                  fontSize: 10,
                                                                 ),
                                                               ),
                                                               style: ElevatedButton.styleFrom(
@@ -7348,6 +8224,19 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
                                                       ),
                                                     ),
                                                     const SizedBox(width: 8),
+                                                    // Skim ERP button
+                                                    ElevatedButton.icon(
+                                                      onPressed: () {
+                                                        _showErpSkimDialog(selectedTrList);
+                                                      },
+                                                      icon: const Icon(Icons.analytics_rounded, size: 16, color: Colors.black),
+                                                      label: const Text('Skim ERP', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 12)),
+                                                      style: ElevatedButton.styleFrom(
+                                                        backgroundColor: Colors.amberAccent,
+                                                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 8),
                                                     // Buat LA button — only enabled if same customer
                                                     ElevatedButton.icon(
                                                       onPressed: canCreateOrMergeLa
@@ -7392,7 +8281,87 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
                                             headingTextStyle: const TextStyle(color: Color(0xFF94A3B8), fontWeight: FontWeight.bold, fontSize: 12),
                                             columns: [
                                               if (isDeveloper)
-                                                const DataColumn(label: Center(child: Text('PILIH'))),
+                                                DataColumn(
+                                                  label: Center(
+                                                    child: PopupMenuButton<String>(
+                                                      tooltip: 'Pilih Centang Khusus Skim ERP / Semua',
+                                                      offset: const Offset(0, 36),
+                                                      color: const Color(0xFF1E293B),
+                                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                                      child: Row(
+                                                        mainAxisSize: MainAxisSize.min,
+                                                        children: const [
+                                                          Text('PILIH', style: TextStyle(color: Color(0xFF94A3B8), fontWeight: FontWeight.bold, fontSize: 12)),
+                                                          SizedBox(width: 2),
+                                                          Icon(Icons.arrow_drop_down, color: Color(0xFF94A3B8), size: 16),
+                                                        ],
+                                                      ),
+                                                      onSelected: (action) {
+                                                        setState(() {
+                                                          if (action == 'select_belum_erp_filtered') {
+                                                            for (var tr in filteredTransactions) {
+                                                              final trClean = tr.invoiceNo.toString().replaceAll('#', '').trim();
+                                                              final String linkedLaNo = tr.lampiranInvoiceNo.isNotEmpty
+                                                                  ? tr.lampiranInvoiceNo.replaceAll('#', '').trim()
+                                                                  : (childToLaMap[trClean] ?? '');
+                                                              final bool canSelect = linkedLaNo.isEmpty;
+                                                              final bool isBelumErp = tr.erpSyncDate == null && tr.status != 'DIPINDAH';
+                                                              if (canSelect && isBelumErp) {
+                                                                _selectedInvoiceNos.add(tr.invoiceNo.toString());
+                                                              }
+                                                            }
+                                                          } else if (action == 'select_belum_erp_page') {
+                                                            for (var tr in paginatedTransactions) {
+                                                              final trClean = tr.invoiceNo.toString().replaceAll('#', '').trim();
+                                                              final String linkedLaNo = tr.lampiranInvoiceNo.isNotEmpty
+                                                                  ? tr.lampiranInvoiceNo.replaceAll('#', '').trim()
+                                                                  : (childToLaMap[trClean] ?? '');
+                                                              final bool canSelect = linkedLaNo.isEmpty;
+                                                              final bool isBelumErp = tr.erpSyncDate == null && tr.status != 'DIPINDAH';
+                                                              if (canSelect && isBelumErp) {
+                                                                _selectedInvoiceNos.add(tr.invoiceNo.toString());
+                                                              }
+                                                            }
+                                                          } else if (action == 'clear_all') {
+                                                            _selectedInvoiceNos.clear();
+                                                          }
+                                                        });
+                                                      },
+                                                      itemBuilder: (ctx) => [
+                                                        const PopupMenuItem(
+                                                          value: 'select_belum_erp_filtered',
+                                                          child: Row(
+                                                            children: [
+                                                              Icon(Icons.fact_check_rounded, color: Colors.amberAccent, size: 16),
+                                                              SizedBox(width: 8),
+                                                              Text('Centang Semua Belum ERP (Filter)', style: TextStyle(color: Colors.white, fontSize: 12)),
+                                                            ],
+                                                          ),
+                                                        ),
+                                                        const PopupMenuItem(
+                                                          value: 'select_belum_erp_page',
+                                                          child: Row(
+                                                            children: [
+                                                              Icon(Icons.check_box_outlined, color: Colors.cyanAccent, size: 16),
+                                                              SizedBox(width: 8),
+                                                              Text('Centang Belum ERP (Halaman Ini)', style: TextStyle(color: Colors.white, fontSize: 12)),
+                                                            ],
+                                                          ),
+                                                        ),
+                                                        const PopupMenuItem(
+                                                          value: 'clear_all',
+                                                          child: Row(
+                                                            children: [
+                                                              Icon(Icons.clear_rounded, color: Colors.redAccent, size: 16),
+                                                              SizedBox(width: 8),
+                                                              Text('Hapus Semua Pilihan', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                                                            ],
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ),
                                               const DataColumn(label: Text('INVOICE')),
                                               const DataColumn(label: Text('TANGGAL')),
                                               const DataColumn(label: Text('PELANGGAN')),
@@ -7418,15 +8387,20 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
                                                   ? tr.lampiranInvoiceNo.replaceAll('#', '').trim()
                                                   : (childToLaMap[trClean] ?? '');
 
-                                              // Allow cross-customer selection for Vehicle Loading (Skim Muatan)
-                                              // Only block LA invoices and those already linked to an LA
+                                              // Allow cross-customer selection for Vehicle Loading (Skim Muatan) & Skim ERP
+                                              // Only block child invoices already bundled into an LA
                                               final bool canSelect = linkedLaNo.isEmpty;
+                                              final bool isBelumErp = tr.erpSyncDate == null && tr.status != 'DIPINDAH';
 
                                               final String selectTooltip = isThisLa
-                                                  ? 'Invoice Lampiran tidak dapat dipilih'
+                                                  ? (isBelumErp
+                                                      ? 'Centang Invoice Lampiran (Belum ERP) untuk Skim ERP'
+                                                      : "Invoice Lampiran sudah ERP (${DateFormat('dd-MM-yyyy').format(tr.erpSyncDate!)})")
                                                   : (linkedLaNo.isNotEmpty
                                                       ? 'Invoice sudah digabung ke #$linkedLaNo'
-                                                      : 'Centang untuk Skim Muatan / Invoice Lampiran');
+                                                      : (isBelumErp
+                                                          ? 'Centang untuk Skim ERP / Skim Muatan / LA (Belum ERP)'
+                                                      : "Invoice sudah ERP (${DateFormat('dd-MM-yyyy').format(tr.erpSyncDate!)})"));
 
                                               return DataRow(
                                                 selected: isSelected,
