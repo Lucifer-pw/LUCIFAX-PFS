@@ -8395,12 +8395,16 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
                                               final String selectTooltip = isThisLa
                                                   ? (isBelumErp
                                                       ? 'Centang Invoice Lampiran (Belum ERP) untuk Skim ERP'
-                                                      : "Invoice Lampiran sudah ERP (${DateFormat('dd-MM-yyyy').format(tr.erpSyncDate!)})")
+                                                      : (tr.erpSyncDate != null
+                                                          ? "Invoice Lampiran sudah ERP (${DateFormat('dd-MM-yyyy').format(tr.erpSyncDate!)})"
+                                                          : "Invoice Lampiran (${tr.status})"))
                                                   : (linkedLaNo.isNotEmpty
                                                       ? 'Invoice sudah digabung ke #$linkedLaNo'
                                                       : (isBelumErp
                                                           ? 'Centang untuk Skim ERP / Skim Muatan / LA (Belum ERP)'
-                                                      : "Invoice sudah ERP (${DateFormat('dd-MM-yyyy').format(tr.erpSyncDate!)})"));
+                                                          : (tr.erpSyncDate != null
+                                                              ? "Invoice sudah ERP (${DateFormat('dd-MM-yyyy').format(tr.erpSyncDate!)})"
+                                                              : "Invoice status: ${tr.status}")));
 
                                               return DataRow(
                                                 selected: isSelected,
@@ -8539,8 +8543,8 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
                                                     Builder(
                                                       builder: (context) {
                                                         final customerInfo = _resolveCustomerDisplay(tr, masterCustomers);
-                                                        final firstLine = customerInfo['firstLine']!;
-                                                        final secondLine = customerInfo['secondLine']!;
+                                                        final firstLine = customerInfo['firstLine'] ?? '-';
+                                                        final secondLine = customerInfo['secondLine'] ?? '';
 
                                                         return Column(
                                                           mainAxisAlignment: MainAxisAlignment.center,

@@ -24,7 +24,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.345'; // v3.3.345 - Fitur Skim ERP & Rekonsiliasi Stok Opname Belum ERP terhadap Stok Awal Target
+const GATEWAY_VERSION = '3.3.346'; // v3.3.346 - Perbaikan null safety tooltip status ERP & rendering paginasi 100/hal
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
