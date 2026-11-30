@@ -2803,6 +2803,9 @@ class _ErpMatrixViewState extends State<ErpMatrixView> {
                     ...invoices.map((inv) {
                       if (inv is! Map) return const SizedBox();
                       final invNo = inv['invoiceNo'] ?? 0;
+                      final bool isLampiran = inv['isLampiran'] == true ||
+                          invNo.toString().toUpperCase().replaceAll('#', '').trim().startsWith('LA');
+                      final List<dynamic> sourceList = (inv['sourceInvoices'] as List<dynamic>?) ?? [];
                       final invItems = List<dynamic>.from(inv['items'] ?? []);
                       final calculatedInvTotal = invItems.fold(0.0, (sum, it) {
                         if (it is! Map) return sum;
@@ -2838,13 +2841,23 @@ class _ErpMatrixViewState extends State<ErpMatrixView> {
                             leading: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFF59E0B).withOpacity(0.15),
+                                color: isLampiran
+                                    ? const Color(0xFF0284C7).withOpacity(0.2)
+                                    : const Color(0xFFF59E0B).withOpacity(0.15),
                                 borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: const Color(0xFFF59E0B).withOpacity(0.3)),
+                                border: Border.all(
+                                  color: isLampiran
+                                      ? const Color(0xFF38BDF8).withOpacity(0.4)
+                                      : const Color(0xFFF59E0B).withOpacity(0.3),
+                                ),
                               ),
                               child: Text(
                                 '#$invNo',
-                                style: const TextStyle(color: Color(0xFFF59E0B), fontWeight: FontWeight.bold, fontSize: 13),
+                                style: TextStyle(
+                                  color: isLampiran ? const Color(0xFF38BDF8) : const Color(0xFFF59E0B),
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
+                                ),
                               ),
                             ),
                             title: Wrap(
@@ -2877,7 +2890,9 @@ class _ErpMatrixViewState extends State<ErpMatrixView> {
                               ],
                             ),
                             subtitle: Text(
-                              '${invItems.length} item',
+                              isLampiran && sourceList.isNotEmpty
+                                  ? '${invItems.length} item · Menggabungkan ${sourceList.length} faktur sample'
+                                  : '${invItems.length} item',
                               style: const TextStyle(color: Color(0xFF64748B), fontSize: 11),
                             ),
                             iconColor: const Color(0xFF94A3B8),

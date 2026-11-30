@@ -24,7 +24,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.346'; // v3.3.346 - Perbaikan null safety tooltip status ERP & rendering paginasi 100/hal
+const GATEWAY_VERSION = '3.3.347'; // v3.3.347 - Auto-cascade sinkronisasi ERP faktur Lampiran LA ke faktur anak SA, safety lock & pencegahan double-counting
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');

@@ -1491,7 +1491,10 @@ class FirebaseService {
   }
 
   Future<void> updateTransactionErpStatus(dynamic invoiceNo, DateTime? newErpSyncDate) async {
-    final docRef = _db.collection('transactions').doc(invoiceNo.toString());
+    final invClean = invoiceNo.toString().replaceAll('#', '').trim();
+    final docRef = _db.collection('transactions').doc(invClean);
+
+    List<String> childSourceIds = [];
 
     await _db.runTransaction((transaction) async {
       final snap = await transaction.get(docRef);
@@ -1533,13 +1536,35 @@ class FirebaseService {
         _addToErpSummary(transaction, newErpRef, newErpSnap, oldTr, newMonthYear!);
       }
 
+      final isLa = oldTr.isLampiran ||
+          invClean.toUpperCase().startsWith('LA') ||
+          getResolvedSourceInvoices(oldTr).isNotEmpty;
+      if (isLa) {
+        childSourceIds = getResolvedSourceInvoices(oldTr);
+      }
+
       transaction.update(docRef, {
         'erpSyncDate': newErpSyncDate != null ? Timestamp.fromDate(newErpSyncDate) : null,
       });
     });
 
     // Auto-sync ERP status to receivables collection
-    await syncReceivableErpStatus(invoiceNo, newErpSyncDate);
+    await syncReceivableErpStatus(invClean, newErpSyncDate);
+
+    // If this is an LA invoice, also cascade erpSyncDate to all its child source invoices!
+    if (childSourceIds.isNotEmpty) {
+      final effectiveTs = newErpSyncDate != null ? Timestamp.fromDate(newErpSyncDate) : null;
+      for (final srcId in childSourceIds) {
+        try {
+          await _db.collection('transactions').doc(srcId).update({
+            'erpSyncDate': effectiveTs,
+          });
+          await syncReceivableErpStatus(srcId, newErpSyncDate);
+        } catch (e) {
+          debugPrint("Error cascading ERP status to child invoice $srcId: $e");
+        }
+      }
+    }
   }
 
   Future<List<DocumentReference<Map<String, dynamic>>>> _resolveProductRefs(
@@ -2193,6 +2218,10 @@ class FirebaseService {
           'erpSyncDate': Timestamp.fromDate(tr.erpSyncDate!),
           'date': Timestamp.fromDate(tr.date),
           'grandTotal': tr.grandTotal,
+          'isLampiran': tr.isLampiran,
+          'lampiranInvoiceNo': tr.lampiranInvoiceNo,
+          'sourceInvoices': tr.sourceInvoices,
+          'note': tr.note,
           'items': tr.items.map((i) => {
             'productId': i.productId,
             'productName': i.productName,
@@ -2235,7 +2264,47 @@ class FirebaseService {
       }
     }
 
+    // Identify all synced LA invoices in this period and collect their child IDs
+    final Set<String> syncedLaNos = {};
+    final Set<String> childIdsCoveredByLa = {};
+
     for (var trData in rawTrDataList) {
+      final invId = (trData['id'] ?? trData['invoiceNo'] ?? '').toString().replaceAll('#', '').trim().toUpperCase();
+      final isLa = trData['isLampiran'] == true || invId.startsWith('LA');
+      if (isLa) {
+        syncedLaNos.add(invId);
+        final sources = trData['sourceInvoices'];
+        if (sources is List) {
+          for (var s in sources) {
+            final sClean = s.toString().replaceAll('#', '').trim().toUpperCase();
+            if (sClean.isNotEmpty) {
+              childIdsCoveredByLa.add(sClean);
+            }
+          }
+        }
+        final note = (trData['note'] ?? '').toString();
+        if (note.isNotEmpty) {
+          final matches = RegExp(r'#([a-zA-Z0-9_-]+)').allMatches(note);
+          for (final m in matches) {
+            final code = m.group(1)?.replaceAll('#', '').trim().toUpperCase();
+            if (code != null && code.isNotEmpty) {
+              childIdsCoveredByLa.add(code);
+            }
+          }
+        }
+      }
+    }
+
+    for (var trData in rawTrDataList) {
+      final invId = (trData['id'] ?? trData['invoiceNo'] ?? '').toString().replaceAll('#', '').trim().toUpperCase();
+      final linkedLa = (trData['lampiranInvoiceNo'] ?? '').toString().replaceAll('#', '').trim().toUpperCase();
+
+      // If this is a child invoice whose parent LA is already synced in ERP for this period,
+      // skip it to avoid double-counting items/weight/sample in Stok Matrix & Detail Invoice ERP!
+      if (childIdsCoveredByLa.contains(invId) || (linkedLa.isNotEmpty && syncedLaNos.contains(linkedLa))) {
+        continue;
+      }
+
       final Timestamp erpTs = trData['erpSyncDate'] as Timestamp;
       final erpDate = erpTs.toDate();
 
@@ -2299,6 +2368,9 @@ class FirebaseService {
         'grandTotal': calculatedGrandTotal,
         'date': Timestamp.fromDate(trDate),
         'erpSyncDate': Timestamp.fromDate(erpDate),
+        'isLampiran': trData['isLampiran'] == true || invoiceNo.toString().toUpperCase().replaceAll('#', '').trim().startsWith('LA'),
+        'sourceInvoices': trData['sourceInvoices'] ?? [],
+        'note': trData['note'] ?? '',
         'items': formattedItems,
       });
     }

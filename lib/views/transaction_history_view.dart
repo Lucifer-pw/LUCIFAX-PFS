@@ -1982,7 +1982,12 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                 const Spacer(),
                               const SizedBox(width: 16),
                               if (tr.erpSyncDate != null)
-                                Expanded(child: _buildDetailRow('Tgl ERP:', DateFormat('dd-MM-yyyy').format(tr.erpSyncDate!)))
+                                Expanded(
+                                  child: _buildDetailRow(
+                                    'Tgl ERP:',
+                                    "${DateFormat('dd-MM-yyyy').format(tr.erpSyncDate!)}${tr.lampiranInvoiceNo.trim().isNotEmpty ? ' (via #${tr.lampiranInvoiceNo.replaceAll('#', '').trim()})' : ''}",
+                                  ),
+                                )
                               else
                                 const Spacer(),
                             ],
@@ -3238,6 +3243,140 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
       return;
     }
 
+    final trProvider = Provider.of<TransactionProvider>(context, listen: false);
+    final trClean = tr.invoiceNo.toString().replaceAll('#', '').trim().toUpperCase();
+    final bool isLaInvoice = tr.isLampiran ||
+        trClean.startsWith('LA') ||
+        _firebaseService.getResolvedSourceInvoices(tr).isNotEmpty;
+
+    // Check if this is a child invoice linked to an LA
+    if (!isLaInvoice) {
+      String linkedLaNo = tr.lampiranInvoiceNo.replaceAll('#', '').trim();
+      model_tr.Transaction? parentLaTr;
+      if (linkedLaNo.isNotEmpty) {
+        parentLaTr = trProvider.transactions.where((t) =>
+            t.invoiceNo.toString().replaceAll('#', '').trim().toUpperCase() == linkedLaNo.toUpperCase()).firstOrNull;
+      }
+      if (parentLaTr == null) {
+        // Reverse check across transactions
+        parentLaTr = trProvider.transactions.where((t) {
+          final isTLa = t.isLampiran || t.invoiceNo.toString().toUpperCase().replaceAll('#', '').startsWith('LA');
+          if (!isTLa) return false;
+          final sources = _firebaseService.getResolvedSourceInvoices(t).map((s) => s.toUpperCase()).toSet();
+          return sources.contains(trClean);
+        }).firstOrNull;
+        if (parentLaTr != null) {
+          linkedLaNo = parentLaTr.invoiceNo.toString().replaceAll('#', '').trim();
+        }
+      }
+
+      if (parentLaTr != null) {
+        final parentCleanNo = parentLaTr.invoiceNo.toString().replaceAll('#', '').trim();
+        if (parentLaTr.erpSyncDate != null) {
+          // Case 1: Parent LA is already synced to ERP -> Child is locked to prevent stock discrepancy!
+          showDialog(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              backgroundColor: const Color(0xFF1E293B),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              title: const Row(
+                children: [
+                  Icon(Icons.lock_rounded, color: Colors.amberAccent, size: 24),
+                  SizedBox(width: 8),
+                  Text('Faktur Anak Terkunci', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+                ],
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.amber.withOpacity(0.12),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.amberAccent.withOpacity(0.3)),
+                    ),
+                    child: Text(
+                      'Faktur ini tergabung dalam Faktur Lampiran #$parentCleanNo yang sudah sinkron ke ERP (${DateFormat('dd-MM-yyyy').format(parentLaTr!.erpSyncDate!)}).\n\nStatus ERP faktur anak dikunci agar data Stok Opname dan Laporan ERP tetap konsisten.\n\nJika ingin mengubah tanggal atau membatalkan ERP, silakan lakukan langsung melalui faktur induk #$parentCleanNo.',
+                      style: const TextStyle(color: Color(0xFFFDE68A), fontSize: 12.5, height: 1.45),
+                    ),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Tutup', style: TextStyle(color: Colors.white70)),
+                ),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7)),
+                  icon: const Icon(Icons.open_in_new_rounded, size: 16, color: Colors.white),
+                  label: Text('Buka Status ERP #$parentCleanNo', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _showUpdateErpStatusDialog(parentLaTr!);
+                  },
+                ),
+              ],
+            ),
+          );
+          return;
+        } else {
+          // Case 2: Parent LA is NOT yet in ERP -> Recommend syncing via parent LA
+          showDialog(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              backgroundColor: const Color(0xFF1E293B),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              title: const Row(
+                children: [
+                  Icon(Icons.info_outline_rounded, color: Color(0xFF38BDF8), size: 24),
+                  SizedBox(width: 8),
+                  Text('Faktur Bagian dari Lampiran', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+                ],
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0284C7).withOpacity(0.12),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.3)),
+                    ),
+                    child: Text(
+                      'Faktur ini tergabung dalam Faktur Lampiran #$parentCleanNo yang saat ini BELUM masuk ke ERP.\n\nSangat disarankan untuk memperbarui status ERP langsung melalui Faktur Lampiran #$parentCleanNo agar seluruh faktur sample otomatis tersinkronisasi bersamaan.',
+                      style: const TextStyle(color: Color(0xFFBAE6FD), fontSize: 12.5, height: 1.45),
+                    ),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Batal', style: TextStyle(color: Colors.white70)),
+                ),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7)),
+                  icon: const Icon(Icons.hub_rounded, size: 16, color: Colors.white),
+                  label: Text('Buka Update ERP #$parentCleanNo', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _showUpdateErpStatusDialog(parentLaTr!);
+                  },
+                ),
+              ],
+            ),
+          );
+          return;
+        }
+      }
+    }
+
+    final List<String> childSourceIds = isLaInvoice ? _firebaseService.getResolvedSourceInvoices(tr) : [];
     final bool initialHasSync = tr.erpSyncDate != null;
     final DateTime? initialSyncDate = tr.erpSyncDate;
     bool hasSync = tr.erpSyncDate != null;
@@ -3269,6 +3408,30 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
               content: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (isLaInvoice && childSourceIds.isNotEmpty) ...[
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0284C7).withOpacity(0.12),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.3)),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(Icons.hub_rounded, color: Color(0xFF38BDF8), size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Faktur Lampiran ini menggabungkan ${childSourceIds.length} faktur sample (#${childSourceIds.take(3).join(', ')}${childSourceIds.length > 3 ? '...' : ''}). Menyimpan tanggal ERP di sini akan otomatis menyinkronkan seluruh faktur anak tersebut.',
+                              style: const TextStyle(color: Color(0xFFBAE6FD), fontSize: 11.5, height: 1.35),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   if (isSubmitting) ...[
                     Container(
                       width: double.infinity,
@@ -3405,7 +3568,14 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                             if (context.mounted) {
                               Navigator.pop(context);
                               ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('✅ Status ERP berhasil diperbarui!'), backgroundColor: Colors.teal),
+                                SnackBar(
+                                  content: Text(
+                                    isLaInvoice && childSourceIds.isNotEmpty
+                                        ? '✅ Status ERP #${tr.invoiceNo} & ${childSourceIds.length} faktur anak berhasil disinkronkan!'
+                                        : '✅ Status ERP berhasil diperbarui!',
+                                  ),
+                                  backgroundColor: Colors.teal,
+                                ),
                               );
                             }
                           } catch (e) {
@@ -8752,37 +8922,44 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
                                                   ),
                                                   DataCell(
                                                     Center(
-                                                      child: InkWell(
-                                                        onTap: () => _showUpdateErpStatusDialog(tr),
-                                                        borderRadius: BorderRadius.circular(12),
-                                                        child: Container(
-                                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                                          decoration: BoxDecoration(
-                                                            color: tr.status == 'DIPINDAH'
-                                                                ? Colors.purpleAccent.withOpacity(0.15)
-                                                                : (tr.erpSyncDate != null
-                                                                    ? Colors.amberAccent.withOpacity(0.15)
-                                                                    : Colors.white10),
-                                                            borderRadius: BorderRadius.circular(12),
-                                                            border: Border.all(
+                                                      child: Tooltip(
+                                                        message: tr.status == 'DIPINDAH'
+                                                            ? 'Invoice ini dipindah ke transaksi lain'
+                                                            : (linkedLaNo.isNotEmpty && tr.erpSyncDate != null
+                                                                ? 'Tersinkronisasi via Lampiran #$linkedLaNo'
+                                                                : 'Klik untuk ubah status ERP'),
+                                                        child: InkWell(
+                                                          onTap: () => _showUpdateErpStatusDialog(tr),
+                                                          borderRadius: BorderRadius.circular(12),
+                                                          child: Container(
+                                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                                            decoration: BoxDecoration(
                                                               color: tr.status == 'DIPINDAH'
-                                                                  ? Colors.purpleAccent
-                                                                  : (tr.erpSyncDate != null ? Colors.amberAccent : Colors.white24),
-                                                              width: 0.5,
+                                                                  ? Colors.purpleAccent.withOpacity(0.15)
+                                                                  : (tr.erpSyncDate != null
+                                                                      ? Colors.amberAccent.withOpacity(0.15)
+                                                                      : Colors.white10),
+                                                              borderRadius: BorderRadius.circular(12),
+                                                              border: Border.all(
+                                                                color: tr.status == 'DIPINDAH'
+                                                                    ? Colors.purpleAccent
+                                                                    : (tr.erpSyncDate != null ? Colors.amberAccent : Colors.white24),
+                                                                width: 0.5,
+                                                              ),
                                                             ),
-                                                          ),
-                                                          child: Text(
-                                                            tr.status == 'DIPINDAH'
-                                                                ? 'DIPINDAH'
-                                                                : (tr.erpSyncDate != null
-                                                                    ? DateFormat('dd-MM-yyyy').format(tr.erpSyncDate!)
-                                                                    : 'BELUM ERP'),
-                                                            style: TextStyle(
-                                                              color: tr.status == 'DIPINDAH'
-                                                                  ? Colors.purpleAccent
-                                                                  : (tr.erpSyncDate != null ? Colors.amberAccent : Colors.white54),
-                                                              fontSize: 10,
-                                                              fontWeight: FontWeight.bold,
+                                                            child: Text(
+                                                              tr.status == 'DIPINDAH'
+                                                                  ? 'DIPINDAH'
+                                                                  : (tr.erpSyncDate != null
+                                                                      ? "${DateFormat('dd-MM-yyyy').format(tr.erpSyncDate!)}${linkedLaNo.isNotEmpty ? ' (LA)' : ''}"
+                                                                      : 'BELUM ERP'),
+                                                              style: TextStyle(
+                                                                color: tr.status == 'DIPINDAH'
+                                                                    ? Colors.purpleAccent
+                                                                    : (tr.erpSyncDate != null ? Colors.amberAccent : Colors.white54),
+                                                                fontSize: 10,
+                                                                fontWeight: FontWeight.bold,
+                                                              ),
                                                             ),
                                                           ),
                                                         ),
