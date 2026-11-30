@@ -24,7 +24,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.342'; // v3.3.342 - Sequential running stock mutation tracking untuk child invoice pada transaksi Lampiran (LA)
+const GATEWAY_VERSION = '3.3.343'; // v3.3.343 - Natural sorting urutan invoice child lampiran (SA65 dulu baru SA66)
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');

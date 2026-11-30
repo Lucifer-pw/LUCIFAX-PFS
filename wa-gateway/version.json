@@ -1,7 +1,7 @@
 {
-  "gateway": "3.3.342",
+  "gateway": "3.3.343",
   "files": {
-    "server.js": "3.3.342",
+    "server.js": "3.3.343",
     "autonomous-po-processor.js": "3.3.326",
     "wavis-interactive-engine.js": "3.3.326",
     "wavis-pdf-generator.js": "3.3.301",
@@ -14,5 +14,5 @@
     "update.bat": "3.3.310"
   },
   "updatedAt": "2026-11-30",
-  "changelog": "v3.3.342: Sequential running stock mutation tracking untuk child invoice pada transaksi Lampiran (LA)."
+  "changelog": "v3.3.343: Natural sorting urutan invoice child lampiran (SA65 dulu baru SA66) pada logging mutasi stok."
 }

@@ -1551,29 +1551,51 @@ class FirebaseService {
     return resolver.getRefsForKodeInduk(kInduk);
   }
 
+  /// Natural comparison for invoice numbers (e.g. SA65 < SA66, SA9 < SA10, 625 < 634)
+  static int compareInvoiceNumbers(String a, String b) {
+    final cleanA = a.replaceAll('#', '').trim().toUpperCase();
+    final cleanB = b.replaceAll('#', '').trim().toUpperCase();
+    final reg = RegExp(r'^([A-Z]*)(\d+)?(.*)$');
+    final matchA = reg.firstMatch(cleanA);
+    final matchB = reg.firstMatch(cleanB);
+    if (matchA != null && matchB != null) {
+      final prefixA = matchA.group(1) ?? '';
+      final prefixB = matchB.group(1) ?? '';
+      if (prefixA != prefixB) return prefixA.compareTo(prefixB);
+      final numA = int.tryParse(matchA.group(2) ?? '');
+      final numB = int.tryParse(matchB.group(2) ?? '');
+      if (numA != null && numB != null && numA != numB) {
+        return numA.compareTo(numB);
+      }
+    }
+    return cleanA.compareTo(cleanB);
+  }
+
   // Resolves the list of child/source invoice numbers for an LA invoice.
   // Checks sourceInvoices field first; if empty, falls back to parsing invoice numbers from note.
+  // Returns invoice numbers sorted naturally (e.g. SA65 before SA66).
   List<String> getResolvedSourceInvoices(model_tr.Transaction tr) {
+    List<String> list = [];
     if (tr.sourceInvoices.isNotEmpty) {
-      return tr.sourceInvoices
+      list = tr.sourceInvoices
           .map((e) => e.replaceAll('#', '').trim())
           .where((e) => e.isNotEmpty)
           .toList();
-    }
-    final isLa = tr.isLampiran ||
-        tr.invoiceNo.toUpperCase().replaceAll('#', '').trim().startsWith('LA');
-    if (isLa && tr.note.isNotEmpty) {
-      final matches = RegExp(r'#([a-zA-Z0-9_-]+)').allMatches(tr.note);
-      final list = <String>[];
-      for (final m in matches) {
-        final code = m.group(1)?.replaceAll('#', '').trim();
-        if (code != null && code.isNotEmpty && !list.contains(code)) {
-          list.add(code);
+    } else {
+      final isLa = tr.isLampiran ||
+          tr.invoiceNo.toUpperCase().replaceAll('#', '').trim().startsWith('LA');
+      if (isLa && tr.note.isNotEmpty) {
+        final matches = RegExp(r'#([a-zA-Z0-9_-]+)').allMatches(tr.note);
+        for (final m in matches) {
+          final code = m.group(1)?.replaceAll('#', '').trim();
+          if (code != null && code.isNotEmpty && !list.contains(code)) {
+            list.add(code);
+          }
         }
       }
-      return list;
     }
-    return [];
+    list.sort(compareInvoiceNumbers);
+    return list;
   }
 
   // Update delivery status (DIKIRIM / PENDING) and deliveryDate with automatic stock deduction/restoration
@@ -1654,6 +1676,9 @@ class FirebaseService {
           childTransactions.add(model_tr.Transaction.fromMap(snap.data()!, snap.id));
         }
       }
+
+      // Sort child transactions naturally (e.g. SA65 before SA66)
+      childTransactions.sort((a, b) => compareInvoiceNumbers(a.invoiceNo, b.invoiceNo));
 
       if (newStatus == 'DIKIRIM') {
         // Find children that are NOT yet DIKIRIM (PENDING)
