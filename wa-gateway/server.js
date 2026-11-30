@@ -24,7 +24,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.341'; // v3.3.341 - Multi-receipt support untuk pembayaran cicilan bertahap & upload per cicilan
+const GATEWAY_VERSION = '3.3.342'; // v3.3.342 - Sequential running stock mutation tracking untuk child invoice pada transaksi Lampiran (LA)
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');

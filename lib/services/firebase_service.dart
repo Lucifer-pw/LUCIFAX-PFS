@@ -1741,23 +1741,42 @@ class FirebaseService {
             });
           });
 
-          // Log stock mutations for pending children
+          // Log stock mutations for pending children with sequential running stock tracking
           final List<StockMutation> mutations = [];
+          final Map<String, double> runningStockPerKodeInduk = {};
+          final Map<String, String> productNamePerKodeInduk = {};
+
+          for (var entry in deltaPerKodeInduk.entries) {
+            final kInduk = entry.key;
+            final totalDelta = entry.value; // Negative for DIKIRIM (e.g. -12.0)
+            final refs = resolver.getRefsForKodeInduk(kInduk);
+            double currentDbStock = 0;
+            String pName = kInduk;
+            if (refs.isNotEmpty) {
+              final pSnap = await refs.first.get();
+              if (pSnap.exists) {
+                final data = pSnap.data() as Map<String, dynamic>?;
+                currentDbStock = (data?['stock'] ?? 0.0).toDouble();
+                pName = data?['name'] ?? kInduk;
+              }
+            }
+            // Since the transaction already deducted totalDelta (currentDbStock = initialStock + totalDelta),
+            // the initial stock before this batch was: currentDbStock - totalDelta
+            runningStockPerKodeInduk[kInduk] = currentDbStock - totalDelta;
+            productNamePerKodeInduk[kInduk] = pName;
+          }
+
+          final baseTime = DateTime.now();
+          int mutationIdx = 0;
+
           for (var child in pendingChildren) {
             for (var item in child.items) {
               final kInduk = resolver.resolveKodeInduk(item.productId, item.productName);
-              final refs = resolver.getRefsForKodeInduk(kInduk);
-              String pName = item.productName;
-              double currentStockAfter = 0;
-              if (refs.isNotEmpty) {
-                final pSnap = await refs.first.get();
-                if (pSnap.exists) {
-                  final data = pSnap.data() as Map<String, dynamic>?;
-                  currentStockAfter = (data?['stock'] ?? 0.0).toDouble();
-                  pName = data?['name'] ?? item.productName;
-                }
-              }
-              final stockBefore = currentStockAfter + item.qty;
+              final pName = productNamePerKodeInduk[kInduk] ?? item.productName;
+              final currentStock = runningStockPerKodeInduk[kInduk] ?? 0.0;
+              final stockBefore = currentStock;
+              final stockAfter = stockBefore - item.qty;
+              runningStockPerKodeInduk[kInduk] = stockAfter;
 
               mutations.add(StockMutation(
                 id: '',
@@ -1766,11 +1785,12 @@ class FirebaseService {
                 type: 'KELUAR',
                 qty: -item.qty,
                 stockBefore: stockBefore,
-                stockAfter: currentStockAfter,
+                stockAfter: stockAfter,
                 reference: 'Invoice #${child.invoiceNo} (via Lampiran #$invClean)',
                 customerName: child.customerName,
-                timestamp: DateTime.now(),
+                timestamp: baseTime.add(Duration(milliseconds: mutationIdx * 50)),
               ));
+              mutationIdx++;
             }
           }
 
@@ -1841,23 +1861,42 @@ class FirebaseService {
             });
           });
 
-          // Log stock mutations (RETUR_STATUS)
+          // Log stock mutations (RETUR_STATUS) with sequential running stock tracking
           final List<StockMutation> mutations = [];
+          final Map<String, double> runningStockPerKodeInduk = {};
+          final Map<String, String> productNamePerKodeInduk = {};
+
+          for (var entry in deltaPerKodeInduk.entries) {
+            final kInduk = entry.key;
+            final totalDelta = entry.value; // Positive for RETUR_STATUS (e.g. +12.0)
+            final refs = resolver.getRefsForKodeInduk(kInduk);
+            double currentDbStock = 0;
+            String pName = kInduk;
+            if (refs.isNotEmpty) {
+              final pSnap = await refs.first.get();
+              if (pSnap.exists) {
+                final data = pSnap.data() as Map<String, dynamic>?;
+                currentDbStock = (data?['stock'] ?? 0.0).toDouble();
+                pName = data?['name'] ?? kInduk;
+              }
+            }
+            // Since the transaction already added totalDelta (currentDbStock = initialStock + totalDelta),
+            // the initial stock before this batch was: currentDbStock - totalDelta
+            runningStockPerKodeInduk[kInduk] = currentDbStock - totalDelta;
+            productNamePerKodeInduk[kInduk] = pName;
+          }
+
+          final baseTime = DateTime.now();
+          int mutationIdx = 0;
+
           for (var child in deliveredChildren) {
             for (var item in child.items) {
               final kInduk = resolver.resolveKodeInduk(item.productId, item.productName);
-              final refs = resolver.getRefsForKodeInduk(kInduk);
-              String pName = item.productName;
-              double currentStockAfter = 0;
-              if (refs.isNotEmpty) {
-                final pSnap = await refs.first.get();
-                if (pSnap.exists) {
-                  final data = pSnap.data() as Map<String, dynamic>?;
-                  currentStockAfter = (data?['stock'] ?? 0.0).toDouble();
-                  pName = data?['name'] ?? item.productName;
-                }
-              }
-              final stockBefore = currentStockAfter - item.qty;
+              final pName = productNamePerKodeInduk[kInduk] ?? item.productName;
+              final currentStock = runningStockPerKodeInduk[kInduk] ?? 0.0;
+              final stockBefore = currentStock;
+              final stockAfter = stockBefore + item.qty;
+              runningStockPerKodeInduk[kInduk] = stockAfter;
 
               mutations.add(StockMutation(
                 id: '',
@@ -1866,11 +1905,12 @@ class FirebaseService {
                 type: 'RETUR_STATUS',
                 qty: item.qty,
                 stockBefore: stockBefore,
-                stockAfter: currentStockAfter,
+                stockAfter: stockAfter,
                 reference: 'Retur Status #${child.invoiceNo} (via Lampiran #$invClean)',
                 customerName: child.customerName,
-                timestamp: DateTime.now(),
+                timestamp: baseTime.add(Duration(milliseconds: mutationIdx * 50)),
               ));
+              mutationIdx++;
             }
           }
 
