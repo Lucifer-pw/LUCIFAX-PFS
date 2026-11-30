@@ -1969,8 +1969,16 @@ class _ProductListViewState extends State<ProductListView> {
               customDate: customDate,
             );
 
+            final isMobile = MediaQuery.of(context).size.width < 768;
             return AlertDialog(
               backgroundColor: const Color(0xFF1E293B),
+              insetPadding: EdgeInsets.symmetric(
+                horizontal: isMobile ? 8 : 20,
+                vertical: isMobile ? 8 : 14,
+              ),
+              titlePadding: EdgeInsets.fromLTRB(isMobile ? 12 : 20, isMobile ? 12 : 16, isMobile ? 12 : 20, 0),
+              contentPadding: EdgeInsets.fromLTRB(isMobile ? 12 : 20, 10, isMobile ? 12 : 20, 4),
+              actionsPadding: EdgeInsets.symmetric(horizontal: isMobile ? 12 : 20, vertical: 4),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
               title: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -2074,12 +2082,14 @@ class _ProductListViewState extends State<ProductListView> {
               content: Builder(
                 builder: (context) {
                   final isMobile = MediaQuery.of(context).size.width < 768;
+                  final screenWidth = MediaQuery.of(context).size.width;
+                  final screenHeight = MediaQuery.of(context).size.height;
                   final authProvider = Provider.of<AuthProvider>(context, listen: false);
                   final isDeveloper = authProvider.currentUser?.role == 'developer' || authProvider.currentUser?.role == 'admin';
 
                   return SizedBox(
-                    width: isMobile ? double.maxFinite : 980,
-                    height: 440,
+                    width: isMobile ? double.maxFinite : (screenWidth * 0.88).clamp(950.0, 1200.0),
+                    height: isMobile ? (screenHeight * 0.8) : (screenHeight * 0.82).clamp(620.0, 920.0),
                     child: StreamBuilder<List<StockMutation>>(
                       stream: firebaseService.streamStockMutations(
                         product.kodeInduk,
@@ -2211,9 +2221,9 @@ class _ProductListViewState extends State<ProductListView> {
                                     child: DataTable(
                                 columnSpacing: 12,
                                 horizontalMargin: 0,
-                                headingRowHeight: 36,
-                                dataRowMinHeight: 34,
-                                dataRowMaxHeight: 50,
+                                headingRowHeight: 32,
+                                dataRowMinHeight: 30,
+                                dataRowMaxHeight: 36,
                                 headingTextStyle: const TextStyle(
                                   color: Color(0xFF94A3B8),
                                   fontWeight: FontWeight.bold,
@@ -2331,7 +2341,10 @@ class _ProductListViewState extends State<ProductListView> {
                                       if (isDeveloper)
                                         DataCell(
                                           IconButton(
-                                            icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 18),
+                                            padding: EdgeInsets.zero,
+                                            constraints: const BoxConstraints(),
+                                            splashRadius: 16,
+                                            icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 16),
                                             tooltip: 'Hapus Log Mutasi (Developer)',
                                             onPressed: () => _confirmDeleteMutation(context, m),
                                           ),
@@ -2387,13 +2400,15 @@ class _ProductListViewState extends State<ProductListView> {
               customDate: customDate,
             );
             final isMobile = MediaQuery.of(context).size.width < 768;
-
             return AlertDialog(
               backgroundColor: const Color(0xFF1E293B),
               insetPadding: EdgeInsets.symmetric(
-                horizontal: isMobile ? 8 : 24,
-                vertical: isMobile ? 12 : 24,
+                horizontal: isMobile ? 8 : 20,
+                vertical: isMobile ? 8 : 14,
               ),
+              titlePadding: EdgeInsets.fromLTRB(isMobile ? 12 : 20, isMobile ? 12 : 16, isMobile ? 12 : 20, 0),
+              contentPadding: EdgeInsets.fromLTRB(isMobile ? 12 : 20, 10, isMobile ? 12 : 20, 4),
+              actionsPadding: EdgeInsets.symmetric(horizontal: isMobile ? 12 : 20, vertical: 4),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
               title: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -2548,11 +2563,13 @@ class _ProductListViewState extends State<ProductListView> {
               content: Builder(
                 builder: (context) {
                   final isMobile = MediaQuery.of(context).size.width < 768;
+                  final screenWidth = MediaQuery.of(context).size.width;
+                  final screenHeight = MediaQuery.of(context).size.height;
                   final authProvider = Provider.of<AuthProvider>(context, listen: false);
                   final isDeveloper = authProvider.currentUser?.role == 'developer' || authProvider.currentUser?.role == 'admin';
                   return SizedBox(
-                    width: isMobile ? double.maxFinite : 1240,
-                    height: isMobile ? MediaQuery.of(context).size.height * 0.6 : 480,
+                    width: isMobile ? double.maxFinite : (screenWidth * 0.92).clamp(1150.0, 1440.0),
+                    height: isMobile ? (screenHeight * 0.8) : (screenHeight * 0.82).clamp(620.0, 920.0),
                     child: StreamBuilder<List<StockMutation>>(
                   stream: firebaseService.streamAllStockMutations(
                     startDate: range['start'],
@@ -2705,9 +2722,9 @@ class _ProductListViewState extends State<ProductListView> {
                                 child: DataTable(
                                   columnSpacing: 10,
                                   horizontalMargin: 0,
-                                  headingRowHeight: 36,
-                                  dataRowMinHeight: 34,
-                                  dataRowMaxHeight: 50,
+                                  headingRowHeight: 32,
+                                  dataRowMinHeight: 30,
+                                  dataRowMaxHeight: 36,
                                   headingTextStyle: const TextStyle(
                                     color: Color(0xFF94A3B8),
                                     fontWeight: FontWeight.bold,
@@ -2847,7 +2864,10 @@ class _ProductListViewState extends State<ProductListView> {
                                         if (isDeveloper)
                                           DataCell(
                                             IconButton(
-                                              icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 18),
+                                              padding: EdgeInsets.zero,
+                                              constraints: const BoxConstraints(),
+                                              splashRadius: 16,
+                                              icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 16),
                                               tooltip: 'Hapus Log Mutasi (Developer)',
                                               onPressed: () => _confirmDeleteMutation(context, m),
                                             ),

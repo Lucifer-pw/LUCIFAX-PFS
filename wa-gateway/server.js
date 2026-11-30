@@ -24,7 +24,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.343'; // v3.3.343 - Natural sorting urutan invoice child lampiran (SA65 dulu baru SA66)
+const GATEWAY_VERSION = '3.3.344'; // v3.3.344 - Perluasan layout dialog Riwayat Mutasi Stok agar dapat menampilkan 10-15 baris langsung
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
