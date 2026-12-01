@@ -459,6 +459,7 @@ class ErpSkimService {
         .toSet();
 
     final effectiveTransactions = unErpTransactions.where((t) {
+      if (t.isLocked) return false;
       final linkedLa = t.lampiranInvoiceNo.toUpperCase().replaceAll('#', '').trim();
       if (linkedLa.isNotEmpty && selectedLaNos.contains(linkedLa)) {
         return false;

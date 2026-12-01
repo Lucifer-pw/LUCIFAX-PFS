@@ -1,7 +1,7 @@
 {
-  "gateway": "3.3.355",
+  "gateway": "3.3.356",
   "files": {
-    "server.js": "3.3.355",
+    "server.js": "3.3.356",
     "autonomous-po-processor.js": "3.3.326",
     "wavis-interactive-engine.js": "3.3.326",
     "wavis-pdf-generator.js": "3.3.301",
@@ -14,5 +14,5 @@
     "update.bat": "3.3.310"
   },
   "updatedAt": "2026-12-01",
-  "changelog": "v3.3.355: Filter non-PO untuk laporan selisih nota/perhitungan biaya/diskon agar tidak salah dibuatkan PO otomatis."
+  "changelog": "v3.3.356: Blokir centang & filter BELUM SYNC untuk DIPINDAH; sembunyikan invoice LOCKED di Kartu Piutang, Tautkan Transfer, Skim ERP, Ranking & Analitik."
 }

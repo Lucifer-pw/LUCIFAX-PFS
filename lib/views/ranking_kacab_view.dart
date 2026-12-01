@@ -1028,7 +1028,10 @@ class _RankingKacabViewState extends State<RankingKacabView> {
     final trProvider = Provider.of<TransactionProvider>(context);
     final custProvider = Provider.of<CustomerProvider>(context);
 
-    final computed = _computeRankingData(trProvider.transactions, custProvider.customers);
+    final computed = _computeRankingData(
+      trProvider.transactions.where((t) => !t.isLocked).toList(),
+      custProvider.customers,
+    );
     final List<Map<String, dynamic>> rankingData = computed['outlets'] as List<Map<String, dynamic>>;
     final bool isFallbackToAll = computed['isFallback'] as bool;
 

@@ -7754,6 +7754,12 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
         } else if (_statusFilter == "ERP_SYNC") {
           if (tr.erpSyncDate == null) return false;
         } else if (_statusFilter == "ERP_NOT_SYNC") {
+          final isMoved = tr.status == 'DIPINDAH' ||
+              tr.note.startsWith('DIPINDAH') ||
+              tr.movedToInvoice.isNotEmpty ||
+              tr.movedItems.isNotEmpty ||
+              tr.grandTotal <= 0;
+          if (isMoved) return false;
           if (tr.erpSyncDate != null) return false;
         }
       }
@@ -8557,8 +8563,13 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
                                                               final String linkedLaNo = tr.lampiranInvoiceNo.isNotEmpty
                                                                   ? tr.lampiranInvoiceNo.replaceAll('#', '').trim()
                                                                   : (childToLaMap[trClean] ?? '');
-                                                              final bool canSelect = linkedLaNo.isEmpty;
-                                                              final bool isBelumErp = tr.erpSyncDate == null && tr.status != 'DIPINDAH';
+                                                              final bool isMoved = tr.status == 'DIPINDAH' ||
+                                                                  tr.note.startsWith('DIPINDAH') ||
+                                                                  tr.movedToInvoice.isNotEmpty ||
+                                                                  tr.movedItems.isNotEmpty ||
+                                                                  tr.grandTotal <= 0;
+                                                              final bool canSelect = linkedLaNo.isEmpty && !isMoved;
+                                                              final bool isBelumErp = tr.erpSyncDate == null && !isMoved;
                                                               if (canSelect && isBelumErp) {
                                                                 _selectedInvoiceNos.add(tr.invoiceNo.toString());
                                                               }
@@ -8569,8 +8580,13 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
                                                               final String linkedLaNo = tr.lampiranInvoiceNo.isNotEmpty
                                                                   ? tr.lampiranInvoiceNo.replaceAll('#', '').trim()
                                                                   : (childToLaMap[trClean] ?? '');
-                                                              final bool canSelect = linkedLaNo.isEmpty;
-                                                              final bool isBelumErp = tr.erpSyncDate == null && tr.status != 'DIPINDAH';
+                                                              final bool isMoved = tr.status == 'DIPINDAH' ||
+                                                                  tr.note.startsWith('DIPINDAH') ||
+                                                                  tr.movedToInvoice.isNotEmpty ||
+                                                                  tr.movedItems.isNotEmpty ||
+                                                                  tr.grandTotal <= 0;
+                                                              final bool canSelect = linkedLaNo.isEmpty && !isMoved;
+                                                              final bool isBelumErp = tr.erpSyncDate == null && !isMoved;
                                                               if (canSelect && isBelumErp) {
                                                                 _selectedInvoiceNos.add(tr.invoiceNo.toString());
                                                               }
@@ -8641,11 +8657,18 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
                                                   : (childToLaMap[trClean] ?? '');
 
                                               // Allow cross-customer selection for Vehicle Loading (Skim Muatan) & Skim ERP
-                                              // Only block child invoices already bundled into an LA
-                                              final bool canSelect = linkedLaNo.isEmpty;
-                                              final bool isBelumErp = tr.erpSyncDate == null && tr.status != 'DIPINDAH';
+                                              // Block child invoices already bundled into an LA and moved (DIPINDAH) invoices
+                                              final bool isMoved = tr.status == 'DIPINDAH' ||
+                                                  tr.note.startsWith('DIPINDAH') ||
+                                                  tr.movedToInvoice.isNotEmpty ||
+                                                  tr.movedItems.isNotEmpty ||
+                                                  tr.grandTotal <= 0;
+                                              final bool canSelect = linkedLaNo.isEmpty && !isMoved;
+                                              final bool isBelumErp = tr.erpSyncDate == null && !isMoved;
 
-                                              final String selectTooltip = isThisLa
+                                              final String selectTooltip = isMoved
+                                                  ? 'Invoice berstatus DIPINDAH tidak dapat dipilih'
+                                                  : (isThisLa
                                                   ? (isBelumErp
                                                       ? 'Centang Invoice Lampiran (Belum ERP) untuk Skim ERP'
                                                       : (tr.erpSyncDate != null
@@ -8657,7 +8680,7 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
                                                           ? 'Centang untuk Skim ERP / Skim Muatan / LA (Belum ERP)'
                                                           : (tr.erpSyncDate != null
                                                               ? "Invoice sudah ERP (${DateFormat('dd-MM-yyyy').format(tr.erpSyncDate!)})"
-                                                              : "Invoice status: ${tr.status}")));
+                                                              : "Invoice status: ${tr.status}"))));
 
                                               return DataRow(
                                                 selected: isSelected,

@@ -56,7 +56,7 @@ class _KMeansAnalysisViewState extends State<KMeansAnalysisView> {
       final stockProvider = Provider.of<StockProvider>(context, listen: false);
 
       final products = productProvider.products;
-      final allTransactions = trProvider.transactions;
+      final allTransactions = trProvider.transactions.where((t) => !t.isLocked).toList();
       _lastProcessedTrCount = allTransactions.length;
 
       final initialStocks = await stockProvider.fetchInitialStocks(_selectedMonthYear == 'Semua Periode (Semua Histori)' ? '06-2026' : _selectedMonthYear);
@@ -1198,8 +1198,9 @@ class _KMeansAnalysisViewState extends State<KMeansAnalysisView> {
     final trProvider = Provider.of<TransactionProvider>(context);
     final now = DateTime.now();
 
-    // Filter transactions with status DIKIRIM or delay > 0
+    // Filter transactions with status DIKIRIM or delay > 0 (exclude locked)
     final pendingDeliveries = trProvider.transactions.where((t) {
+      if (t.isLocked) return false;
       final status = t.status.toUpperCase();
       final delivDate = t.deliveryDate ?? t.date;
       return status == 'DIKIRIM' || t.date.difference(delivDate).inDays > 0;

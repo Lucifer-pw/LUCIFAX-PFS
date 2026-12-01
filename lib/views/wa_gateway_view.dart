@@ -3441,10 +3441,10 @@ Kirim besok pagi ya pak bc''';
                       builder: (context, recProv, trProv, _) {
                         final Map<String, _InvoiceLinkCandidate> candidateMap = {};
 
-                        // 1. Ambil data Kartu Piutang (HANYA faktur yang BELUM lunas)
+                        // 1. Ambil data Kartu Piutang (HANYA faktur yang BELUM lunas & TIDAK di-lock)
                         for (final r in recProv.receivables) {
                           final cleanNo = r.noInvoice.replaceAll('#', '').trim();
-                          if (cleanNo.isEmpty || r.isLunas) continue;
+                          if (cleanNo.isEmpty || r.isLunas || r.isLocked) continue;
                           final rem = r.remainingAmount;
                           final isExact = targetAmount > 0 &&
                               (((r.nominal - targetAmount).abs() <= 100) || ((rem - targetAmount).abs() <= 100));
@@ -3460,10 +3460,14 @@ Kirim besok pagi ya pak bc''';
                           );
                         }
 
-                        // 2. Lengkapi dari daftar transaksi (faktur baru atau belum ada di piutang, HANYA yang UNPAID)
+                        // 2. Lengkapi dari daftar transaksi (faktur baru atau belum ada di piutang, HANYA yang UNPAID, tidak di-lock, & bukan DIPINDAH)
                         for (final t in trProv.transactions) {
                           final cleanNo = t.invoiceNo.replaceAll('#', '').trim();
-                          if (cleanNo.isEmpty || t.statusTransfer.toUpperCase() == 'PAID') continue;
+                          if (cleanNo.isEmpty ||
+                              t.isLocked ||
+                              t.status == 'DIPINDAH' ||
+                              t.grandTotal <= 0 ||
+                              t.statusTransfer.toUpperCase() == 'PAID') continue;
                           if (!candidateMap.containsKey(cleanNo)) {
                             final netTotal = (t.grandTotal - t.returnAmount).clamp(0.0, double.infinity);
                             final isExact = targetAmount > 0 && ((netTotal - targetAmount).abs() <= 100);
@@ -5318,6 +5322,7 @@ Kirim besok pagi ya pak bc''';
                     builder: (ctx, recProv, _) {
                       final candidates = recProv.receivables.where((r) {
                         return !r.isLunas &&
+                               !r.isLocked &&
                                r.noInvoice.replaceAll('#', '').trim() != prevInvoiceNo &&
                                (r.toko.toLowerCase().contains(customerName.toLowerCase()) || customerName.toLowerCase().contains(r.toko.toLowerCase()));
                       }).toList();

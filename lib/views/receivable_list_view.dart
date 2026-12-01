@@ -649,9 +649,11 @@ class _ReceivableListViewState extends State<ReceivableListView> {
     }
 
     final validReceivables = provider.receivables.where((r) {
+      if (r.isLocked) return false;
       final cleanNo = r.noInvoice.replaceAll('#', '').trim();
       final matchingTr = trMap[cleanNo];
       if (matchingTr != null) {
+        if (matchingTr.isLocked) return false;
         final bool isMoved = matchingTr.status == 'DIPINDAH' ||
             matchingTr.note.startsWith('DIPINDAH') ||
             matchingTr.movedToInvoice.isNotEmpty ||
@@ -1073,7 +1075,7 @@ class _ReceivableListViewState extends State<ReceivableListView> {
                         child: _buildKpiCard(
                           title: 'Total Toko & Invoice',
                           value: '${customerGroups.length} Toko',
-                          subtitle: '${provider.receivables.length} Invoice Total',
+                          subtitle: '${enrichedReceivables.length} Invoice Total',
                           icon: Icons.storefront_rounded,
                           color: const Color(0xFF38BDF8),
                           isSelected: _statusFilter == 'ALL' && _erpFilter == 'ALL' && _selectedCustomerFilter == 'ALL' && _searchQuery.isEmpty,
@@ -1160,7 +1162,7 @@ class _ReceivableListViewState extends State<ReceivableListView> {
                       child: _buildKpiCard(
                         title: 'Total Customer & Invoice',
                         value: '${customerGroups.length} Customer',
-                        subtitle: '${provider.receivables.length} Invoice Total',
+                        subtitle: '${enrichedReceivables.length} Invoice Total',
                         icon: Icons.storefront_rounded,
                         color: const Color(0xFF38BDF8),
                         isSelected: _statusFilter == 'ALL' && _erpFilter == 'ALL' && _selectedCustomerFilter == 'ALL' && _searchQuery.isEmpty,

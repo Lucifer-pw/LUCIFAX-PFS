@@ -22,12 +22,13 @@ class ReceivableProvider with ChangeNotifier {
 
   double get totalUnpaid {
     return _receivables
-        .where((r) => !r.isLunas)
+        .where((r) => !r.isLunas && !r.isLocked)
         .fold(0.0, (acc, r) => acc + r.remainingAmount);
   }
 
   double get totalPaid {
     return _receivables
+        .where((r) => !r.isLocked)
         .fold(0.0, (acc, r) => acc + r.effectivePaidAmount);
   }
 

@@ -105,7 +105,7 @@ class _YearlyShipmentChartDialogState extends State<YearlyShipmentChartDialog> {
   @override
   Widget build(BuildContext context) {
     final trProvider = Provider.of<TransactionProvider>(context);
-    final allTransactions = trProvider.transactions;
+    final allTransactions = trProvider.transactions.where((t) => !t.isLocked).toList();
     final availableYears = _getAvailableYears(allTransactions);
 
     // Filter only DIKIRIM transactions in the selected year
