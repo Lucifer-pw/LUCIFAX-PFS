@@ -89,7 +89,7 @@ service cloud.firestore {
     match /returns/{returnId} {
       allow read: if isAuthenticated();
       allow create: if isDeveloper();
-      allow update, delete: if false;
+      allow update, delete: if isDeveloper();
     }
 
 
