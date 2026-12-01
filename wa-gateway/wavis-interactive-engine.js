@@ -438,7 +438,7 @@ class WavisInteractiveEngine {
     }
 
     // 3. Cek Pola Revisi PO / Tukar Barang / Hapus Barang / Tambah Barang
-    const revisionPattern = /\b(revisi|ubah|ganti|tambah|tambahkan|tambahan|kurang|batal|edit|tukar|hapus|buang|hilangkan|cancel|coret)\b[\s\S]*?\b(po|order|pesanan|karton|ktn|krton|krtn|krt|dus|box|jadi|pcs|pack|pak|bal|ball|roll|rol|dengan|ke|saja|aja)\b|\b(revisi|ubah|ganti|tukar|hapus|batalkan|tambah|tambahkan|tambahan)\s+(?:po|item|barang|orderan|tambahan)?\b|^(?:tolong\s+|mohon\s+)?(?:tambah|tambahkan|tambahan)\b|\b(?:di\s*ganti|di\s*tukar|di\s*hapus|hapus\s*saja|dihapus\s*saja|di\s*buang|buang\s*saja|dibuang\s*saja|di\s*tambah(?:kan)?)\b/i;
+    const revisionPattern = /\b(revisi|ubah|ganti|tambah|tambahkan|tambahan|kurang|batal|edit|tukar|hapus|buang|hilangkan|cancel|coret)\b[\s\S]*?\b(po|order|pesanan|karton|ktn|krton|krtn|krt|dus|box|jadi|pcs|pack|pak|bal|ball|roll|rol|dengan|ke|saja|aja)\b|\b(revisi|ubah|ganti|tukar|hapus|batalkan|tambah|tambahkan|tambahan)\s+(?:po|item|barang|orderan|tambahan)?\b|^(?:tolong\s+|mohon\s+)?(?:tambah|tambahkan|tambahan)\b|\b(?:di\s*ganti|di\s*tukar|di\s*hapus|hapus\s*saja|dihapus\s*saja|di\s*buang|buang\s*saja|dibuang\s*saja|di\s*tambah(?:kan)?)\b|\b(cuman|cuma|hanya|saja|sj|sja|harusnya)\b[\s\S]*?\b(po|order|pesanan|item|barang|k|ktn|karton|dus|box|pcs|pack|pak|bal|ball|roll|rol)\b|\b(po|order|pesanan)\b[\s\S]*?\b(cuman|cuma|hanya|saja|sj|sja|harusnya)\b/i;
     if (revisionPattern.test(clean)) {
       return 'REVISE_PO';
     }
@@ -449,7 +449,7 @@ class WavisInteractiveEngine {
     const invoicePattern = /\b(faktur|invoice|nota)\b|\b(?:data|cek|tampilkan|lihat|info|kirimkan)\s+po\b|\bpo\s*(?:no|nomor|nomer|#)?\s*\d{2,6}\b/i;
 
     if (invoicePattern.test(clean) || isPdfRequest || (isListOrRekap && hasMonth)) {
-      if (/\b(revisi|ubah|ganti|tambah|tambahkan|kurang|batal|edit|tukar|hapus|dihapus|di\s*hapus|buang|dibuang|cancel|coret)\b/i.test(clean)) {
+      if (/\b(revisi|ubah|ganti|tambah|tambahkan|kurang|batal|edit|tukar|hapus|dihapus|di\s*hapus|buang|dibuang|cancel|coret|cuman|cuma|hanya|saja|sj|sja|harusnya)\b/i.test(clean)) {
         return 'REVISE_PO';
       }
 

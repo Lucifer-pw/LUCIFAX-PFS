@@ -24,7 +24,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.363'; // v3.3.348 - Selaraskan Target Stok Awal ERP produk induk tanpa varian & status rekonsiliasi KLOP terhadap stok fisik real gudang
+const GATEWAY_VERSION = '3.3.364'; // v3.3.348 - Selaraskan Target Stok Awal ERP produk induk tanpa varian & status rekonsiliasi KLOP terhadap stok fisik real gudang
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
@@ -2148,7 +2148,7 @@ async function startBaileys() {
 
         // CEK APAKAH INI QUOTED REPLY UNTUK REVISI / HAPUS ITEM PO?
         if (isQuotedReply && isInteractiveAllowed(senderPhone, remoteJid)) {
-          const isRevision = /\b(revisi|ubah|ganti|tambah|kurang|edit|batal|update|hapus|dihapus|di\s*hapus|buang|dibuang|di\s*buang|hilangkan|dihilangkan|cancel|dicancel|coret|dicoret|ga\s*jadi|nggak\s*jadi)\b/i.test(cleanText);
+          const isRevision = /\b(revisi|ubah|ganti|tambah|kurang|edit|batal|update|hapus|dihapus|di\s*hapus|buang|dibuang|di\s*buang|hilangkan|dihilangkan|cancel|dicancel|coret|dicoret|ga\s*jadi|nggak\s*jadi|cuman|cuma|hanya|saja|sj|sja|harusnya)\b/i.test(cleanText);
           if (isRevision) {
             const contactRole = getContactRole(senderPhone, remoteJid);
             const isOffice = (contactRole === 'OFFICE');
