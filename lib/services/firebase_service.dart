@@ -2928,11 +2928,88 @@ class FirebaseService {
 
     for (final item in retData.items) {
       if (item.condition == 'BAGUS' && item.qtyReturned > 0) {
-        final prodRef = _db.collection('products').doc(item.productId);
-        batch.update(prodRef, {
-          'stock': FieldValue.increment(item.qtyReturned),
-        });
+        DocumentReference? prodRef;
+        final directDoc = await _db.collection('products').doc(item.productId).get();
+        if (directDoc.exists) {
+          prodRef = directDoc.reference;
+        } else if (item.productName.trim().isNotEmpty) {
+          final byName = await _db
+              .collection('products')
+              .where('name', isEqualTo: item.productName.trim())
+              .limit(1)
+              .get();
+          if (byName.docs.isNotEmpty) {
+            prodRef = byName.docs.first.reference;
+          }
+        }
+        if (prodRef != null) {
+          batch.update(prodRef, {
+            'stock': FieldValue.increment(item.qtyReturned),
+          });
+        }
       }
+    }
+
+    await batch.commit();
+  }
+
+  Future<void> cancelTransactionReturn(model_tr.Transaction tr) async {
+    final invNo = tr.invoiceNo.toString();
+    final invClean = invNo.replaceAll('#', '').trim();
+
+    final returnsSnap = await _db
+        .collection('returns')
+        .where('invoiceNo', isEqualTo: invNo)
+        .get();
+
+    final batch = _db.batch();
+
+    for (final doc in returnsSnap.docs) {
+      final ret = TransactionReturn.fromMap(doc.data(), doc.id);
+      for (final item in ret.items) {
+        if (item.condition == 'BAGUS' && item.qtyReturned > 0) {
+          DocumentReference? prodRef;
+          if (item.productId.trim().isNotEmpty) {
+            final directDoc = await _db.collection('products').doc(item.productId).get();
+            if (directDoc.exists) {
+              prodRef = directDoc.reference;
+            }
+          }
+          if (prodRef == null && item.productName.trim().isNotEmpty) {
+            final byName = await _db
+                .collection('products')
+                .where('name', isEqualTo: item.productName.trim())
+                .limit(1)
+                .get();
+            if (byName.docs.isNotEmpty) {
+              prodRef = byName.docs.first.reference;
+            }
+          }
+          if (prodRef != null) {
+            batch.update(prodRef, {
+              'stock': FieldValue.increment(-item.qtyReturned),
+            });
+          }
+        }
+      }
+      batch.delete(doc.reference);
+    }
+
+    final trRef = _db.collection('transactions').doc(invNo);
+    batch.update(trRef, {
+      'returnAmount': 0.0,
+      'hasReturn': false,
+    });
+
+    final recSnap = await _db
+        .collection('receivables')
+        .where('noInvoice', isEqualTo: invClean)
+        .get();
+    for (final recDoc in recSnap.docs) {
+      batch.update(recDoc.reference, {
+        'returnAmount': 0.0,
+        'nominal': tr.grandTotal,
+      });
     }
 
     await batch.commit();

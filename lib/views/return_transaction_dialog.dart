@@ -97,13 +97,23 @@ class _ReturnTransactionDialogState extends State<ReturnTransactionDialog> {
       final effPrice = _getEffectiveUnitPrice(item);
       final baseReason = _reasonControllers[item.productId]?.text.trim() ?? 'Retur Produk';
 
+      final products = Provider.of<ProductProvider>(context, listen: false).products;
+      final Product? matchingProd = products.cast<Product?>().firstWhere(
+        (p) =>
+            p != null &&
+            (p.id.trim().toLowerCase() == item.productId.trim().toLowerCase() ||
+                p.name.trim().toLowerCase() == item.productName.trim().toLowerCase()),
+        orElse: () => null,
+      );
+      final resolvedProductId = matchingProd?.id ?? item.productId;
+
       // Item Retur Kondisi BAGUS (Kembali ke Stok Master)
       if (qtyBagus > 0) {
         final subtotalBagus = qtyBagus * effPrice;
         totalReturnAmount += subtotalBagus;
         returnItems.add(
           ReturnItem(
-            productId: item.productId,
+            productId: resolvedProductId,
             productName: item.productName,
             qtyReturned: qtyBagus,
             price: item.price,
@@ -124,7 +134,7 @@ class _ReturnTransactionDialogState extends State<ReturnTransactionDialog> {
         totalReturnAmount += subtotalRusak;
         returnItems.add(
           ReturnItem(
-            productId: item.productId,
+            productId: resolvedProductId,
             productName: item.productName,
             qtyReturned: qtyRusak,
             price: item.price,
@@ -187,6 +197,66 @@ class _ReturnTransactionDialogState extends State<ReturnTransactionDialog> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Gagal memproses retur: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _cancelExistingReturn() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1E293B),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: const Row(
+          children: [
+            Icon(Icons.warning_amber_rounded, color: Colors.redAccent),
+            SizedBox(width: 8),
+            Text('Batalkan Retur?', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+          ],
+        ),
+        content: Text(
+          'Yakin ingin membatalkan status retur pada Nota #${widget.transaction.invoiceNo}?\n\n'
+          'Potongan retur sebesar ${_currencyFormatter.format(widget.transaction.returnAmount)} akan dihapus, '
+          'tagihan kembali ke semula, dan stok barang BAGUS yang sempat dikembalikan akan dikurangi kembali.',
+          style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Tidak', style: TextStyle(color: Color(0xFF94A3B8))),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Ya, Batalkan Retur', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true || !mounted) return;
+    setState(() => _isSubmitting = true);
+    try {
+      final trProvider = Provider.of<TransactionProvider>(context, listen: false);
+      await trProvider.cancelTransactionReturn(widget.transaction);
+      if (mounted) {
+        Navigator.pop(context, true);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Retur pada Nota #${widget.transaction.invoiceNo} berhasil dibatalkan.'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isSubmitting = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Gagal membatalkan retur: $e'),
             backgroundColor: Colors.red,
           ),
         );
@@ -487,6 +557,18 @@ class _ReturnTransactionDialogState extends State<ReturnTransactionDialog> {
         ),
       ),
       actions: [
+        if (tr.hasReturn || tr.returnAmount > 0)
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: Colors.redAccent,
+              side: const BorderSide(color: Colors.redAccent),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            onPressed: _isSubmitting ? null : _cancelExistingReturn,
+            icon: const Icon(Icons.undo_rounded, size: 18),
+            label: const Text('Batalkan Retur', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+          ),
         TextButton(
           onPressed: _isSubmitting ? null : () => Navigator.pop(context),
           child: const Text('Batal', style: TextStyle(color: Color(0xFF94A3B8))),

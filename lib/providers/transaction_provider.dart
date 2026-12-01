@@ -366,6 +366,11 @@ class TransactionProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> cancelTransactionReturn(model_tr.Transaction tr) async {
+    await _dbService.cancelTransactionReturn(tr);
+    notifyListeners();
+  }
+
   @override
   void dispose() {
     _subscription?.cancel();

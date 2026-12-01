@@ -7228,6 +7228,85 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
     });
   }
 
+  Future<void> _confirmCancelReturn(model_tr.Transaction tr) async {
+    if (tr.isLocked) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Invoice #${tr.invoiceNo} sedang dikunci (LOCKED) 🔒. Buka kunci terlebih dahulu untuk membatalkan retur.'),
+          backgroundColor: Colors.amber[900],
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+    final user = Provider.of<AuthProvider>(context, listen: false).currentUser;
+    if (user == null || !user.isDeveloper) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Akses Ditolak: Fitur Batalkan Retur hanya dapat diakses oleh role Developer.'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+      return;
+    }
+
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1E293B),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: const Row(
+          children: [
+            Icon(Icons.warning_amber_rounded, color: Colors.redAccent),
+            SizedBox(width: 8),
+            Text('Batalkan Retur?', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+          ],
+        ),
+        content: Text(
+          'Yakin ingin membatalkan status retur pada Nota #${tr.invoiceNo}?\n\n'
+          'Potongan retur sebesar ${_rupiahFormatter.format(tr.returnAmount)} akan dihapus, '
+          'tagihan kembali ke semula, dan stok barang BAGUS yang sempat dikembalikan akan dikurangi kembali.',
+          style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Tidak', style: TextStyle(color: Color(0xFF94A3B8))),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Ya, Batalkan Retur', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true || !mounted) return;
+
+    try {
+      await Provider.of<TransactionProvider>(context, listen: false).cancelTransactionReturn(tr);
+      if (mounted) {
+        setState(() {});
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Retur pada Nota #${tr.invoiceNo} berhasil dibatalkan.'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Gagal membatalkan retur: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
+
   // Toggle Lock/Unlock Transaction
   Future<void> _prepareOdooTransfer(model_tr.Transaction tr) async {
     try {
@@ -8983,6 +9062,8 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
                                                             _toggleTransactionLock(tr);
                                                           } else if (action == 'return_product') {
                                                             _showReturnProductDialog(tr);
+                                                          } else if (action == 'cancel_return') {
+                                                            _confirmCancelReturn(tr);
                                                           } else if (action == 'move_items') {
                                                             _showMoveInvoiceItemsDialog(tr);
                                                           } else if (action == 'merge_la') {
@@ -9041,6 +9122,18 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
                                                                   Icon(Icons.assignment_return_rounded, color: Colors.amberAccent, size: 18),
                                                                   SizedBox(width: 10),
                                                                   Text('Retur Produk (DIKIRIM)', style: TextStyle(color: Colors.amberAccent, fontSize: 13, fontWeight: FontWeight.bold)),
+                                                                ],
+                                                              ),
+                                                            ),
+                                                          ],
+                                                          if ((tr.hasReturn || tr.returnAmount > 0) && isDeveloper) ...[
+                                                            const PopupMenuItem(
+                                                              value: 'cancel_return',
+                                                              child: Row(
+                                                                children: [
+                                                                  Icon(Icons.undo_rounded, color: Colors.redAccent, size: 18),
+                                                                  SizedBox(width: 10),
+                                                                  Text('Batalkan Retur (Cancel)', style: TextStyle(color: Colors.redAccent, fontSize: 13, fontWeight: FontWeight.bold)),
                                                                 ],
                                                               ),
                                                             ),
