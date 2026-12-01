@@ -24,7 +24,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.352'; // v3.3.348 - Selaraskan Target Stok Awal ERP produk induk tanpa varian & status rekonsiliasi KLOP terhadap stok fisik real gudang
+const GATEWAY_VERSION = '3.3.353'; // v3.3.348 - Selaraskan Target Stok Awal ERP produk induk tanpa varian & status rekonsiliasi KLOP terhadap stok fisik real gudang
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
@@ -980,6 +980,46 @@ function cleanupSocket() {
   }
 }
 
+async function resolveLatestWAVersion() {
+  let baileysVer = [2, 3000, 1056643362];
+  let isLatest = true;
+  try {
+    const res = await fetchLatestBaileysVersion();
+    if (Array.isArray(res?.version) && res.version.length === 3) {
+      if (res.version[2] > baileysVer[2]) {
+        baileysVer = res.version;
+        isLatest = res.isLatest;
+      }
+    }
+  } catch (_) {}
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const resp = await fetch('https://raw.githubusercontent.com/wppconnect-team/wa-version/main/versions.json', {
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+    if (resp.ok) {
+      const data = await resp.json();
+      const versions = Array.isArray(data?.versions) ? data.versions : [];
+      if (versions.length > 0) {
+        const lastVerStr = String(versions[versions.length - 1]?.version || '');
+        const match = lastVerStr.match(/^(\d+)\.(\d+)\.(\d+)/);
+        if (match) {
+          const wppVer = [parseInt(match[1], 10), parseInt(match[2], 10), parseInt(match[3], 10)];
+          if (wppVer[2] > baileysVer[2]) {
+            baileysVer = wppVer;
+            isLatest = true;
+          }
+        }
+      }
+    }
+  } catch (_) {}
+
+  return { version: baileysVer, isLatest };
+}
+
 async function startBaileys() {
   if (isStandby) {
     console.log(`[BAILEYS] Perangkat "${DEVICE_NAME}" dalam mode STANDBY. Menunggu giliran atau aksi manual...`);
@@ -1007,7 +1047,7 @@ async function startBaileys() {
     });
 
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-    const { version, isLatest } = await fetchLatestBaileysVersion();
+    const { version, isLatest } = await resolveLatestWAVersion();
     console.log(`[BAILEYS] Versi WhatsApp Web v${version.join('.')}, isLatest: ${isLatest}`);
 
     const sock = makeWASocket({
