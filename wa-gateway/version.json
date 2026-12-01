@@ -1,7 +1,7 @@
 {
-  "gateway": "3.3.364",
+  "gateway": "3.3.365",
   "files": {
-    "server.js": "3.3.364",
+    "server.js": "3.3.365",
     "autonomous-po-processor.js": "3.3.363",
     "wavis-interactive-engine.js": "3.3.364",
     "wavis-pdf-generator.js": "3.3.362",
@@ -14,5 +14,5 @@
     "update.bat": "3.3.310"
   },
   "updatedAt": "2026-12-02",
-  "changelog": "v3.3.364: Tambah kata kunci koreksi/revisi PO (cuman, cuma, hanya, saja, sj, sja, harusnya) di server.js & wavis-interactive-engine.js."
+  "changelog": "v3.3.365: Perbaiki UI Edit Transaksi pada Android/iOS agar tombol Batal & Simpan Perubahan tidak menumpuk di atas Daftar Item."
 }

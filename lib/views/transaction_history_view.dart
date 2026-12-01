@@ -1310,7 +1310,12 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
             return AlertDialog(
               backgroundColor: const Color(0xFF1E293B),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              contentPadding: EdgeInsets.all(isMobile ? 12 : 20),
+              insetPadding: isMobile
+                  ? const EdgeInsets.symmetric(horizontal: 12, vertical: 16)
+                  : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
+              titlePadding: EdgeInsets.fromLTRB(isMobile ? 16 : 24, isMobile ? 14 : 20, isMobile ? 12 : 20, 8),
+              contentPadding: EdgeInsets.symmetric(horizontal: isMobile ? 12 : 20, vertical: isMobile ? 8 : 14),
+              actionsPadding: EdgeInsets.fromLTRB(isMobile ? 12 : 20, 8, isMobile ? 12 : 20, isMobile ? 12 : 16),
               title: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -1350,9 +1355,9 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
               ),
               content: SizedBox(
                 width: isMobile ? double.maxFinite : 980,
-                height: isMobile ? null : MediaQuery.of(context).size.height * 0.75,
+                height: MediaQuery.of(context).size.height * (isMobile ? 0.66 : 0.75),
                 child: Column(
-                  mainAxisSize: MainAxisSize.min,
+                  mainAxisSize: MainAxisSize.max,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (isDabActive)
@@ -1378,9 +1383,9 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                         ),
                       ),
                     Expanded(
-                      flex: isMobile ? 0 : 1,
                       child: isMobile
-                          ? SingleChildScrollView(
+                          ? ClipRect(
+                              child: SingleChildScrollView(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 mainAxisSize: MainAxisSize.min,
@@ -1398,7 +1403,8 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                   buildTotalFooter(),
                                 ],
                               ),
-                            )
+                            ),
+                          )
                           : Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
