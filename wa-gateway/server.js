@@ -24,7 +24,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.360'; // v3.3.348 - Selaraskan Target Stok Awal ERP produk induk tanpa varian & status rekonsiliasi KLOP terhadap stok fisik real gudang
+const GATEWAY_VERSION = '3.3.361'; // v3.3.348 - Selaraskan Target Stok Awal ERP produk induk tanpa varian & status rekonsiliasi KLOP terhadap stok fisik real gudang
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
@@ -1262,8 +1262,16 @@ async function startBaileys() {
       }
 
       const msgId = m.key?.id;
-      if (msgId && processedMessageIds.has(msgId)) {
-        return; // Sudah pernah diproses, lewati
+      if (msgId) {
+        if (processedMessageIds.has(msgId)) {
+          return; // Sudah pernah diproses, lewati
+        }
+        // Tandai seketika sebelum await agar event upsert ganda tidak lolos bersamaan
+        processedMessageIds.add(msgId);
+        if (processedMessageIds.size > 5000) {
+          const firstEntry = processedMessageIds.values().next().value;
+          processedMessageIds.delete(firstEntry);
+        }
       }
 
       // Parse timestamp pesan

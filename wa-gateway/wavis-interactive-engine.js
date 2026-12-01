@@ -770,6 +770,13 @@ class WavisInteractiveEngine {
         return !isMoved && st !== 'PAID' && netTotal > 0;
       });
 
+      // Urutkan faktur dari nomor invoice terkecil ke terbesar
+      unpaidInvoices.sort((a, b) => {
+        const numA = parseInt(String(a.invoiceNo || a.id || '').replace(/\D/g, ''), 10) || 0;
+        const numB = parseInt(String(b.invoiceNo || b.id || '').replace(/\D/g, ''), 10) || 0;
+        return numA - numB;
+      });
+
       const getInvPaySummary = (inv) => {
         const netTotal = Math.max(0, (Number(inv.grandTotal) || 0) - (Number(inv.returnAmount) || 0));
         const paid = Number(inv.transferBankDetails?.totalPaid || inv.transferBankDetails?.amount || inv.paidAmount || 0);
@@ -2644,24 +2651,68 @@ class WavisInteractiveEngine {
       });
 
       const unpaidInvoices = allCustomerTransactions.filter(inv => {
+        if (inv.isLocked === true) return false;
         const st = (inv.statusTransfer || '').toUpperCase();
-        return st !== 'PAID' && (Number(inv.grandTotal) || 0) > 0;
+        const status = (inv.status || '').toUpperCase();
+        const note = (inv.note || '').toUpperCase();
+        const isMoved = status === 'DIPINDAH' || note.startsWith('DIPINDAH') || Boolean(inv.movedToInvoice) || (Number(inv.grandTotal) || 0) <= 0;
+        const netTotal = Math.max(0, (Number(inv.grandTotal) || 0) - (Number(inv.returnAmount) || 0));
+        return !isMoved && st !== 'PAID' && netTotal > 0;
+      });
+
+      // Urutkan dari angka invoice paling kecil ke terbesar (ascending)
+      unpaidInvoices.sort((a, b) => {
+        const numA = parseInt(String(a.invoiceNo || a.id || '').replace(/\D/g, ''), 10) || 0;
+        const numB = parseInt(String(b.invoiceNo || b.id || '').replace(/\D/g, ''), 10) || 0;
+        return numA - numB;
       });
 
       let totalDebt = 0;
       unpaidInvoices.forEach(inv => {
-        const grand = Number(inv.grandTotal) || 0;
+        const netTotal = Math.max(0, (Number(inv.grandTotal) || 0) - (Number(inv.returnAmount) || 0));
         const paid = Number(inv.transferBankDetails?.totalPaid || inv.transferBankDetails?.amount || inv.paidAmount || 0);
-        totalDebt += Math.max(0, grand - paid);
+        totalDebt += Math.max(0, netTotal - paid);
       });
+
+      const formatCleanDate = (dates) => {
+        for (const raw of (dates || [])) {
+          if (!raw) continue;
+          if (typeof raw === 'string') {
+            const trimmed = raw.trim();
+            if (/^\d{2}\/\d{2}\/\d{4}/.test(trimmed)) return trimmed;
+            const d = new Date(trimmed);
+            if (!isNaN(d.getTime())) {
+              return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
+            }
+          } else if (raw?._seconds) {
+            const d = new Date(raw._seconds * 1000);
+            if (!isNaN(d.getTime())) {
+              return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
+            }
+          } else if (typeof raw?.toDate === 'function') {
+            const d = raw.toDate();
+            if (d && !isNaN(d.getTime())) {
+              return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
+            }
+          }
+        }
+        return '-';
+      };
 
       let lastPayment = null;
       for (const inv of allCustomerTransactions) {
-        const paid = Number(inv.transferBankDetails?.totalPaid || inv.transferBankDetails?.amount || inv.paidAmount || 0);
-        if (paid > 0) {
+        if (inv.isLocked === true) continue;
+        const lastAmt = Number(inv.transferBankDetails?.amount || inv.transferBankDetails?.totalPaid || inv.paidAmount || 0);
+        if (lastAmt > 0) {
           lastPayment = {
-            amount: paid,
-            date: inv.transferBankDetails?.rawDate || inv.transferBankDetails?.transferDate || inv.transferDate || inv.date,
+            amount: lastAmt,
+            date: formatCleanDate([
+              inv.transferBankDetails?.transferDate,
+              inv.transferBankDetails?.settledAt,
+              inv.transferDate,
+              inv.transferBankDetails?.rawDate,
+              inv.date,
+            ]),
             bank: inv.transferBankDetails?.bank || ''
           };
           break;
