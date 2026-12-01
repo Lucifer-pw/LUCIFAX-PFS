@@ -744,6 +744,12 @@ class AutonomousPoProcessor {
       if (/\b(bakar|godog|lalapan|sambal|cething|porsi|kangkung|wader|lele|gurami|bawal|aqua|es teh|lemon tea|soda|sekoteng|es batu)\b/i.test(lower)) {
         continue;
       }
+      // Skip baris tanggal / nama hari (misal: "4 Nov 26", "04-11-2026", "Kamis, 4 Nov 26", "Kamis")
+      if (/^(?:(?:senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu|hari)\s*,?\s*)?\d{1,2}\s+(?:jan(?:uari)?|feb(?:ruari)?|mar(?:et)?|apr(?:il)?|mei|may|jun(?:i)?|jul(?:i)?|agu(?:stus)?|agt|aug|sep(?:tember)?|okt(?:ober)?|oct|nov(?:ember)?|des(?:ember)?|dec)\b(?:\s+\d{2,4})?$/i.test(lower.trim()) ||
+          /^(?:(?:senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu)\s*,?\s*)?\d{1,2}[\/\-.]\d{1,2}(?:[\/\-.]\d{2,4})?$/i.test(lower.trim()) ||
+          /^(?:hari\s+)?(?:senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu)$/i.test(lower.trim())) {
+        continue;
+      }
       if (customer.aliasName && lower.includes(customer.aliasName.toLowerCase())) continue;
       if (customer.customerName && lower.includes(customer.customerName.toLowerCase())) continue;
 

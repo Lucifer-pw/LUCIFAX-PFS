@@ -1,8 +1,8 @@
 {
-  "gateway": "3.3.362",
+  "gateway": "3.3.363",
   "files": {
-    "server.js": "3.3.362",
-    "autonomous-po-processor.js": "3.3.326",
+    "server.js": "3.3.363",
+    "autonomous-po-processor.js": "3.3.363",
     "wavis-interactive-engine.js": "3.3.361",
     "wavis-pdf-generator.js": "3.3.362",
     "firebase-adapter.js": "3.3.339",
@@ -13,6 +13,6 @@
     "update.sh": "3.3.359",
     "update.bat": "3.3.310"
   },
-  "updatedAt": "2026-12-01",
-  "changelog": "v3.3.362: Ubah kolom tanggal pada PDF Kartu Piutang dari Tgl Transaksi menjadi Tgl Dikirim (deliveryDate)."
+  "updatedAt": "2026-12-02",
+  "changelog": "v3.3.363: Lewati baris tanggal/hari (misal '4 Nov 26') di Auto-PO agar tahun tanggal tidak terbaca sebagai qty produk."
 }
