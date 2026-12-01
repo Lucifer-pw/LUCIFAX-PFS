@@ -24,7 +24,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.354'; // v3.3.348 - Selaraskan Target Stok Awal ERP produk induk tanpa varian & status rekonsiliasi KLOP terhadap stok fisik real gudang
+const GATEWAY_VERSION = '3.3.355'; // v3.3.348 - Selaraskan Target Stok Awal ERP produk induk tanpa varian & status rekonsiliasi KLOP terhadap stok fisik real gudang
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
@@ -365,6 +365,20 @@ function storeRawMessage(jid, id, message) {
   rawMessageCache.set(key, message);
 }
 wavisEngine.setRawMessageStore(storeRawMessage);
+
+// Helper: Deteksi apakah teks adalah laporan selisih, rekap nota jualan, atau perhitungan biaya operasional (bukan PO baru)
+function _looksLikeNonPoReportOrCalc(t) {
+  if (!t) return false;
+  if (/\b(selisih|yang dibayar|yg dibayar|harusnya|ongkos bongkar|biaya bongkar|nota nota|rekap nota|nota jualan|total jualan|jadi total semua)\b/i.test(t)) {
+    console.log('[NON-PO FILTER] 🛡️ Terdeteksi kata kunci laporan selisih/nota/biaya. Diabaikan sebagai bukan PO.');
+    return true;
+  }
+  if (/\d[\d.,]*\s*[-+%]\s*\d[\d.,]*\s*=/.test(t)) {
+    console.log('[NON-PO FILTER] 🛡️ Terdeteksi rumus perhitungan diskon/penjumlahan (=). Diabaikan sebagai bukan PO.');
+    return true;
+  }
+  return false;
+}
 
 // Helper: Deteksi apakah teks OCR adalah screenshot terminal / log / kode program
 // Mencegah foto screenshot terminal (yang mengandung kata produk di dalam log) diproses sebagai pesanan
@@ -2046,6 +2060,8 @@ async function startBaileys() {
 
           // FILTER: Abaikan screenshot terminal / log / kode program
           if (_looksLikeScreenshot(t)) return false;
+          // FILTER: Abaikan laporan selisih, rekap nota jualan, atau perhitungan biaya
+          if (_looksLikeNonPoReportOrCalc(t)) return false;
           // FILTER: Abaikan foto daftar menu restoran / warung makan
           if (isImg && _looksLikeRestaurantMenu(t)) return false;
 
@@ -2054,17 +2070,17 @@ async function startBaileys() {
             return false;
           }
 
+          const hasOrderWord = /\b(po|order|pesanan|pesan|nota|invoice|krm|kirim|antar|muat)\b/i.test(t);
+          const hasUnitWord = /\b(k|ktn|karton|dus|box|roll|rol|pack|pak|pcs|bal|ball|bks|bungkus|ikat)\b/i.test(t);
+          const hasProductWord = /\b(rolade|rollade|kornet|fiva|sosis|baso|bakso|beres|brs|nugget|tempura|siomay|otak|kaki naga|scallop|miniku)\b/i.test(t);
+          const hasQtyPattern = /(?:^|\s|\.\.\.)\d+(?:[.,]\d+)?\s*(k|ktn|karton|dus|box|pack|pak|pcs|bal|ball|roll|rol|bks|bungkus)\b/i.test(t);
+
           // FILTER: Abaikan pesan instruksi ERP tanpa format order eksplisit
           if (/\b(msk\s*erp|masuk\s*erp|sync\s*erp|input\s*erp|list\s*erp)\b/i.test(t)) {
             if (!/\b(order|pesan|krm|kirim)\b/i.test(t) || !hasQtyPattern) {
               return false;
             }
           }
-
-          const hasOrderWord = /\b(po|order|pesanan|pesan|nota|invoice|krm|kirim|antar|muat)\b/i.test(t);
-          const hasUnitWord = /\b(k|ktn|karton|dus|box|roll|rol|pack|pak|pcs|bal|ball|bks|bungkus|ikat)\b/i.test(t);
-          const hasProductWord = /\b(rolade|rollade|kornet|fiva|sosis|baso|bakso|beres|brs|nugget|tempura|siomay|otak|kaki naga|scallop|miniku)\b/i.test(t);
-          const hasQtyPattern = /(?:^|\s|\.\.\.)\d+(?:[.,]\d+)?\s*(k|ktn|karton|dus|box|pack|pak|pcs|bal|ball|roll|rol|bks|bungkus)\b/i.test(t);
 
           if (isImg) {
             // Gambar/Foto WAJIB mengandung kata produk frozen food yang sah!
@@ -2073,7 +2089,7 @@ async function startBaileys() {
             return false;
           }
 
-          if (hasOrderWord) return true;
+          if (hasOrderWord && (hasProductWord || hasQtyPattern)) return true;
           if (hasUnitWord && (hasQtyPattern || hasProductWord || t.includes('kirim') || t.includes('krm'))) return true;
           if (hasProductWord && (hasQtyPattern || t.includes('kirim') || t.includes('krm') || hasOrderWord || hasUnitWord)) return true;
           if (hasProductWord && /\d+/.test(t)) return true;
@@ -2197,6 +2213,8 @@ async function startBaileys() {
 
         // FILTER: Abaikan screenshot terminal / log / kode program
         if (_looksLikeScreenshot(t)) return false;
+        // FILTER: Abaikan laporan selisih, rekap nota jualan, atau perhitungan biaya
+        if (_looksLikeNonPoReportOrCalc(t)) return false;
         // FILTER: Abaikan foto daftar menu restoran / warung makan
         if (isImg && _looksLikeRestaurantMenu(t)) return false;
 
