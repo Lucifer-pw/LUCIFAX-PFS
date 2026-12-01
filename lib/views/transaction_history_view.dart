@@ -5337,33 +5337,59 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
     String searchQuery = '';
     Map<String, double>? targetStockMap;
     bool isLoading = true;
+    bool isBackgroundSyncing = false;
 
     showDialog(
       context: context,
       builder: (dialogCtx) {
         return StatefulBuilder(
           builder: (context, setDialogState) {
-            void fetchStock() async {
-              setDialogState(() {
-                isLoading = true;
-              });
+            void fetchStock({bool forceRefresh = false}) async {
+              final reqPeriod = selectedPeriod;
+              if (forceRefresh || targetStockMap == null) {
+                setDialogState(() {
+                  if (targetStockMap == null) isLoading = true;
+                  isBackgroundSyncing = true;
+                });
+              }
               try {
-                final res = await ErpSkimService.fetchErpTargetStockMap(
+                // Phase 1: Instant cache render
+                if (!forceRefresh) {
+                  final cachedRes = await ErpSkimService.fetchErpTargetStockMap(
+                    context: dialogCtx,
+                    targetMonthYear: reqPeriod,
+                    products: productProvider.products,
+                    preferCache: true,
+                  );
+                  if (dialogCtx.mounted && selectedPeriod == reqPeriod) {
+                    setDialogState(() {
+                      targetStockMap = cachedRes;
+                      isLoading = false;
+                      isBackgroundSyncing = true;
+                    });
+                  }
+                }
+
+                // Phase 2: Silent background sync (per-month query only)
+                final freshRes = await ErpSkimService.fetchErpTargetStockMap(
                   context: dialogCtx,
-                  targetMonthYear: selectedPeriod,
+                  targetMonthYear: reqPeriod,
                   products: productProvider.products,
+                  preferCache: false,
                 );
-                if (dialogCtx.mounted) {
+                if (dialogCtx.mounted && selectedPeriod == reqPeriod) {
                   setDialogState(() {
-                    targetStockMap = res;
+                    targetStockMap = freshRes;
                     isLoading = false;
+                    isBackgroundSyncing = false;
                   });
                 }
               } catch (e) {
-                if (dialogCtx.mounted) {
+                if (dialogCtx.mounted && selectedPeriod == reqPeriod) {
                   setDialogState(() {
-                    targetStockMap = {};
+                    targetStockMap ??= {};
                     isLoading = false;
+                    isBackgroundSyncing = false;
                   });
                 }
               }
@@ -5453,7 +5479,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              'Audit kesesuaian faktur Belum ERP terhadap Stok Awal Target',
+                              'Audit kesesuaian faktur Belum ERP terhadap Stok Akhir Target',
                               style: TextStyle(
                                 color: const Color(0xFF94A3B8),
                                 fontSize: isMobile ? 10 : 12,
@@ -5463,15 +5489,47 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                         ),
                       ],
                     ),
-                    IconButton(
-                      icon: Icon(
-                        Icons.close_rounded,
-                        color: const Color(0xFF64748B),
-                        size: isMobile ? 20 : 24,
-                      ),
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(),
-                      onPressed: () => Navigator.pop(context),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (isBackgroundSyncing)
+                          const Padding(
+                            padding: EdgeInsets.only(right: 8),
+                            child: Tooltip(
+                              message: 'Menyinkronkan data terbaru di latar belakang...',
+                              child: SizedBox(
+                                width: 15,
+                                height: 15,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.cyanAccent,
+                                ),
+                              ),
+                            ),
+                          )
+                        else
+                          IconButton(
+                            icon: Icon(
+                              Icons.refresh_rounded,
+                              color: Colors.cyanAccent,
+                              size: isMobile ? 18 : 20,
+                            ),
+                            tooltip: 'Sinkronkan Ulang Stok Akhir ERP',
+                            padding: const EdgeInsets.only(right: 8),
+                            constraints: const BoxConstraints(),
+                            onPressed: () => fetchStock(forceRefresh: true),
+                          ),
+                        IconButton(
+                          icon: Icon(
+                            Icons.close_rounded,
+                            color: const Color(0xFF64748B),
+                            size: isMobile ? 20 : 24,
+                          ),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          onPressed: () => Navigator.pop(context),
+                        ),
+                      ],
                     ),
                   ],
                 ),

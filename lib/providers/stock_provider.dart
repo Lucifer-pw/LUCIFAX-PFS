@@ -6,12 +6,21 @@ import '../models/stock_mutation.dart';
 class StockProvider with ChangeNotifier {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
   List<StockEntry> _stockEntries = [];
+  final Map<String, Map<String, double>> _initialStocksCache = {};
+  final Set<String> _fetchedMonths = {};
   bool _isLoading = false;
   String? _error;
 
   List<StockEntry> get stockEntries => _stockEntries;
   bool get isLoading => _isLoading;
   String? get error => _error;
+
+  Map<String, double>? getCachedInitialStocks(String monthYear) =>
+      _initialStocksCache[monthYear];
+
+  bool hasCachedMonthData(String monthYear) =>
+      _fetchedMonths.contains(monthYear) ||
+      _stockEntries.any((e) => e.monthYear == monthYear);
 
   // Returns weekly stock map: { productId: { 1: qty, 2: qty, 3: qty, 4: qty, 5: qty } }
   Map<String, Map<int, double>> getWeeklySummary(String monthYear) {
@@ -42,6 +51,7 @@ class StockProvider with ChangeNotifier {
       _stockEntries = snapshot.docs
           .map((doc) => StockEntry.fromFirestore(doc))
           .toList();
+      _fetchedMonths.addAll(_stockEntries.map((e) => e.monthYear));
 
       // Auto-sync unsynced entries to products collection
       _syncUnsyncedEntries(snapshot.docs);
@@ -204,6 +214,26 @@ class StockProvider with ChangeNotifier {
     }
   }
 
+  /// Lightweight per-month fetch for Hybrid Model 2 (does not pull entire collection)
+  Future<void> fetchStockEntriesByMonth(String monthYear) async {
+    try {
+      final snapshot = await _db
+          .collection('stock_entries')
+          .where('monthYear', isEqualTo: monthYear)
+          .get();
+      final fetched = snapshot.docs
+          .map((doc) => StockEntry.fromFirestore(doc))
+          .toList();
+      _stockEntries.removeWhere((e) => e.monthYear == monthYear);
+      _stockEntries.addAll(fetched);
+      _stockEntries.sort((a, b) => b.date.compareTo(a.date));
+      _fetchedMonths.add(monthYear);
+      notifyListeners();
+    } catch (e) {
+      debugPrint("Error fetching stock entries for $monthYear: $e");
+    }
+  }
+
   // Fetch initial stock for a month
   Future<Map<String, double>> fetchInitialStocks(String monthYear) async {
     final Map<String, double> result = {};
@@ -220,6 +250,7 @@ class StockProvider with ChangeNotifier {
           result[prodId] = initialStock;
         }
       }
+      _initialStocksCache[monthYear] = Map<String, double>.from(result);
     } catch (e) {
       debugPrint("Error fetching initial stocks: $e");
     }
@@ -239,6 +270,7 @@ class StockProvider with ChangeNotifier {
       }, SetOptions(merge: true));
     }
     await batch.commit();
+    _initialStocksCache[monthYear] = Map<String, double>.from(stocks);
     notifyListeners();
   }
 }

@@ -413,19 +413,32 @@ class ErpSkimService {
     return result;
   }
 
-  /// Fetches ERP closing stock (Stok Akhir = Stok Awal + Masuk M1-M5 - Keluar ERP) for target month
+  /// Fetches ERP closing stock (Stok Akhir = Stok Awal + Masuk M1-M5 - Keluar ERP) for target month.
+  /// Hybrid Model 2:
+  /// - [preferCache] = true: uses in-memory cache immediately if available (0 Firestore reads).
+  /// - [preferCache] = false: queries only [targetMonthYear] (and prevMonth if needed) in parallel.
   static Future<Map<String, double>> fetchErpTargetStockMap({
     required BuildContext context,
     required String targetMonthYear, // e.g. "12-2026"
     required List<Product> products,
+    bool preferCache = true,
   }) async {
     final stockProvider = Provider.of<StockProvider>(context, listen: false);
     final trProvider = Provider.of<TransactionProvider>(context, listen: false);
 
-    await stockProvider.fetchStockEntries();
+    Map<String, double>? directInitial =
+        preferCache ? stockProvider.getCachedInitialStocks(targetMonthYear) : null;
+    final bool hasCachedEntries =
+        preferCache && stockProvider.hasCachedMonthData(targetMonthYear);
 
-    // 1. Determine Stok Awal for targetMonthYear
-    final directInitial = await stockProvider.fetchInitialStocks(targetMonthYear);
+    if (directInitial == null || !hasCachedEntries) {
+      final results = await Future.wait<dynamic>([
+        stockProvider.fetchStockEntriesByMonth(targetMonthYear),
+        stockProvider.fetchInitialStocks(targetMonthYear),
+      ]);
+      directInitial = results[1] as Map<String, double>;
+    }
+
     final bool hasDirectInitial = directInitial.values.any((v) => v > 0);
 
     final Map<String, double> targetInitialMap = {};
@@ -440,8 +453,20 @@ class ErpSkimService {
     } else {
       // Fallback: compute closing stock of previous month (e.g. 11-2026 for 12-2026)
       final prevMonth = getPreviousMonthYear(targetMonthYear);
+      Map<String, double>? prevInitialStocks =
+          preferCache ? stockProvider.getCachedInitialStocks(prevMonth) : null;
+      final bool hasPrevEntries =
+          preferCache && stockProvider.hasCachedMonthData(prevMonth);
+
+      if (prevInitialStocks == null || !hasPrevEntries) {
+        final prevResults = await Future.wait<dynamic>([
+          stockProvider.fetchStockEntriesByMonth(prevMonth),
+          stockProvider.fetchInitialStocks(prevMonth),
+        ]);
+        prevInitialStocks = prevResults[1] as Map<String, double>;
+      }
+
       final prevErpRecords = await trProvider.getMonthlyErpSummary(prevMonth);
-      final prevInitialStocks = await stockProvider.fetchInitialStocks(prevMonth);
       final prevWeeklyMap = stockProvider.getWeeklySummary(prevMonth);
 
       final Map<String, double> prevInitialMap = {};
