@@ -24,7 +24,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.351'; // v3.3.348 - Selaraskan Target Stok Awal ERP produk induk tanpa varian & status rekonsiliasi KLOP terhadap stok fisik real gudang
+const GATEWAY_VERSION = '3.3.352'; // v3.3.348 - Selaraskan Target Stok Awal ERP produk induk tanpa varian & status rekonsiliasi KLOP terhadap stok fisik real gudang
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
@@ -1077,26 +1077,29 @@ async function startBaileys() {
         connectedUser = null;
         isConnecting = false;
 
-        if (statusCode === DisconnectReason.loggedOut) {
-          // Logged out
+        if (statusCode === DisconnectReason.loggedOut || statusCode === 405) {
+          // Logged out (401) or stale/rejected session (405)
           gatewayStatus = 'DISCONNECTED';
-          console.log('[BAILEYS] Sesi di-logout dari WhatsApp (401). Menghapus data sesi lama...');
+          const reasonLabel = statusCode === 405 ? '405 - Sesi ditolak/kadaluarsa' : '401 - Logout';
+          console.log(`[BAILEYS] Sesi terputus (${reasonLabel}). Menghapus data sesi lama jika ada...`);
           try {
-            fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+            if (fs.existsSync(AUTH_DIR)) {
+              fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+            }
           } catch (_) {}
           await firebaseAdapter.updateGatewayStatus({
             status: 'DISCONNECTED',
             qrCode: null,
             phone: null,
             pushName: null,
-            lastDisconnectReason: 'LOGGED_OUT'
+            lastDisconnectReason: statusCode === 405 ? 'SESSION_REJECTED_405' : 'LOGGED_OUT'
           });
-          console.log('[BAILEYS] 🔄 Menyiapkan QR Code baru dalam 2 detik...');
+          console.log('[BAILEYS] 🔄 Menyiapkan QR Code baru dalam 3 detik...');
           cleanupSocket();
           reconnectTimer = setTimeout(() => {
             isConnecting = false;
             startBaileys();
-          }, 2000);
+          }, 3000);
         } else if (statusCode === DisconnectReason.connectionReplaced) {
           // Connection replaced by another session
           gatewayStatus = 'DISCONNECTED';
