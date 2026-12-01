@@ -3072,7 +3072,7 @@ Kirim besok pagi ya pak bc''';
         'messageType': 'TRANSFER_SLIP',
         'matchedInvoiceNo': isSlipFullyUsed ? invClean : null,
         'isPartialPayment': !willBeLunas,
-        'remainingAmount': excessBalance,
+        'remainingAmount': isSlipFullyUsed ? remainingAfter : excessBalance,
         if (excessBalance > 0) 'transferInfo': updatedTransferInfo,
         'processedAt': FieldValue.serverTimestamp(),
       });
@@ -4252,9 +4252,24 @@ Kirim besok pagi ya pak bc''';
                     const Icon(Icons.pie_chart_outline_rounded, color: Color(0xFF38BDF8), size: 16),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: Text(
-                        'Pembayaran Cicilan Diterapkan (Faktur #${chat.matchedInvoiceNo ?? '-'}) - Sisa Piutang: ${currencyFormatter.format(chat.remainingAmount)}',
-                        style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 11.5, fontWeight: FontWeight.bold),
+                      child: Builder(
+                        builder: (ctx) {
+                          final invClean = (chat.matchedInvoiceNo ?? '').replaceAll('#', '').trim();
+                          double displayRemaining = chat.remainingAmount;
+                          if (invClean.isNotEmpty) {
+                            final recList = Provider.of<ReceivableProvider>(ctx).receivables;
+                            final matchIdx = recList.indexWhere(
+                              (r) => r.noInvoice.replaceAll('#', '').trim() == invClean,
+                            );
+                            if (matchIdx != -1) {
+                              displayRemaining = recList[matchIdx].remainingAmount;
+                            }
+                          }
+                          return Text(
+                            'Pembayaran Cicilan Diterapkan (Faktur #${chat.matchedInvoiceNo ?? '-'}) - Sisa Piutang: ${currencyFormatter.format(displayRemaining)}',
+                            style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 11.5, fontWeight: FontWeight.bold),
+                          );
+                        },
                       ),
                     ),
                     IconButton(
