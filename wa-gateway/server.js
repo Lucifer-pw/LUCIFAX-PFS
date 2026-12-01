@@ -24,7 +24,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.358'; // v3.3.348 - Selaraskan Target Stok Awal ERP produk induk tanpa varian & status rekonsiliasi KLOP terhadap stok fisik real gudang
+const GATEWAY_VERSION = '3.3.359'; // v3.3.348 - Selaraskan Target Stok Awal ERP produk induk tanpa varian & status rekonsiliasi KLOP terhadap stok fisik real gudang
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
@@ -2728,9 +2728,9 @@ app.listen(PORT, () => {
   console.log(`[WA GATEWAY SERVER] 🚀 v${GATEWAY_VERSION} | Berjalan di http://localhost:${PORT}`);
   printAllVersions();
   startBaileys();
-  // Auto-update checker: cek setiap 30 menit apakah ada versi baru di GitHub
-  checkForUpdates();
-  setInterval(checkForUpdates, 30 * 60 * 1000);
+  // Auto-update checker: cek setiap 15 menit apakah ada versi baru di GitHub
+  setTimeout(checkForUpdates, 10000);
+  setInterval(checkForUpdates, 15 * 60 * 1000);
 });
 
 // ============================================================
@@ -2759,6 +2759,106 @@ function printAllVersions() {
     }
   } catch (e) {
     console.warn('[VERSION] Gagal membaca version.json:', e.message);
+  }
+}
+
+let isSelfUpdating = false;
+
+async function performSelfUpdate(remote) {
+  if (isSelfUpdating) return;
+  if (pendingMessageBuffers.size > 0) {
+    console.log(`[AUTO-UPDATE] ⏳ Menunda update 15 detik karena ada ${pendingMessageBuffers.size} antrean pesan aktif...`);
+    setTimeout(() => performSelfUpdate(remote), 15000);
+    return;
+  }
+
+  isSelfUpdating = true;
+  const repoBase = 'https://raw.githubusercontent.com/Lucifer-pw/LUCIFAX-PFS/main/wa-gateway';
+  const cacheBust = `?t=${Date.now()}`;
+  const filesToUpdate = [
+    'server.js',
+    'autonomous-po-processor.js',
+    'wavis-interactive-engine.js',
+    'wavis-pdf-generator.js',
+    'fiva-logo.bin',
+    'firebase-adapter.js',
+    'notification-dispatcher.js',
+    'ocr-engine.js',
+    'bank-slip-parser.js',
+    'test-wavis-engine.js',
+    'update.sh',
+    'update.bat',
+    'start.sh',
+  ];
+
+  console.log(`[AUTO-UPDATE] ⬇️ Mengunduh otomatis gateway v${remote.gateway} dari GitHub...`);
+
+  try {
+    const tmpMap = [];
+    for (const fileName of filesToUpdate) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 20000);
+      const resp = await fetch(`${repoBase}/${fileName}${cacheBust}`, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'Lucifax-Gateway' }
+      });
+      clearTimeout(timer);
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status} saat mengunduh ${fileName}`);
+      }
+      const buf = Buffer.from(await resp.arrayBuffer());
+      if (buf.length === 0) {
+        throw new Error(`File kosong saat mengunduh ${fileName}`);
+      }
+      const tmpPath = path.join(__dirname, `${fileName}.upd.tmp`);
+      fs.writeFileSync(tmpPath, buf);
+      tmpMap.push({ fileName, tmpPath });
+    }
+
+    // Download & validate version.json last
+    const vResp = await fetch(`${repoBase}/version.json${cacheBust}`, {
+      headers: { 'User-Agent': 'Lucifax-Gateway' }
+    });
+    if (!vResp.ok) throw new Error(`HTTP ${vResp.status} saat mengunduh version.json`);
+    const vText = await vResp.text();
+    JSON.parse(vText); // Ensure valid JSON
+    const vTmp = path.join(__dirname, 'version.json.upd.tmp');
+    fs.writeFileSync(vTmp, vText, 'utf8');
+    tmpMap.push({ fileName: 'version.json', tmpPath: vTmp });
+
+    // Atomically move .upd.tmp -> target files
+    for (const { fileName, tmpPath } of tmpMap) {
+      const destPath = path.join(__dirname, fileName);
+      fs.renameSync(tmpPath, destPath);
+      if (fileName.endsWith('.sh') && process.platform !== 'win32') {
+        try { fs.chmodSync(destPath, 0o755); } catch (_) {}
+      }
+    }
+
+    console.log(`[AUTO-UPDATE] ✅ Berhasil mengunduh v${remote.gateway}! Merestart gateway secara otomatis...`);
+    try {
+      await firebaseAdapter.updateGatewaySession({
+        updateAvailable: false,
+        currentVersion: remote.gateway,
+        latestVersion: remote.gateway,
+        updateChangelog: remote.changelog || '',
+        autoUpdatedAt: new Date()
+      });
+    } catch (_) {}
+
+    cleanupSocket();
+    setTimeout(() => process.exit(42), 1000);
+  } catch (err) {
+    isSelfUpdating = false;
+    console.warn(`[AUTO-UPDATE] ⚠️ Gagal auto-update (${err.message}). Akan dicoba lagi siklus berikutnya.`);
+    // Clean up any leftover .upd.tmp files
+    try {
+      for (const f of fs.readdirSync(__dirname)) {
+        if (f.endsWith('.upd.tmp')) {
+          fs.unlinkSync(path.join(__dirname, f));
+        }
+      }
+    } catch (_) {}
   }
 }
 
@@ -2814,6 +2914,9 @@ async function checkForUpdates() {
           updateCheckedAt: new Date()
         });
       } catch (_) {}
+
+      // Jalankan self-update otomatis di latar belakang (tanpa perlu Ctrl+C)
+      await performSelfUpdate(remote);
     } else {
       console.log(`[UPDATE CHECK] ✅ Gateway sudah versi terbaru (v${local.gateway})`);
     }

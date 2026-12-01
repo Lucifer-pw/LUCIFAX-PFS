@@ -29,7 +29,7 @@ echo "Mengunduh file terbaru dari GitHub..."
 echo ""
 
 # Download semua file gateway (kecuali update.sh disimpan terpisah agar tidak merusak eksekusi bash)
-FILES="server.js autonomous-po-processor.js wavis-interactive-engine.js wavis-pdf-generator.js fiva-logo.bin firebase-adapter.js notification-dispatcher.js ocr-engine.js bank-slip-parser.js test-wavis-engine.js version.json update.bat"
+FILES="server.js autonomous-po-processor.js wavis-interactive-engine.js wavis-pdf-generator.js fiva-logo.bin firebase-adapter.js notification-dispatcher.js ocr-engine.js bank-slip-parser.js test-wavis-engine.js version.json update.bat start.sh"
 CACHE_BUST="?t=$(date +%s)"
 
 for f in $FILES; do
@@ -76,7 +76,8 @@ if command -v pm2 &> /dev/null; then
 else
   pkill -f "node.*server.js" 2>/dev/null
   sleep 2
-  nohup node server.js > gateway.log 2>&1 &
+  chmod +x start.sh 2>/dev/null
+  nohup bash start.sh > gateway.log 2>&1 &
 fi
 
 echo ""

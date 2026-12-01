@@ -1,7 +1,7 @@
 {
-  "gateway": "3.3.358",
+  "gateway": "3.3.359",
   "files": {
-    "server.js": "3.3.358",
+    "server.js": "3.3.359",
     "autonomous-po-processor.js": "3.3.326",
     "wavis-interactive-engine.js": "3.3.326",
     "wavis-pdf-generator.js": "3.3.301",
@@ -10,9 +10,9 @@
     "ocr-engine.js": "3.3.270",
     "bank-slip-parser.js": "3.3.340",
     "test-wavis-engine.js": "3.3.340",
-    "update.sh": "3.3.312",
+    "update.sh": "3.3.359",
     "update.bat": "3.3.310"
   },
   "updatedAt": "2026-12-01",
-  "changelog": "v3.3.358: Optimasi Skim ERP dengan Hybrid Model 2 (Cache Instan + Silent Background Sync per bulan + tombol Refresh)."
+  "changelog": "v3.3.359: Self-updating gateway otomatis tanpa Ctrl+C di Termux (start.sh) dan Flashdisk Windows (start-gateway.bat)."
 }
