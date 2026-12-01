@@ -2926,12 +2926,17 @@ class FirebaseService {
       'hasReturn': true,
     });
 
+    final List<StockMutation> mutations = [];
+    final Map<String, double> runningStockByProdId = {};
+    final baseTime = DateTime.now();
+    int mutIdx = 0;
+
     for (final item in retData.items) {
       if (item.condition == 'BAGUS' && item.qtyReturned > 0) {
-        DocumentReference? prodRef;
+        DocumentSnapshot? prodSnap;
         final directDoc = await _db.collection('products').doc(item.productId).get();
         if (directDoc.exists) {
-          prodRef = directDoc.reference;
+          prodSnap = directDoc;
         } else if (item.productName.trim().isNotEmpty) {
           final byName = await _db
               .collection('products')
@@ -2939,18 +2944,46 @@ class FirebaseService {
               .limit(1)
               .get();
           if (byName.docs.isNotEmpty) {
-            prodRef = byName.docs.first.reference;
+            prodSnap = byName.docs.first;
           }
         }
-        if (prodRef != null) {
-          batch.update(prodRef, {
+        if (prodSnap != null) {
+          final data = prodSnap.data() as Map<String, dynamic>?;
+          final currentStock = runningStockByProdId.containsKey(prodSnap.id)
+              ? runningStockByProdId[prodSnap.id]!
+              : ((data?['stock'] is num) ? (data!['stock'] as num).toDouble() : 0.0);
+          final stockAfter = currentStock + item.qtyReturned;
+          runningStockByProdId[prodSnap.id] = stockAfter;
+
+          batch.update(prodSnap.reference, {
             'stock': FieldValue.increment(item.qtyReturned),
           });
+
+          final kodeInduk = (data?['kodeInduk'] ?? '').toString().trim();
+          mutations.add(StockMutation(
+            id: '',
+            kodeInduk: kodeInduk.isNotEmpty ? kodeInduk : prodSnap.id,
+            productName: (data?['name'] ?? item.productName).toString(),
+            type: 'RETUR_STATUS',
+            qty: item.qtyReturned,
+            stockBefore: currentStock,
+            stockAfter: stockAfter,
+            reference: 'Retur Produk Nota #${retData.invoiceNo}',
+            referenceId: retData.invoiceNo,
+            customerName: retData.aliasName.trim().isNotEmpty
+                ? retData.aliasName.trim()
+                : retData.customerName.trim(),
+            timestamp: baseTime.add(Duration(milliseconds: mutIdx * 50)),
+          ));
+          mutIdx++;
         }
       }
     }
 
     await batch.commit();
+    if (mutations.isNotEmpty) {
+      await _logStockMutations(mutations);
+    }
   }
 
   Future<void> cancelTransactionReturn(model_tr.Transaction tr) async {
@@ -2963,32 +2996,61 @@ class FirebaseService {
         .get();
 
     final batch = _db.batch();
+    final List<StockMutation> mutations = [];
+    final Map<String, double> runningStockByProdId = {};
+    final baseTime = DateTime.now();
+    int mutIdx = 0;
 
     for (final doc in returnsSnap.docs) {
       final ret = TransactionReturn.fromMap(doc.data(), doc.id);
       for (final item in ret.items) {
         if (item.condition == 'BAGUS' && item.qtyReturned > 0) {
-          DocumentReference? prodRef;
+          DocumentSnapshot? prodSnap;
           if (item.productId.trim().isNotEmpty) {
             final directDoc = await _db.collection('products').doc(item.productId).get();
             if (directDoc.exists) {
-              prodRef = directDoc.reference;
+              prodSnap = directDoc;
             }
           }
-          if (prodRef == null && item.productName.trim().isNotEmpty) {
+          if (prodSnap == null && item.productName.trim().isNotEmpty) {
             final byName = await _db
                 .collection('products')
                 .where('name', isEqualTo: item.productName.trim())
                 .limit(1)
                 .get();
             if (byName.docs.isNotEmpty) {
-              prodRef = byName.docs.first.reference;
+              prodSnap = byName.docs.first;
             }
           }
-          if (prodRef != null) {
-            batch.update(prodRef, {
+          if (prodSnap != null) {
+            final data = prodSnap.data() as Map<String, dynamic>?;
+            final currentStock = runningStockByProdId.containsKey(prodSnap.id)
+                ? runningStockByProdId[prodSnap.id]!
+                : ((data?['stock'] is num) ? (data!['stock'] as num).toDouble() : 0.0);
+            final stockAfter = currentStock - item.qtyReturned;
+            runningStockByProdId[prodSnap.id] = stockAfter;
+
+            batch.update(prodSnap.reference, {
               'stock': FieldValue.increment(-item.qtyReturned),
             });
+
+            final kodeInduk = (data?['kodeInduk'] ?? '').toString().trim();
+            mutations.add(StockMutation(
+              id: '',
+              kodeInduk: kodeInduk.isNotEmpty ? kodeInduk : prodSnap.id,
+              productName: (data?['name'] ?? item.productName).toString(),
+              type: 'RETUR_STATUS',
+              qty: -item.qtyReturned,
+              stockBefore: currentStock,
+              stockAfter: stockAfter,
+              reference: 'Batal Retur Nota #$invNo',
+              referenceId: invNo,
+              customerName: tr.aliasName.trim().isNotEmpty
+                  ? tr.aliasName.trim()
+                  : tr.customerName.trim(),
+              timestamp: baseTime.add(Duration(milliseconds: mutIdx * 50)),
+            ));
+            mutIdx++;
           }
         }
       }
@@ -3013,6 +3075,9 @@ class FirebaseService {
     }
 
     await batch.commit();
+    if (mutations.isNotEmpty) {
+      await _logStockMutations(mutations);
+    }
   }
 
   Stream<List<TransactionReturn>> streamReturns() {
