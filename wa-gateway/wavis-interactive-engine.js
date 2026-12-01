@@ -759,54 +759,79 @@ class WavisInteractiveEngine {
         return getSec(b) - getSec(a);
       });
 
-      // Filter invoice yang belum lunas (Abaikan faktur yang berstatus DIPINDAH)
+      // Filter invoice yang belum lunas (Abaikan faktur yang berstatus DIPINDAH atau LOCKED)
       const unpaidInvoices = allCustomerTransactions.filter(inv => {
+        if (inv.isLocked === true) return false;
         const st = (inv.statusTransfer || '').toUpperCase();
         const status = (inv.status || '').toUpperCase();
         const note = (inv.note || '').toUpperCase();
         const isMoved = status === 'DIPINDAH' || note.startsWith('DIPINDAH') || Boolean(inv.movedToInvoice) || (Number(inv.grandTotal) || 0) <= 0;
-        return !isMoved && st !== 'PAID' && (Number(inv.grandTotal) || 0) > 0;
+        const netTotal = Math.max(0, (Number(inv.grandTotal) || 0) - (Number(inv.returnAmount) || 0));
+        return !isMoved && st !== 'PAID' && netTotal > 0;
       });
+
+      const getInvPaySummary = (inv) => {
+        const netTotal = Math.max(0, (Number(inv.grandTotal) || 0) - (Number(inv.returnAmount) || 0));
+        const paid = Number(inv.transferBankDetails?.totalPaid || inv.transferBankDetails?.amount || inv.paidAmount || 0);
+        const remaining = Math.max(0, netTotal - paid);
+        return { netTotal, paid, remaining };
+      };
 
       let totalRemaining = 0;
       unpaidInvoices.forEach(inv => {
-        const grand = Number(inv.grandTotal) || 0;
-        const paid = Number(inv.transferBankDetails?.totalPaid || inv.transferBankDetails?.amount || inv.paidAmount || 0);
-        const remaining = Math.max(0, grand - paid);
-        totalRemaining += remaining;
+        totalRemaining += getInvPaySummary(inv).remaining;
       });
 
-      // Cari info cicilan / pembayaran terakhir dari transaksi customer
+      // Cari info cicilan / pembayaran terakhir dari transaksi customer (yang tidak di-lock)
       let lastPaymentInfo = null;
       for (const inv of allCustomerTransactions) {
-        const paid = Number(inv.transferBankDetails?.totalPaid || inv.transferBankDetails?.amount || inv.paidAmount || 0);
-        if (paid > 0) {
-          const rawDate = inv.transferBankDetails?.rawDate || inv.transferBankDetails?.transferDate || inv.transferDate || inv.date;
+        if (inv.isLocked === true) continue;
+        const lastAmt = Number(inv.transferBankDetails?.amount || inv.transferBankDetails?.totalPaid || inv.paidAmount || 0);
+        if (lastAmt > 0) {
+          const candidateDates = [
+            inv.transferBankDetails?.transferDate,
+            inv.transferBankDetails?.settledAt,
+            inv.transferDate,
+            inv.transferBankDetails?.rawDate,
+            inv.date,
+          ];
           lastPaymentInfo = {
-            amount: paid,
-            date: rawDate,
+            amount: lastAmt,
+            dates: candidateDates,
             bank: inv.transferBankDetails?.bank || ''
           };
           break;
         }
       }
 
+      const formatPayDate = (dates) => {
+        for (const raw of (dates || [])) {
+          if (!raw) continue;
+          if (typeof raw === 'string') {
+            const trimmed = raw.trim();
+            if (/^\d{2}\/\d{2}\/\d{4}/.test(trimmed)) return ` (Tgl: ${trimmed})`;
+            const d = new Date(trimmed);
+            if (!isNaN(d.getTime())) {
+              return ` (Tgl: ${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()})`;
+            }
+          } else if (raw?._seconds) {
+            const d = new Date(raw._seconds * 1000);
+            if (!isNaN(d.getTime())) {
+              return ` (Tgl: ${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()})`;
+            }
+          } else if (typeof raw?.toDate === 'function') {
+            const d = raw.toDate();
+            if (d && !isNaN(d.getTime())) {
+              return ` (Tgl: ${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()})`;
+            }
+          }
+        }
+        return '';
+      };
+
       let lastPayStr = '-';
       if (lastPaymentInfo && lastPaymentInfo.amount > 0) {
-        let tgl = '';
-        if (typeof lastPaymentInfo.date === 'string' && lastPaymentInfo.date.length >= 8) {
-          if (lastPaymentInfo.date.includes('/')) {
-            tgl = ` (Tgl: ${lastPaymentInfo.date})`;
-          } else {
-            try {
-              const d = new Date(lastPaymentInfo.date);
-              tgl = ` (Tgl: ${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()})`;
-            } catch (_) {}
-          }
-        } else if (lastPaymentInfo.date?._seconds) {
-          const d = new Date(lastPaymentInfo.date._seconds * 1000);
-          tgl = ` (Tgl: ${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()})`;
-        }
+        const tgl = formatPayDate(lastPaymentInfo.dates);
         const bName = lastPaymentInfo.bank ? ` via ${lastPaymentInfo.bank}` : '';
         lastPayStr = `Rp ${Math.round(lastPaymentInfo.amount || 0).toLocaleString('id-ID')}${tgl}${bName}`;
       }
@@ -819,9 +844,14 @@ class WavisInteractiveEngine {
 
       if (unpaidInvoices.length > 0) {
         resText += `*Daftar Faktur Belum Lunas:*\n`;
-        unpaidInvoices.slice(0, 5).forEach((inv, i) => {
-          const rem = Math.round((Number(inv.grandTotal) || 0) - (Number(inv.paidAmount) || 0));
-          resText += `• #${inv.invoiceNo || inv.id}: Sisa Rp ${rem.toLocaleString('id-ID')}\n`;
+        unpaidInvoices.slice(0, 5).forEach((inv) => {
+          const { netTotal, paid, remaining } = getInvPaySummary(inv);
+          const remRound = Math.round(remaining);
+          if (paid > 0) {
+            resText += `• #${inv.invoiceNo || inv.id}: *Sisa Rp ${remRound.toLocaleString('id-ID')}* _(Tagihan Rp ${Math.round(netTotal).toLocaleString('id-ID')}, Terbayar Rp ${Math.round(paid).toLocaleString('id-ID')})_\n`;
+          } else {
+            resText += `• #${inv.invoiceNo || inv.id}: Sisa Rp ${remRound.toLocaleString('id-ID')}\n`;
+          }
         });
         if (unpaidInvoices.length > 5) {
           resText += `• ...dan ${unpaidInvoices.length - 5} faktur lainnya.\n`;
