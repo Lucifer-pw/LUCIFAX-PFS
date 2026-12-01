@@ -1,7 +1,7 @@
 {
-  "gateway": "3.3.356",
+  "gateway": "3.3.357",
   "files": {
-    "server.js": "3.3.356",
+    "server.js": "3.3.357",
     "autonomous-po-processor.js": "3.3.326",
     "wavis-interactive-engine.js": "3.3.326",
     "wavis-pdf-generator.js": "3.3.301",
@@ -14,5 +14,5 @@
     "update.bat": "3.3.310"
   },
   "updatedAt": "2026-12-01",
-  "changelog": "v3.3.356: Blokir centang & filter BELUM SYNC untuk DIPINDAH; sembunyikan invoice LOCKED di Kartu Piutang, Tautkan Transfer, Skim ERP, Ranking & Analitik."
+  "changelog": "v3.3.357: Skim Rekap ERP sekarang membandingkan Faktur Belum ERP terhadap Stok Akhir ERP bulan target."
 }

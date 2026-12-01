@@ -350,7 +350,70 @@ class ErpSkimService {
     return {'penjualan': ownPenjualan, 'sample': ownSample};
   }
 
-  /// Fetches ERP initial / closing stock for target month
+  /// Computes Stok Akhir (Stok Awal + Total Masuk M1-M5 - Total Keluar ERP) per Induk KodeInduk
+  static Map<String, double> _computeMonthClosingStockMap({
+    required Map<String, double> initialMap,
+    required List<dynamic> erpRecords,
+    required Map<dynamic, dynamic> weeklyMap,
+    required List<Product> products,
+  }) {
+    final Map<String, double> result = {};
+    for (var prod in products) {
+      if (!isProductInduk(prod, products)) continue;
+      final String kInduk = prod.kodeInduk.trim().isNotEmpty
+          ? prod.kodeInduk.trim().toUpperCase()
+          : prod.id.trim().toUpperCase();
+      final initialStockVal = initialMap[kInduk] ?? initialMap[prod.id] ?? 0.0;
+
+      final ownSales = calculateSingleProductSales(prod, erpRecords);
+      final groupKey = getProductGroupKey(prod);
+
+      double totalGroupPenjualan = ownSales['penjualan'] ?? 0.0;
+      double totalGroupSample = ownSales['sample'] ?? 0.0;
+      for (var otherProd in products) {
+        if (otherProd.id != prod.id && getProductGroupKey(otherProd) == groupKey) {
+          final otherSales = calculateSingleProductSales(otherProd, erpRecords);
+          totalGroupPenjualan += otherSales['penjualan'] ?? 0.0;
+          totalGroupSample += otherSales['sample'] ?? 0.0;
+        }
+      }
+      final totalKeluar = totalGroupPenjualan + totalGroupSample;
+
+      Map<int, double> wMap = {};
+      final directW = weeklyMap[prod.id] ?? weeklyMap[kInduk];
+      if (directW != null && directW is Map) {
+        directW.forEach((k, v) {
+          if (k is int && v is num) wMap[k] = v.toDouble();
+        });
+      } else {
+        final Map<int, double> gMap = {};
+        for (var other in products) {
+          if (getProductGroupKey(other) == groupKey) {
+            final oW = weeklyMap[other.id] ?? weeklyMap[other.kodeInduk];
+            if (oW != null && oW is Map) {
+              oW.forEach((week, val) {
+                if (week is int && val is num) {
+                  gMap[week] = (gMap[week] ?? 0.0) + val.toDouble();
+                }
+              });
+            }
+          }
+        }
+        wMap = gMap;
+      }
+
+      final totalMasuk = (wMap[1] ?? 0.0) +
+          (wMap[2] ?? 0.0) +
+          (wMap[3] ?? 0.0) +
+          (wMap[4] ?? 0.0) +
+          (wMap[5] ?? 0.0);
+
+      result[kInduk] = initialStockVal + totalMasuk - totalKeluar;
+    }
+    return result;
+  }
+
+  /// Fetches ERP closing stock (Stok Akhir = Stok Awal + Masuk M1-M5 - Keluar ERP) for target month
   static Future<Map<String, double>> fetchErpTargetStockMap({
     required BuildContext context,
     required String targetMonthYear, // e.g. "12-2026"
@@ -359,81 +422,57 @@ class ErpSkimService {
     final stockProvider = Provider.of<StockProvider>(context, listen: false);
     final trProvider = Provider.of<TransactionProvider>(context, listen: false);
 
-    // 1. Try to fetch direct initial stocks for targetMonthYear
+    await stockProvider.fetchStockEntries();
+
+    // 1. Determine Stok Awal for targetMonthYear
     final directInitial = await stockProvider.fetchInitialStocks(targetMonthYear);
     final bool hasDirectInitial = directInitial.values.any((v) => v > 0);
 
-    final Map<String, double> result = {};
-
+    final Map<String, double> targetInitialMap = {};
     if (hasDirectInitial) {
       for (var prod in products) {
         if (!isProductInduk(prod, products)) continue;
-        final kInduk = prod.kodeInduk.trim().isNotEmpty ? prod.kodeInduk.trim().toUpperCase() : prod.id.trim().toUpperCase();
-        final val = directInitial[prod.id] ?? directInitial[kInduk] ?? 0.0;
-        result[kInduk] = val;
+        final kInduk = prod.kodeInduk.trim().isNotEmpty
+            ? prod.kodeInduk.trim().toUpperCase()
+            : prod.id.trim().toUpperCase();
+        targetInitialMap[kInduk] = directInitial[prod.id] ?? directInitial[kInduk] ?? 0.0;
       }
-      return result;
+    } else {
+      // Fallback: compute closing stock of previous month (e.g. 11-2026 for 12-2026)
+      final prevMonth = getPreviousMonthYear(targetMonthYear);
+      final prevErpRecords = await trProvider.getMonthlyErpSummary(prevMonth);
+      final prevInitialStocks = await stockProvider.fetchInitialStocks(prevMonth);
+      final prevWeeklyMap = stockProvider.getWeeklySummary(prevMonth);
+
+      final Map<String, double> prevInitialMap = {};
+      for (var prod in products) {
+        if (!isProductInduk(prod, products)) continue;
+        final kInduk = prod.kodeInduk.trim().isNotEmpty
+            ? prod.kodeInduk.trim().toUpperCase()
+            : prod.id.trim().toUpperCase();
+        prevInitialMap[kInduk] = prevInitialStocks[prod.id] ?? prevInitialStocks[kInduk] ?? 0.0;
+      }
+
+      targetInitialMap.addAll(
+        _computeMonthClosingStockMap(
+          initialMap: prevInitialMap,
+          erpRecords: prevErpRecords,
+          weeklyMap: prevWeeklyMap,
+          products: products,
+        ),
+      );
     }
 
-    // 2. If direct initial stock is not set yet, compute closing stock of previous month (e.g. 11-2026 for 12-2026)
-    final prevMonth = getPreviousMonthYear(targetMonthYear);
-    await stockProvider.fetchStockEntries();
-    final prevErpRecords = await trProvider.getMonthlyErpSummary(prevMonth);
-    final prevInitialStocks = await stockProvider.fetchInitialStocks(prevMonth);
-    final prevWeeklyMap = stockProvider.getWeeklySummary(prevMonth);
+    // 2. Compute Stok Akhir of targetMonthYear itself (Stok Awal + Masuk M1-M5 - Keluar ERP targetMonthYear)
+    final targetErpRecords = await trProvider.getMonthlyErpSummary(targetMonthYear);
+    final targetWeeklyMap = stockProvider.getWeeklySummary(targetMonthYear);
 
-    for (var prod in products) {
-      if (!isProductInduk(prod, products)) continue;
-      final String kInduk = prod.kodeInduk.trim().isNotEmpty ? prod.kodeInduk.trim().toUpperCase() : prod.id.trim().toUpperCase();
-      final initialStockVal = prevInitialStocks[prod.id] ?? prevInitialStocks[kInduk] ?? 0.0;
-
-      final ownSales = calculateSingleProductSales(prod, prevErpRecords);
-      final groupKey = getProductGroupKey(prod);
-
-      double totalGroupPenjualan = ownSales['penjualan'] ?? 0.0;
-      double totalGroupSample = ownSales['sample'] ?? 0.0;
-      for (var otherProd in products) {
-        if (otherProd.id != prod.id && getProductGroupKey(otherProd) == groupKey) {
-          final otherSales = calculateSingleProductSales(otherProd, prevErpRecords);
-          totalGroupPenjualan += otherSales['penjualan'] ?? 0.0;
-          totalGroupSample += otherSales['sample'] ?? 0.0;
-        }
-      }
-      final totalKeluar = totalGroupPenjualan + totalGroupSample;
-
-      // Group weekly map for influx M1-M5
-      Map<int, double> wMap = {};
-      final directW = prevWeeklyMap[prod.id] ?? prevWeeklyMap[kInduk];
-      if (directW != null) {
-        wMap = directW;
-      } else {
-        // Aggregate across group
-        final Map<int, double> gMap = {};
-        for (var other in products) {
-          if (getProductGroupKey(other) == groupKey) {
-            final oW = prevWeeklyMap[other.id] ?? prevWeeklyMap[other.kodeInduk];
-            if (oW != null) {
-              oW.forEach((week, val) {
-                gMap[week] = (gMap[week] ?? 0.0) + val;
-              });
-            }
-          }
-        }
-        wMap = gMap;
-      }
-
-      final m1 = (wMap[1] ?? 0.0);
-      final m2 = (wMap[2] ?? 0.0);
-      final m3 = (wMap[3] ?? 0.0);
-      final m4 = (wMap[4] ?? 0.0);
-      final m5 = (wMap[5] ?? 0.0);
-      final totalMasuk = m1 + m2 + m3 + m4 + m5;
-
-      final stockAkhir = initialStockVal + totalMasuk - totalKeluar;
-      result[kInduk] = stockAkhir;
-    }
-
-    return result;
+    return _computeMonthClosingStockMap(
+      initialMap: targetInitialMap,
+      erpRecords: targetErpRecords,
+      weeklyMap: targetWeeklyMap,
+      products: products,
+    );
   }
 
   /// Calculates the ErpSkimSummary comparing selected un-ERP transactions against ERP target stock
@@ -569,7 +608,7 @@ class ErpSkimService {
     buf.writeln('═════════════════════════════');
     buf.writeln('📌 *RINGKASAN STATUS STOK:*');
     buf.writeln('• *Total Faktur Belum ERP:* ${summary.grandTotalKartonBelumErpStr} (${NumberFormat('#,##0', 'id_ID').format(summary.grandTotalQtyBelumErp)} Pcs)');
-    buf.writeln('• *Total Stok ERP Awal:* ${summary.grandTotalErpStockKtnStr} (${NumberFormat('#,##0', 'id_ID').format(summary.grandTotalErpStockPcs)} Pcs)');
+    buf.writeln('• *Total Stok Akhir ERP:* ${summary.grandTotalErpStockKtnStr} (${NumberFormat('#,##0', 'id_ID').format(summary.grandTotalErpStockPcs)} Pcs)');
 
     if (summary.isAllKlop) {
       buf.writeln('✅ *STATUS: 100% KLOP (Semua Sisa ERP Sesuai Stok Fisik Real)*');
@@ -602,7 +641,7 @@ class ErpSkimService {
       }
 
       buf.writeln('$no. $statusIcon *${it.canonicalProductName}* (${it.kodeInduk})');
-      buf.writeln('   • Stok ERP Awal: ${it.erpTargetStockKtnFormatted} (${NumberFormat('#,##0', 'id_ID').format(it.erpTargetStockPcs)} Pcs)');
+      buf.writeln('   • Stok Akhir ERP: ${it.erpTargetStockKtnFormatted} (${NumberFormat('#,##0', 'id_ID').format(it.erpTargetStockPcs)} Pcs)');
       buf.writeln('   • Faktur Belum ERP: ${it.totalKartonBelumErpFormatted} (${NumberFormat('#,##0', 'id_ID').format(it.totalQtyBelumErp)} Pcs)');
       buf.writeln('   • Sisa ERP / Fisik: *$statusText*');
       no++;

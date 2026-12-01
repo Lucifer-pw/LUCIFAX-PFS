@@ -5326,10 +5326,10 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
     final isMobile = screenW < 750;
 
     final availablePeriods = [
-      {'val': '12-2026', 'label': '12-2026 (Stok Awal Desember 2026)'},
+      {'val': '12-2026', 'label': '12-2026 (Stok Akhir Desember 2026)'},
       {'val': '11-2026', 'label': '11-2026 (Stok Akhir November 2026)'},
       {'val': '10-2026', 'label': '10-2026 (Stok Akhir Oktober 2026)'},
-      {'val': '01-2027', 'label': '01-2027 (Stok Awal Januari 2027)'},
+      {'val': '01-2027', 'label': '01-2027 (Stok Akhir Januari 2027)'},
     ];
 
     String selectedPeriod = '12-2026';
@@ -5502,7 +5502,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                               const Icon(Icons.event_note_rounded, size: 16, color: Colors.amberAccent),
                               const SizedBox(width: 8),
                               const Text(
-                                'Target Stok Awal ERP:',
+                                'Target Stok Akhir ERP:',
                                 style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600),
                               ),
                               const SizedBox(width: 8),
@@ -5639,7 +5639,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                       const Icon(Icons.inventory_2_outlined, size: 14, color: Colors.amberAccent),
                                       const SizedBox(width: 6),
                                       const Text(
-                                        'Stok Awal ERP Target',
+                                        'Stok Akhir ERP Target',
                                         style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11, fontWeight: FontWeight.w600),
                                       ),
                                     ],
@@ -5782,7 +5782,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                   CircularProgressIndicator(color: Colors.amberAccent),
                                   SizedBox(height: 12),
                                   Text(
-                                    'Mengambil data Stok Awal ERP & menghitung rekonsiliasi...',
+                                    'Mengambil data Stok Akhir ERP & menghitung rekonsiliasi...',
                                     style: TextStyle(color: Colors.white70, fontSize: 12),
                                   ),
                                 ],
@@ -5832,7 +5832,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                             DataColumn(label: Text('KODE INDUK')),
                                             DataColumn(label: Text('NAMA BARANG')),
                                             DataColumn(label: Text('ISI/KTN'), numeric: true),
-                                            DataColumn(label: Text('STOK AWAL ERP'), numeric: true),
+                                            DataColumn(label: Text('STOK AKHIR ERP'), numeric: true),
                                             DataColumn(label: Text('FAKTUR BELUM ERP'), numeric: true),
                                             DataColumn(label: Text('SISA ERP (FISIK)'), numeric: true),
                                             DataColumn(label: Center(child: Text('STATUS'))),
