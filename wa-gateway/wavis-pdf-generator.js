@@ -514,7 +514,7 @@ class WavisPdfGenerator {
     drawRect(40, tableY, 515, 22, 0.12, 0.16, 0.23);
     drawText('F2', 8.5, 46, tableY + 7, 'No', 1, 1, 1);
     drawText('F2', 8.5, 80, tableY + 7, 'No. Invoice', 1, 1, 1);
-    drawText('F2', 8.5, 175, tableY + 7, 'Tgl Transaksi', 1, 1, 1);
+    drawText('F2', 8.5, 175, tableY + 7, 'Tgl Dikirim', 1, 1, 1);
     drawText('F2', 8.5, 275, tableY + 7, 'Grand Total (Rp)', 1, 1, 1);
     drawText('F2', 8.5, 385, tableY + 7, 'Terbayar (Rp)', 1, 1, 1);
     drawText('F2', 8.5, 475, tableY + 7, 'Sisa Piutang (Rp)', 1, 1, 1);
@@ -534,14 +534,24 @@ class WavisPdfGenerator {
         drawLine(40, tableY - 2, 555, tableY - 2, 0.88, 0.9, 0.92, 0.5);
 
         let invDateStr = '-';
-        if (inv.date) {
+        const rawDate = inv.deliveryDate || inv.date;
+        if (rawDate) {
           try {
-            const d = inv.date.toDate ? inv.date.toDate() : new Date(inv.date);
-            invDateStr = `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
+            let d;
+            if (typeof rawDate.toDate === 'function') {
+              d = rawDate.toDate();
+            } else if (rawDate._seconds) {
+              d = new Date(rawDate._seconds * 1000);
+            } else {
+              d = new Date(rawDate);
+            }
+            if (d && !isNaN(d.getTime())) {
+              invDateStr = `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
+            }
           } catch (_) {}
         }
 
-        const grand = Number(inv.grandTotal) || 0;
+        const grand = Math.max(0, (Number(inv.grandTotal) || 0) - (Number(inv.returnAmount) || 0));
         const paid = Number(inv.transferBankDetails?.totalPaid || inv.transferBankDetails?.amount || inv.paidAmount || 0);
         const rem = Math.max(0, grand - paid);
 
