@@ -8627,6 +8627,9 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
                                                           }
                                                           for (var tr in filteredTransactions) {
                                                             final trClean = tr.invoiceNo.toString().replaceAll('#', '').trim();
+                                                            final bool isThisLa = tr.isLampiran ||
+                                                                trClean.toUpperCase().startsWith('LA') ||
+                                                                laToChildrenMap.containsKey(trClean);
                                                             final String linkedLaNo = tr.lampiranInvoiceNo.isNotEmpty
                                                                 ? tr.lampiranInvoiceNo.replaceAll('#', '').trim()
                                                                 : (childToLaMap[trClean] ?? '');
@@ -8634,7 +8637,7 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
                                                                 tr.note.startsWith('DIPINDAH') ||
                                                                 tr.movedToInvoice.isNotEmpty ||
                                                                 tr.movedItems.isNotEmpty ||
-                                                                tr.grandTotal <= 0;
+                                                                (!isThisLa && tr.grandTotal <= 0);
                                                             final bool canSelect = linkedLaNo.isEmpty && !isMoved;
                                                             if (!canSelect || tr.isLocked) continue;
 
@@ -8729,7 +8732,7 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
                                                   tr.note.startsWith('DIPINDAH') ||
                                                   tr.movedToInvoice.isNotEmpty ||
                                                   tr.movedItems.isNotEmpty ||
-                                                  tr.grandTotal <= 0;
+                                                  (!isThisLa && tr.grandTotal <= 0);
                                               final bool canSelect = linkedLaNo.isEmpty && !isMoved;
                                               final bool isBelumErp = tr.erpSyncDate == null && !isMoved;
 
