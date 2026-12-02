@@ -2376,6 +2376,20 @@ class WavisInteractiveEngine {
         cleanLine = inlineSwapHeaderMatch[1].trim();
       }
 
+      const buildDeleteAction = (rawTarget) => {
+        const rowNumMatch = rawTarget.match(/\b(?:nomor|no\.?|baris|urutan)\s*#?(\d+)\b/i);
+        const targetIndex = rowNumMatch ? (parseInt(rowNumMatch[1], 10) - 1) : -1;
+        const cleanQ = rawTarget
+          .replace(/\b(?:nomor|no\.?|baris|urutan)\s*#?\d+\b/gi, ' ')
+          .replace(/\b(?:di\s*hapus|hapus|di\s*buang|buang|di\s*hilangkan|hilangkan|di\s*batalkan|batalkan|di\s*cancel|cancel|di\s*coret|coret|ga\s*jadi|nggak\s*jadi|saja|aja|dong|ya|tolong|mohon|revisi|ubah|item|barang|produk)\b/gi, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (cleanQ.length > 0 || targetIndex >= 0) {
+          return { action: 'DELETE', targetQuery: cleanQ || `nomor ${targetIndex + 1}`, targetIndex };
+        }
+        return null;
+      };
+
       // Deteksi baris perintah hapus multi-item murni (misal: 'hapus item barang brs 13 dan brs 7')
       const delLineMatch = cleanLine.match(/^(?:tolong\s+|mohon\s+|revisi\s+)?(?:di\s*hapus|hapus|di\s*buang|buang|di\s*hilangkan|hilangkan|di\s*batalkan|batalkan|di\s*cancel|cancel|di\s*coret|coret)\s+(?:item\s+|barang\s+|produk\s+)?(.+)$/i);
       if (delLineMatch && !/\b(?:jadi|menjadi|ganti|tukar|tambah|tambahkan|tambahan)\b/i.test(delLineMatch[1])) {
@@ -2384,7 +2398,10 @@ class WavisInteractiveEngine {
           .replace(/\b(?:item|barang|produk)\b/gi, '')
           .trim();
         const targets = raw.split(/\s*(?:,|;|\bdan\b|\bserta\b)\s*/i).map(t => t.trim()).filter(t => t.length > 0);
-        for (const t of targets) actions.push({ action: 'DELETE', targetQuery: t });
+        for (const t of targets) {
+          const act = buildDeleteAction(t);
+          if (act) actions.push(act);
+        }
         continue;
       }
 
@@ -2395,7 +2412,10 @@ class WavisInteractiveEngine {
           .replace(/\b(?:revisi|ubah|tolong|mohon|item|barang|produk)\b/gi, '')
           .trim();
         const targets = raw.split(/\s*(?:,|;|\bdan\b|\bserta\b)\s*/i).map(t => t.trim()).filter(t => t.length > 0);
-        for (const t of targets) actions.push({ action: 'DELETE', targetQuery: t });
+        for (const t of targets) {
+          const act = buildDeleteAction(t);
+          if (act) actions.push(act);
+        }
         continue;
       }
 
