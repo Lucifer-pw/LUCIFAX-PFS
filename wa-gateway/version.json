@@ -1,7 +1,7 @@
 {
-  "gateway": "3.3.370",
+  "gateway": "3.3.371",
   "files": {
-    "server.js": "3.3.370",
+    "server.js": "3.3.371",
     "autonomous-po-processor.js": "3.3.363",
     "wavis-interactive-engine.js": "3.3.364",
     "wavis-pdf-generator.js": "3.3.362",
@@ -14,5 +14,5 @@
     "update.bat": "3.3.370"
   },
   "updatedAt": "2026-12-02",
-  "changelog": "v3.3.370: Tambahkan auto-restart loop (exit code 42) pada start-gateway.bat dan sertakan start-gateway.bat di daftar auto-update."
+  "changelog": "v3.3.371: Uji coba mekanisme auto-update dan auto-restart otomatis di Flashdisk."
 }
