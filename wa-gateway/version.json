@@ -1,9 +1,9 @@
 {
-  "gateway": "3.3.373",
+  "gateway": "3.3.374",
   "files": {
     "server.js": "3.3.371",
     "autonomous-po-processor.js": "3.3.363",
-    "wavis-interactive-engine.js": "3.3.373",
+    "wavis-interactive-engine.js": "3.3.374",
     "wavis-pdf-generator.js": "3.3.362",
     "firebase-adapter.js": "3.3.369",
     "notification-dispatcher.js": "3.3.272",
@@ -14,5 +14,5 @@
     "update.bat": "3.3.370"
   },
   "updatedAt": "2026-12-02",
-  "changelog": "v3.3.373: Cegah halusinasi ADD item pada revisi PO dari kalimat non-produk seperti 'Po 35 k sj' dan 'Cuman 1 item'."
+  "changelog": "v3.3.374: Dukung 'nomor <N>' saat hapus item duplikat & wajibkan kata huruf pada fallback ADD agar 'hanya 1 item saja' tidak memicu ROLLADE 1:36."
 }

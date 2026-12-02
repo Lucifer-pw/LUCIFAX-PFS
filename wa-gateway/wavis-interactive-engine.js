@@ -1701,7 +1701,9 @@ class WavisInteractiveEngine {
 
     for (const act of actions) {
       if (act.action === 'DELETE') {
-        const idx = this.matchItemFromList(act.targetQuery, items);
+        const idx = (typeof act.targetIndex === 'number' && act.targetIndex >= 0 && act.targetIndex < items.length)
+          ? act.targetIndex
+          : this.matchItemFromList(act.targetQuery, items);
         if (idx !== -1) {
           if (!deleteIndices.includes(idx)) {
             deleteIndices.push(idx);
@@ -1835,7 +1837,9 @@ class WavisInteractiveEngine {
         items[idx] = swappedItem;
         revisionLogs.push(`Ganti ${oldItemName} -> ${newProductName} (${newCartonQty} ktn)`);
       } else if (act.action === 'QTY') {
-        const idx = this.matchItemFromList(act.targetQuery, items);
+        const idx = (typeof act.targetIndex === 'number' && act.targetIndex >= 0 && act.targetIndex < items.length)
+          ? act.targetIndex
+          : this.matchItemFromList(act.targetQuery, items);
         if (idx === -1) {
           notFoundQueries.push(act.targetQuery);
           continue;
@@ -2461,12 +2465,15 @@ class WavisInteractiveEngine {
         // B. DELETE (Hapus)
         const isDel = /\b(?:di\s*hapus|hapus|di\s*buang|buang|di\s*hilangkan|hilangkan|di\s*batalkan|batalkan|di\s*cancel|cancel|di\s*coret|coret|ga\s*jadi|nggak\s*jadi)\b/i.test(part) || currentBlockMode === 'DELETE';
         if (isDel && !/\b(?:jadi|menjadi|ganti|tukar|tambah|tambahkan|tambahan)\b/i.test(part)) {
+          const rowNumMatch = part.match(/\b(?:nomor|no\.?|baris|urutan)\s*#?(\d+)\b/i);
+          const targetIndex = rowNumMatch ? (parseInt(rowNumMatch[1], 10) - 1) : -1;
           const targetQ = part
+            .replace(/\b(?:nomor|no\.?|baris|urutan)\s*#?\d+\b/gi, ' ')
             .replace(/\b(?:di\s*hapus|hapus|di\s*buang|buang|di\s*hilangkan|hilangkan|di\s*batalkan|batalkan|di\s*cancel|cancel|di\s*coret|coret|ga\s*jadi|nggak\s*jadi|saja|aja|dong|ya|tolong|mohon|revisi|ubah|item|barang|produk)\b/gi, ' ')
             .replace(/\s+/g, ' ')
             .trim();
-          if (targetQ.length > 0) {
-            actions.push({ action: 'DELETE', targetQuery: targetQ });
+          if (targetQ.length > 0 || targetIndex >= 0) {
+            actions.push({ action: 'DELETE', targetQuery: targetQ, targetIndex });
           }
           continue;
         }
@@ -2510,7 +2517,7 @@ class WavisInteractiveEngine {
             .replace(/\b(po|sj|sja|saja|aja|cuman|cuma|hanya|item|barang|produk|order|orderan|pesanan|faktur|invoice|nota|dong|ya|yah|nih|deh|lah|kok|kan|min|admin|pak|bu|kak|mas|bos|tolong|mohon|revisi|ubah|ganti)\b/gi, ' ')
             .replace(/\s+/g, ' ')
             .trim();
-          if (cleanProd.length < 2) {
+          if (cleanProd.length < 2 || !/[a-z]{2,}/i.test(cleanProd)) {
             continue;
           }
           const matchedIdx = this.matchItemFromList(cleanProd, currentInvoiceItems);
