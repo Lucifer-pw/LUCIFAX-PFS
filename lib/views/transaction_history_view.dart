@@ -7626,89 +7626,167 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
     }
     showDialog(
       context: context,
-      builder: (context) {
-        return AlertDialog(
-          backgroundColor: const Color(0xFF1E293B),
-          title: Row(
-            children: [
-              Text('Hapus Transaksi #$invoiceNo?', style: const TextStyle(color: Colors.white)),
-              if (isDabActive) ...[
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: Colors.amber.withOpacity(0.2),
-                    borderRadius: BorderRadius.circular(4),
-                    border: Border.all(color: Colors.amberAccent),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.shield_rounded, color: Colors.amberAccent, size: 12),
-                      SizedBox(width: 4),
-                      Text('DAB MODE', style: TextStyle(color: Colors.amberAccent, fontSize: 10, fontWeight: FontWeight.bold)),
-                    ],
-                  ),
-                ),
-              ],
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Apakah Anda yakin ingin menghapus transaksi ini? Tindakan ini tidak dapat dibatalkan.',
-                style: TextStyle(color: Color(0xFF94A3B8)),
-              ),
-              if (isDabActive) ...[
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF78350F).withOpacity(0.35),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.amberAccent.withOpacity(0.6)),
-                  ),
-                  child: const Row(
-                    children: [
-                      Icon(Icons.warning_amber_rounded, color: Colors.amberAccent, size: 18),
-                      SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Mode DAB Aktif: Data faktur & piutang akan dihapus MURNI tanpa mengembalikan barang ke stok fisik gudang.',
-                          style: TextStyle(color: Color(0xFFFDE68A), fontSize: 11, fontWeight: FontWeight.bold),
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        bool isDeleting = false;
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return PopScope(
+              canPop: !isDeleting,
+              child: AlertDialog(
+                backgroundColor: const Color(0xFF1E293B),
+                title: Row(
+                  children: [
+                    Text('Hapus Transaksi #$invoiceNo?', style: const TextStyle(color: Colors.white)),
+                    if (isDabActive) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: Colors.amber.withOpacity(0.2),
+                          borderRadius: BorderRadius.circular(4),
+                          border: Border.all(color: Colors.amberAccent),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.shield_rounded, color: Colors.amberAccent, size: 12),
+                            SizedBox(width: 4),
+                            Text('DAB MODE', style: TextStyle(color: Colors.amberAccent, fontSize: 10, fontWeight: FontWeight.bold)),
+                          ],
                         ),
                       ),
                     ],
-                  ),
+                  ],
                 ),
-              ],
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Batal', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.bold, fontSize: 13)),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
-              onPressed: () async {
-                final trProvider = Provider.of<TransactionProvider>(context, listen: false);
-                await trProvider.deleteTransaction(invoiceNo);
-                if (context.mounted) {
-                  Navigator.pop(context);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('Transaksi #$invoiceNo berhasil dihapus${isDabActive ? ' (Bypass Stok DAB)' : ''}.'),
-                      backgroundColor: Colors.redAccent,
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Apakah Anda yakin ingin menghapus transaksi ini? Tindakan ini tidak dapat dibatalkan.',
+                      style: TextStyle(color: Color(0xFF94A3B8)),
                     ),
-                  );
-                }
-              },
-              child: const Text('Hapus', style: TextStyle(color: Colors.white)),
-            ),
-          ],
+                    if (isDabActive) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF78350F).withOpacity(0.35),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.amberAccent.withOpacity(0.6)),
+                        ),
+                        child: const Row(
+                          children: [
+                            Icon(Icons.warning_amber_rounded, color: Colors.amberAccent, size: 18),
+                            SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Mode DAB Aktif: Data faktur & piutang akan dihapus MURNI tanpa mengembalikan barang ke stok fisik gudang.',
+                                style: TextStyle(color: Color(0xFFFDE68A), fontSize: 11, fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    if (isDeleting) ...[
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0F172A),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.redAccent.withOpacity(0.4)),
+                        ),
+                        child: Row(
+                          children: [
+                            const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.redAccent),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                'Sedang menghapus Transaksi #$invoiceNo... Mohon tunggu dan jangan tutup halaman.',
+                                style: const TextStyle(color: Colors.white70, fontSize: 12),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: isDeleting ? null : () => Navigator.pop(dialogContext),
+                    child: Text(
+                      'Batal',
+                      style: TextStyle(
+                        color: isDeleting ? Colors.white24 : Colors.white70,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.redAccent,
+                      disabledBackgroundColor: Colors.redAccent.withOpacity(0.5),
+                    ),
+                    onPressed: isDeleting
+                        ? null
+                        : () async {
+                            setDialogState(() => isDeleting = true);
+                            try {
+                              final trProvider = Provider.of<TransactionProvider>(context, listen: false);
+                              await trProvider.deleteTransaction(invoiceNo);
+                              if (dialogContext.mounted) {
+                                Navigator.pop(dialogContext);
+                              }
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text('Transaksi #$invoiceNo berhasil dihapus${isDabActive ? ' (Bypass Stok DAB)' : ''}.'),
+                                    backgroundColor: Colors.redAccent,
+                                  ),
+                                );
+                              }
+                            } catch (e) {
+                              if (dialogContext.mounted) {
+                                setDialogState(() => isDeleting = false);
+                              }
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text('Gagal menghapus Transaksi #$invoiceNo: $e'),
+                                    backgroundColor: Colors.red[800],
+                                  ),
+                                );
+                              }
+                            }
+                          },
+                    child: isDeleting
+                        ? const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              ),
+                              SizedBox(width: 8),
+                              Text('Menghapus...', style: TextStyle(color: Colors.white)),
+                            ],
+                          )
+                        : const Text('Hapus', style: TextStyle(color: Colors.white)),
+                  ),
+                ],
+              ),
+            );
+          },
         );
       },
     );
