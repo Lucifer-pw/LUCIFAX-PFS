@@ -1271,17 +1271,6 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
                       ),
                     ];
                   }),
-                  [
-                    '',
-                    'TOTAL BIAYA OF COUNTRY',
-                    pw.Row(
-                      mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                      children: [
-                        pw.Text('Rp', style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
-                        pw.Text(_amountFormat.format(_totalOfCountry), style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
-                      ],
-                    ),
-                  ],
                 ],
               ),
               pw.SizedBox(height: 16),
