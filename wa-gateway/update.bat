@@ -27,7 +27,7 @@ echo.
 echo [*] Mengunduh file terbaru dari GitHub...
 echo.
 
-set "FILES=server.js autonomous-po-processor.js wavis-interactive-engine.js wavis-pdf-generator.js fiva-logo.bin firebase-adapter.js notification-dispatcher.js ocr-engine.js bank-slip-parser.js test-wavis-engine.js version.json update.sh"
+set "FILES=server.js autonomous-po-processor.js wavis-interactive-engine.js wavis-pdf-generator.js fiva-logo.bin firebase-adapter.js notification-dispatcher.js ocr-engine.js bank-slip-parser.js test-wavis-engine.js version.json update.sh start-gateway.bat"
 
 for %%f in (%FILES%) do (
     <nul set /p="  [>] %%f ... "

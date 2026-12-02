@@ -24,7 +24,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.369'; // v3.3.348 - Selaraskan Target Stok Awal ERP produk induk tanpa varian & status rekonsiliasi KLOP terhadap stok fisik real gudang
+const GATEWAY_VERSION = '3.3.370'; // v3.3.348 - Selaraskan Target Stok Awal ERP produk induk tanpa varian & status rekonsiliasi KLOP terhadap stok fisik real gudang
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
@@ -2829,6 +2829,7 @@ async function performSelfUpdate(remote) {
     'update.sh',
     'update.bat',
     'start.sh',
+    'start-gateway.bat',
   ];
 
   console.log(`[AUTO-UPDATE] ⬇️ Mengunduh otomatis gateway v${remote.gateway} dari GitHub...`);

@@ -19,7 +19,15 @@ if exist "%~dp0apk-tools\node\node.exe" (
     echo [INFO] Menggunakan Node.js bawaan sistem komputer.
 )
 
+:run_loop
 echo [INFO] Menjalankan server.js ...
 echo ========================================================
 "%NODE_BIN%" server.js
+if "%ERRORLEVEL%"=="42" (
+    echo.
+    echo [AUTO-UPDATE] Gateway baru saja diperbarui. Memulai ulang otomatis...
+    echo ========================================================
+    timeout /t 2 /nobreak >nul
+    goto run_loop
+)
 pause
