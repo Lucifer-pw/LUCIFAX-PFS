@@ -1227,11 +1227,6 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
               pw.SizedBox(height: 14),
 
               // Table 2: Biaya Of Country
-              pw.Text(
-                'BIAYA OF COUNTRY / UANG MAKAN LUARKOTA',
-                style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: PdfColors.blue900),
-              ),
-              pw.SizedBox(height: 6),
 
               pw.TableHelper.fromTextArray(
                 headerDecoration: const pw.BoxDecoration(color: PdfColors.blueGrey800),
@@ -1249,7 +1244,7 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
                   1: pw.Alignment.centerLeft,
                   2: pw.Alignment.centerLeft,
                 },
-                headers: ['NO', 'KOTA / WILAYAH LUARKOTA', 'JUMLAH (RP)'],
+                headers: ['NO', 'BIAYA OF COUNTRY', 'JUMLAH (RP)'],
                 columnWidths: {
                   0: const pw.FixedColumnWidth(25),
                   1: const pw.FlexColumnWidth(5.8),
