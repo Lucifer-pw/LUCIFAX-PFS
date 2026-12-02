@@ -8625,6 +8625,7 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
                                                             _selectedInvoiceNos.clear();
                                                             return;
                                                           }
+                                                          _selectedInvoiceNos.clear();
                                                           for (var tr in filteredTransactions) {
                                                             final trClean = tr.invoiceNo.toString().replaceAll('#', '').trim();
                                                             final bool isThisLa = tr.isLampiran ||
