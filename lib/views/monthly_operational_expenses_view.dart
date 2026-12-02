@@ -1222,17 +1222,6 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
                       ),
                     ];
                   }),
-                  [
-                    '',
-                    'TOTAL BIAYA OPERASIONAL',
-                    pw.Row(
-                      mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                      children: [
-                        pw.Text('Rp', style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
-                        pw.Text(_amountFormat.format(_totalOperational), style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
-                      ],
-                    ),
-                  ],
                 ],
               ),
               pw.SizedBox(height: 14),
@@ -1309,7 +1298,7 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
                   mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                   children: [
                     pw.Text(
-                      'TOTAL GRANDTOTAL (SEMUA)',
+                      'GRANDTOTAL',
                       style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold, color: PdfColors.blue900),
                     ),
                     pw.Row(

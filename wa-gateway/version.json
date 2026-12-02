@@ -1,7 +1,7 @@
 {
-  "gateway": "3.3.365",
+  "gateway": "3.3.366",
   "files": {
-    "server.js": "3.3.365",
+    "server.js": "3.3.366",
     "autonomous-po-processor.js": "3.3.363",
     "wavis-interactive-engine.js": "3.3.364",
     "wavis-pdf-generator.js": "3.3.362",
@@ -14,5 +14,5 @@
     "update.bat": "3.3.310"
   },
   "updatedAt": "2026-12-02",
-  "changelog": "v3.3.365: Perbaiki UI Edit Transaksi pada Android/iOS agar tombol Batal & Simpan Perubahan tidak menumpuk di atas Daftar Item."
+  "changelog": "v3.3.366: Hapus baris TOTAL BIAYA OPERASIONAL & ubah TOTAL GRANDTOTAL (SEMUA) menjadi GRANDTOTAL pada PDF Biaya Operasional Bulanan."
 }
