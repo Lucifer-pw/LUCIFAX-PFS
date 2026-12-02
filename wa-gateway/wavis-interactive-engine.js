@@ -1505,7 +1505,8 @@ class WavisInteractiveEngine {
     let targetInvNo = null;
 
     // A. Eksplisit dari teks (misal: "revisi PO 699", "ubah faktur #693")
-    const explicitInvMatch = text.match(/(?:invoice|faktur|nota|po|#)\s*[:#.]?\s*(\d{2,6})/i);
+    // Abaikan angka yang diikuti satuan kuantiti (misal: "Po 35 k" = 35 karton, bukan Faktur #35)
+    const explicitInvMatch = text.match(/(?:invoice|faktur|nota|po|#)\s*[:#.]?\s*(\d{2,6})(?!\s*(?:k|ktn|krtn|krt|karton|dus|box|pcs|pc|pack|pak|bal|ball|roll|rol|kg|gr|gram|g|item)\b)/i);
     if (explicitInvMatch) {
       targetInvNo = explicitInvMatch[1];
     }
@@ -1542,9 +1543,13 @@ class WavisInteractiveEngine {
       }
     }
 
-    // C. Cek apakah ada invoice number di quotedMessageText (misal: "No. Invoice: #699")
+    // C. Cek apakah ada invoice number dari quotedInvoiceNo atau quotedMessageText (misal: "No. Invoice: *#709*")
+    if (!targetInvNo && payload && payload.quotedInvoiceNo) {
+      targetInvNo = String(payload.quotedInvoiceNo).replace(/\D/g, '') || null;
+    }
     if (!targetInvNo && payload && payload.quotedMessageText) {
-      const qInvMatch = payload.quotedMessageText.match(/(?:invoice|faktur|nota|po|#)\s*[:#.]?\s*(\d{2,6})/i);
+      const qInvMatch = payload.quotedMessageText.match(/(?:invoice|faktur|nota|po)\s*[:#.*\s]*#?\s*(\d{2,6})/i)
+        || payload.quotedMessageText.match(/#(\d{2,6})\b/);
       if (qInvMatch) {
         targetInvNo = qInvMatch[1];
       }
