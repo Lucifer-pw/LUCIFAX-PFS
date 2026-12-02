@@ -2506,11 +2506,22 @@ class WavisInteractiveEngine {
         // E. Pola nama barang diikuti jumlah (misal 'brs merah 15 karton' atau 'rolade ayam roll 250 roll')
         const itemCandidate = this.parseSingleItemAndQty(part);
         if (itemCandidate && itemCandidate.product && itemCandidate.qty > 0) {
-          const matchedIdx = this.matchItemFromList(itemCandidate.product, currentInvoiceItems);
+          const cleanProd = itemCandidate.product
+            .replace(/\b(po|sj|sja|saja|aja|cuman|cuma|hanya|item|barang|produk|order|orderan|pesanan|faktur|invoice|nota|dong|ya|yah|nih|deh|lah|kok|kan|min|admin|pak|bu|kak|mas|bos|tolong|mohon|revisi|ubah|ganti)\b/gi, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (cleanProd.length < 2) {
+            continue;
+          }
+          const matchedIdx = this.matchItemFromList(cleanProd, currentInvoiceItems);
           if (matchedIdx !== -1) {
-            actions.push({ action: 'QTY', targetQuery: itemCandidate.product, qty: itemCandidate.qty, unit: itemCandidate.unit });
+            actions.push({ action: 'QTY', targetQuery: cleanProd, qty: itemCandidate.qty, unit: itemCandidate.unit });
           } else {
-            actions.push({ action: 'ADD', productQuery: itemCandidate.product, qty: itemCandidate.qty, unit: itemCandidate.unit });
+            const catalogProducts = this.autoPoProcessor?.cachedProducts || [];
+            const catalogMatch = catalogProducts.length > 0 ? this.matchProductFromQuery(cleanProd, catalogProducts) : null;
+            if (catalogMatch) {
+              actions.push({ action: 'ADD', productQuery: cleanProd, qty: itemCandidate.qty, unit: itemCandidate.unit });
+            }
           }
           continue;
         }
