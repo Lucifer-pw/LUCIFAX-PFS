@@ -8621,63 +8621,66 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
                                                       ),
                                                       onSelected: (action) {
                                                         setState(() {
-                                                          if (action == 'select_belum_erp_filtered') {
-                                                            for (var tr in filteredTransactions) {
-                                                              final trClean = tr.invoiceNo.toString().replaceAll('#', '').trim();
-                                                              final String linkedLaNo = tr.lampiranInvoiceNo.isNotEmpty
-                                                                  ? tr.lampiranInvoiceNo.replaceAll('#', '').trim()
-                                                                  : (childToLaMap[trClean] ?? '');
-                                                              final bool isMoved = tr.status == 'DIPINDAH' ||
-                                                                  tr.note.startsWith('DIPINDAH') ||
-                                                                  tr.movedToInvoice.isNotEmpty ||
-                                                                  tr.movedItems.isNotEmpty ||
-                                                                  tr.grandTotal <= 0;
-                                                              final bool canSelect = linkedLaNo.isEmpty && !isMoved;
-                                                              final bool isBelumErp = tr.erpSyncDate == null && !isMoved;
-                                                              if (canSelect && isBelumErp) {
-                                                                _selectedInvoiceNos.add(tr.invoiceNo.toString());
-                                                              }
-                                                            }
-                                                          } else if (action == 'select_belum_erp_page') {
-                                                            for (var tr in paginatedTransactions) {
-                                                              final trClean = tr.invoiceNo.toString().replaceAll('#', '').trim();
-                                                              final String linkedLaNo = tr.lampiranInvoiceNo.isNotEmpty
-                                                                  ? tr.lampiranInvoiceNo.replaceAll('#', '').trim()
-                                                                  : (childToLaMap[trClean] ?? '');
-                                                              final bool isMoved = tr.status == 'DIPINDAH' ||
-                                                                  tr.note.startsWith('DIPINDAH') ||
-                                                                  tr.movedToInvoice.isNotEmpty ||
-                                                                  tr.movedItems.isNotEmpty ||
-                                                                  tr.grandTotal <= 0;
-                                                              final bool canSelect = linkedLaNo.isEmpty && !isMoved;
-                                                              final bool isBelumErp = tr.erpSyncDate == null && !isMoved;
-                                                              if (canSelect && isBelumErp) {
-                                                                _selectedInvoiceNos.add(tr.invoiceNo.toString());
-                                                              }
-                                                            }
-                                                          } else if (action == 'clear_all') {
+                                                          if (action == 'clear_all') {
                                                             _selectedInvoiceNos.clear();
+                                                            return;
+                                                          }
+                                                          for (var tr in filteredTransactions) {
+                                                            final trClean = tr.invoiceNo.toString().replaceAll('#', '').trim();
+                                                            final String linkedLaNo = tr.lampiranInvoiceNo.isNotEmpty
+                                                                ? tr.lampiranInvoiceNo.replaceAll('#', '').trim()
+                                                                : (childToLaMap[trClean] ?? '');
+                                                            final bool isMoved = tr.status == 'DIPINDAH' ||
+                                                                tr.note.startsWith('DIPINDAH') ||
+                                                                tr.movedToInvoice.isNotEmpty ||
+                                                                tr.movedItems.isNotEmpty ||
+                                                                tr.grandTotal <= 0;
+                                                            final bool canSelect = linkedLaNo.isEmpty && !isMoved;
+                                                            if (!canSelect || tr.isLocked) continue;
+
+                                                            if (action == 'select_all_filtered') {
+                                                              _selectedInvoiceNos.add(tr.invoiceNo.toString());
+                                                            } else if (action == 'select_belum_erp_filtered') {
+                                                              final bool isBelumErp = tr.erpSyncDate == null && !isMoved;
+                                                              if (isBelumErp) {
+                                                                _selectedInvoiceNos.add(tr.invoiceNo.toString());
+                                                              }
+                                                            } else if (action == 'select_pending_filtered') {
+                                                              if (tr.status == 'PENDING') {
+                                                                _selectedInvoiceNos.add(tr.invoiceNo.toString());
+                                                              }
+                                                            }
                                                           }
                                                         });
                                                       },
                                                       itemBuilder: (ctx) => [
+                                                        const PopupMenuItem(
+                                                          value: 'select_all_filtered',
+                                                          child: Row(
+                                                            children: [
+                                                              Icon(Icons.select_all_rounded, color: Colors.lightBlueAccent, size: 16),
+                                                              SizedBox(width: 8),
+                                                              Text('Centang Semua (Data Tampil)', style: TextStyle(color: Colors.white, fontSize: 12)),
+                                                            ],
+                                                          ),
+                                                        ),
                                                         const PopupMenuItem(
                                                           value: 'select_belum_erp_filtered',
                                                           child: Row(
                                                             children: [
                                                               Icon(Icons.fact_check_rounded, color: Colors.amberAccent, size: 16),
                                                               SizedBox(width: 8),
-                                                              Text('Centang Semua Belum ERP (Filter)', style: TextStyle(color: Colors.white, fontSize: 12)),
+                                                              Text('Centang Semua Belum ERP', style: TextStyle(color: Colors.white, fontSize: 12)),
                                                             ],
                                                           ),
                                                         ),
                                                         const PopupMenuItem(
-                                                          value: 'select_belum_erp_page',
+                                                          value: 'select_pending_filtered',
                                                           child: Row(
                                                             children: [
-                                                              Icon(Icons.check_box_outlined, color: Colors.cyanAccent, size: 16),
+                                                              Icon(Icons.local_shipping_outlined, color: Colors.orangeAccent, size: 16),
                                                               SizedBox(width: 8),
-                                                              Text('Centang Belum ERP (Halaman Ini)', style: TextStyle(color: Colors.white, fontSize: 12)),
+                                                              Text('Centang Semua Belum Dikirim (Pending)', style: TextStyle(color: Colors.white, fontSize: 12)),
                                                             ],
                                                           ),
                                                         ),
