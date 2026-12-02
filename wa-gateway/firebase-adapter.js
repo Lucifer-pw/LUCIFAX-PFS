@@ -172,11 +172,16 @@ class FirebaseAdapter {
     };
     if (this.mode === 'admin') {
       try {
-        await this.db.collection('wa_bot_session').doc('gateway_master').set(payload, { merge: true });
+        const serverTs = this.admin.firestore.FieldValue.serverTimestamp();
+        await this.db.collection('wa_bot_session').doc('gateway_master').set({
+          ...payload,
+          claimedAt: serverTs,
+          lastHeartbeat: serverTs
+        }, { merge: true });
         await this.db.collection('wa_gateway_nodes').doc(instanceId).set({
           status: 'CONNECTED',
-          updatedAt: new Date(),
-          lastHeartbeat: new Date()
+          updatedAt: serverTs,
+          lastHeartbeat: serverTs
         }, { merge: true });
       } catch (e) {
         console.error('[FIREBASE] Error claiming master (Admin):', e.message);
@@ -213,15 +218,17 @@ class FirebaseAdapter {
     }
     if (this.mode === 'admin') {
       try {
+        const serverTs = this.admin.firestore.FieldValue.serverTimestamp();
+        const adminPayload = { ...payload, lastHeartbeat: serverTs };
         if (status === 'CONNECTED') {
-          await this.db.collection('wa_bot_session').doc('gateway').set(payload, { merge: true });
-          await this.db.collection('wa_bot_session').doc('gateway_master').set(payload, { merge: true });
-          await this.db.collection('wa_gateway_session').doc('gateway').set(payload, { merge: true });
+          await this.db.collection('wa_bot_session').doc('gateway').set(adminPayload, { merge: true });
+          await this.db.collection('wa_bot_session').doc('gateway_master').set(adminPayload, { merge: true });
+          await this.db.collection('wa_gateway_session').doc('gateway').set(adminPayload, { merge: true });
         }
         // Always record node in cluster list
         await this.db.collection('wa_gateway_nodes').doc(instanceId).set({
-          ...payload,
-          updatedAt: new Date()
+          ...adminPayload,
+          updatedAt: serverTs
         }, { merge: true });
       } catch (_) {}
     } else if (this.mode === 'client') {
@@ -241,7 +248,7 @@ class FirebaseAdapter {
     const checkDoc = (data) => {
       if (!data) return;
       const targetId = data.activeInstanceId || data.instanceId;
-      if (targetId && targetId !== currentInstanceId) {
+      if (targetId) {
         onPreempted({
           activeInstanceId: targetId,
           activeDeviceName: data.activeDeviceName || data.deviceName || 'Perangkat Lain',
@@ -255,22 +262,10 @@ class FirebaseAdapter {
       this.db.collection('wa_bot_session').doc('gateway_master').onSnapshot(doc => {
         if (doc && doc.exists) checkDoc(doc.data());
       });
-      this.db.collection('wa_bot_session').doc('gateway').onSnapshot(doc => {
-        if (doc && doc.exists) {
-          const d = doc.data();
-          if (d && d.status === 'CONNECTED') checkDoc(d);
-        }
-      });
     } else if (this.mode === 'client') {
       const { doc, onSnapshot } = this.clientSdk;
       onSnapshot(doc(this.clientDb, 'wa_bot_session', 'gateway_master'), snap => {
         if (snap && snap.exists()) checkDoc(snap.data());
-      });
-      onSnapshot(doc(this.clientDb, 'wa_bot_session', 'gateway'), snap => {
-        if (snap && snap.exists()) {
-          const d = snap.data();
-          if (d && d.status === 'CONNECTED') checkDoc(d);
-        }
       });
     }
   }

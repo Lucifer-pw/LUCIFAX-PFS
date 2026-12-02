@@ -24,7 +24,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.368'; // v3.3.348 - Selaraskan Target Stok Awal ERP produk induk tanpa varian & status rekonsiliasi KLOP terhadap stok fisik real gudang
+const GATEWAY_VERSION = '3.3.369'; // v3.3.348 - Selaraskan Target Stok Awal ERP produk induk tanpa varian & status rekonsiliasi KLOP terhadap stok fisik real gudang
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
@@ -2455,6 +2455,7 @@ try {
 // Preemption Listener: If another device starts node server.js and claims master, yield immediately
 let lastObservedServerClaimMs = 0;
 let isInitialMasterSnapshot = true;
+let hasBeenConfirmedMaster = false;
 
 firebaseAdapter.listenToMaster(INSTANCE_ID, async (masterData) => {
   if (!masterData || !masterData.activeInstanceId) return;
@@ -2464,23 +2465,10 @@ firebaseAdapter.listenToMaster(INSTANCE_ID, async (masterData) => {
 
   if (masterData.activeInstanceId === INSTANCE_ID) {
     isInitialMasterSnapshot = false;
+    hasBeenConfirmedMaster = true;
     if (claimedTimeMs > lastObservedServerClaimMs) {
       lastObservedServerClaimMs = claimedTimeMs;
     }
-    return;
-  }
-
-  // Abaikan snapshot awal saat baru menyala (startup memanggil claimMaster sendiri)
-  if (isInitialMasterSnapshot) {
-    isInitialMasterSnapshot = false;
-    if (claimedTimeMs > lastObservedServerClaimMs) {
-      lastObservedServerClaimMs = claimedTimeMs;
-    }
-    return;
-  }
-
-  // Bandingkan sesama serverTimestamp Firestore agar kebal perbedaan jam (clock skew) antar PC/HP
-  if (claimedTimeMs > 0 && claimedTimeMs <= lastObservedServerClaimMs) {
     return;
   }
 
@@ -2489,15 +2477,24 @@ firebaseAdapter.listenToMaster(INSTANCE_ID, async (masterData) => {
     return;
   }
 
-  // Abaikan jika master lain sudah mati/tidak ada detak sinyal (> 60 detik)
-  const lastHeartbeatMs = masterData.lastHeartbeat?.toDate?.()?.getTime() || 0;
-  if (lastHeartbeatMs > 0 && (Date.now() - lastHeartbeatMs > 60000)) {
-    return;
+  // Jika perangkat ini belum pernah terkonfirmasi sebagai Master (snapshot awal sebelum startup claimMaster selesai)
+  if (!hasBeenConfirmedMaster) {
+    if (isInitialMasterSnapshot) {
+      isInitialMasterSnapshot = false;
+      if (claimedTimeMs > lastObservedServerClaimMs) {
+        lastObservedServerClaimMs = claimedTimeMs;
+      }
+      return;
+    }
+    if (claimedTimeMs > 0 && claimedTimeMs <= lastObservedServerClaimMs) {
+      return;
+    }
   }
 
   if (claimedTimeMs > lastObservedServerClaimMs) {
     lastObservedServerClaimMs = claimedTimeMs;
   }
+  hasBeenConfirmedMaster = false;
 
   if (!isStandby) {
     console.log(`\n======================================================`);
