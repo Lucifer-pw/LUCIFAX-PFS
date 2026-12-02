@@ -2218,6 +2218,14 @@ class AiChatParserService {
       return true;
     }
 
+    // Ignore date / weekday lines (e.g. "4 Nov 26", "04-11-2026", "Kamis, 4 Nov 26", "Kamis")
+    final trimmedLower = lower.trim();
+    if (RegExp(r"^(?:(?:senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu|hari)\s*,?\s*)?\d{1,2}\s+(?:jan(?:uari)?|feb(?:ruari)?|mar(?:et)?|apr(?:il)?|mei|may|jun(?:i)?|jul(?:i)?|agu(?:stus)?|agt|aug|sep(?:tember)?|okt(?:ober)?|oct|nov(?:ember)?|des(?:ember)?|dec)\b(?:\s+\d{2,4})?$", caseSensitive: false).hasMatch(trimmedLower) ||
+        RegExp(r"^(?:(?:senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu)\s*,?\s*)?\d{1,2}[\/\-.]\d{1,2}(?:[\/\-.]\d{2,4})?$", caseSensitive: false).hasMatch(trimmedLower) ||
+        RegExp(r"^(?:hari\s+)?(?:senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu)$", caseSensitive: false).hasMatch(trimmedLower)) {
+      return true;
+    }
+
     // Ignore invoice table headers & footers & totals
     if (lower.contains('nama barang') ||
         lower.contains('subtotal') ||
