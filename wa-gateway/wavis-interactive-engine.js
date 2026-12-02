@@ -1675,7 +1675,17 @@ class WavisInteractiveEngine {
     const actions = this.parseAllRevisionActions(text, items);
     if (!actions || actions.length === 0) {
       const currentItemList = items.length > 0
-        ? items.map((it, idx) => `${idx + 1}. ${it.productName}`).join('\n')
+        ? items.map((it, idx) => {
+            const pcs = Number(it.qty) || 0;
+            const isi = Number(it.isiKarton) || 15;
+            const ktn = (typeof it.cartonCount === 'number' && it.cartonCount > 0)
+              ? it.cartonCount
+              : (isi > 0 && pcs > 0 ? Math.round((pcs / isi) * 100) / 100 : 0);
+            const priceStr = (typeof it.price === 'number' && it.price > 0)
+              ? ` @Rp ${Math.round(it.price).toLocaleString('id-ID')}`
+              : '';
+            return `${idx + 1}. *${it.productName}* — ${ktn} Ktn (${pcs} pcs)${priceStr}`;
+          }).join('\n')
         : '(Faktur belum memiliki daftar barang)';
       return `🤖 *[L-W.A.V.I.S]*\n` +
         `_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n` +
@@ -1684,8 +1694,8 @@ class WavisInteractiveEngine {
         `*Barang yang ada di Faktur #${targetInvNo}:*\n${currentItemList}\n\n` +
         `💡 *Contoh format yang bisa Anda gunakan:*\n` +
         `• Tambah Item: \`tambah brs 24 10 karton\` atau \`tambahkan sosis cocktail 5 karton\`\n` +
-        `• Hapus: \`hapus brs 13 dan brs 7\` atau \`sosis cocktail dihapus\`\n` +
-        `• Ubah Qty: \`revisi brs 24 jadi 15 karton\` atau \`brs 24 jadi 15 ktn dan brs 13 jadi 20 ktn\`\n` +
+        `• Hapus (nama/nomor baris): \`hapus brs 13\` atau \`hapus item nomor 2\`\n` +
+        `• Ubah Qty (nama/nomor baris): \`revisi brs 24 jadi 15 karton\` atau \`revisi nomor 1 jadi 40 ktn\`\n` +
         `• Ganti Barang: \`ganti brs 13 jadi sosis cocktail 10 ktn\``;
     }
 
@@ -2499,11 +2509,18 @@ class WavisInteractiveEngine {
         // D. QTY dengan kata 'jadi / menjadi'
         const mQty1 = part.match(/(?:revisi\s+|ubah\s+)?(.+?)\s+(?:jadi|menjadi)\s+(\d+(?:[.,]\d+)?)\s*(?:karton|ktn|krton|krtn|krt|dus|box|bal|ball|pcs|pack|pak|roll|rol|pc|batang)?(?:\s+(?:saja|aja|ya|dong|deh|nih|lah|mas|pak|kak|min|admin|bos))?$/i);
         if (mQty1) {
-          const prod = mQty1[1].replace(/\b(revisi|ubah|tolong|mohon|item|barang|produk|po|faktur|invoice)\b/gi, '').trim();
+          const rowNumMatch = mQty1[1].match(/\b(?:nomor|no\.?|baris|urutan)\s*#?(\d+)\b/i);
+          const targetIndex = rowNumMatch ? (parseInt(rowNumMatch[1], 10) - 1) : -1;
+          const prod = mQty1[1]
+            .replace(/\b(?:nomor|no\.?|baris|urutan)\s*#?\d+\b/gi, ' ')
+            .replace(/\b(revisi|ubah|tolong|mohon|item|barang|produk|po|faktur|invoice)\b/gi, '')
+            .replace(/\s+/g, ' ')
+            .trim();
           const unitM = part.match(/(karton|ktn|krton|krtn|krt|dus|box|bal|ball|pcs|pack|pak|roll|rol|pc|batang)(?:\s+(?:saja|aja|ya|dong|deh|nih|lah|mas|pak|kak|min|admin|bos))?$/i);
           actions.push({
             action: 'QTY',
             targetQuery: prod,
+            targetIndex,
             qty: parseFloat(mQty1[2].replace(',', '.')),
             unit: unitM ? unitM[1].toLowerCase() : 'karton'
           });
