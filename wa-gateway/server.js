@@ -24,7 +24,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.367'; // v3.3.348 - Selaraskan Target Stok Awal ERP produk induk tanpa varian & status rekonsiliasi KLOP terhadap stok fisik real gudang
+const GATEWAY_VERSION = '3.3.368'; // v3.3.348 - Selaraskan Target Stok Awal ERP produk induk tanpa varian & status rekonsiliasi KLOP terhadap stok fisik real gudang
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
@@ -1200,6 +1200,12 @@ async function startBaileys() {
         const phone = userJid.split(':')[0].split('@')[0];
         const pushName = sock.user?.name || 'Admin Lucifax';
         connectedUser = { phone, pushName };
+
+        if (isStandby) {
+          console.log(`[BAILEYS] 💤 Koneksi terbuka saat status STANDBY. Menutup koneksi agar tidak mengambil alih Master.`);
+          cleanupSocket();
+          return;
+        }
 
         // Claim master and notify Firestore of active device
         await firebaseAdapter.claimMaster(INSTANCE_ID, DEVICE_NAME, process.platform);
@@ -2447,21 +2453,50 @@ try {
 }
 
 // Preemption Listener: If another device starts node server.js and claims master, yield immediately
+let lastObservedServerClaimMs = 0;
+let isInitialMasterSnapshot = true;
+
 firebaseAdapter.listenToMaster(INSTANCE_ID, async (masterData) => {
-  if (!masterData || !masterData.activeInstanceId || masterData.activeInstanceId === INSTANCE_ID) return;
+  if (!masterData || !masterData.activeInstanceId) return;
 
   const claimedTimeMs = masterData.claimedAt?.toDate?.()?.getTime() || 
     (typeof masterData.claimedAt === 'string' ? new Date(masterData.claimedAt).getTime() : 0);
-  
-  // Abaikan klaim lama sebelum proses ini dinyalakan / diaktifkan ulang
-  if (claimedTimeMs <= lastClaimTime) {
+
+  if (masterData.activeInstanceId === INSTANCE_ID) {
+    isInitialMasterSnapshot = false;
+    if (claimedTimeMs > lastObservedServerClaimMs) {
+      lastObservedServerClaimMs = claimedTimeMs;
+    }
     return;
   }
 
-  // Abaikan jika master lain sudah mati/tidak ada detak sinyal (> 35 detik)
-  const lastHeartbeatMs = masterData.lastHeartbeat?.toDate?.()?.getTime() || 0;
-  if (lastHeartbeatMs > 0 && (Date.now() - lastHeartbeatMs > 35000)) {
+  // Abaikan snapshot awal saat baru menyala (startup memanggil claimMaster sendiri)
+  if (isInitialMasterSnapshot) {
+    isInitialMasterSnapshot = false;
+    if (claimedTimeMs > lastObservedServerClaimMs) {
+      lastObservedServerClaimMs = claimedTimeMs;
+    }
     return;
+  }
+
+  // Bandingkan sesama serverTimestamp Firestore agar kebal perbedaan jam (clock skew) antar PC/HP
+  if (claimedTimeMs > 0 && claimedTimeMs <= lastObservedServerClaimMs) {
+    return;
+  }
+
+  // Masa tenggang singkat (2.5 detik) saat perangkat ini baru saja mengirim sinyal TAKE-OVER (in-flight)
+  if (Date.now() - lastClaimTime < 2500) {
+    return;
+  }
+
+  // Abaikan jika master lain sudah mati/tidak ada detak sinyal (> 60 detik)
+  const lastHeartbeatMs = masterData.lastHeartbeat?.toDate?.()?.getTime() || 0;
+  if (lastHeartbeatMs > 0 && (Date.now() - lastHeartbeatMs > 60000)) {
+    return;
+  }
+
+  if (claimedTimeMs > lastObservedServerClaimMs) {
+    lastObservedServerClaimMs = claimedTimeMs;
   }
 
   if (!isStandby) {

@@ -1,7 +1,7 @@
 {
-  "gateway": "3.3.367",
+  "gateway": "3.3.368",
   "files": {
-    "server.js": "3.3.367",
+    "server.js": "3.3.368",
     "autonomous-po-processor.js": "3.3.363",
     "wavis-interactive-engine.js": "3.3.364",
     "wavis-pdf-generator.js": "3.3.362",
@@ -14,5 +14,5 @@
     "update.bat": "3.3.310"
   },
   "updatedAt": "2026-12-02",
-  "changelog": "v3.3.367: Hapus baris TOTAL BIAYA OF COUNTRY pada PDF Biaya Operasional Bulanan agar langsung ke GRANDTOTAL."
+  "changelog": "v3.3.368: Fix AUTO-YIELD / TAKE-OVER ping-pong akibat clock skew dan reconnect saat status STANDBY."
 }
