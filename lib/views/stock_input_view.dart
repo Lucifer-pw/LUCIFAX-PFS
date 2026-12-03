@@ -31,6 +31,7 @@ class _StockInputViewState extends State<StockInputView> with SingleTickerProvid
   String _historyFilterMonthYear = DateFormat('MM-yyyy').format(DateTime.now());
   int? _historyFilterWeek; // null = Semua Minggu (M1-M5), 1..5 = filter by specific week
   bool _isSavingStock = false;
+  bool _hasAutoSelectedHistoryMonth = false;
 
   @override
   void initState() {
@@ -1169,6 +1170,128 @@ class _StockInputViewState extends State<StockInputView> with SingleTickerProvid
     return monthYear;
   }
 
+  Future<String?> _showMonthYearPicker(BuildContext context, String currentMonthFilter) async {
+    final now = DateTime.now();
+    int tempYear = now.year;
+
+    if (currentMonthFilter != 'SEMUA PERIODE' && currentMonthFilter.contains('-')) {
+      final parts = currentMonthFilter.split('-');
+      if (parts.length == 2) {
+        tempYear = int.tryParse(parts[1]) ?? now.year;
+      }
+    }
+
+    const months = [
+      'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+      'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+    ];
+
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setPickerState) {
+            return AlertDialog(
+              backgroundColor: const Color(0xFF1E293B),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              title: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.chevron_left_rounded, color: Color(0xFF38BDF8)),
+                    onPressed: () {
+                      setPickerState(() {
+                        tempYear--;
+                      });
+                    },
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.calendar_month_rounded, color: Color(0xFF38BDF8), size: 20),
+                      const SizedBox(width: 8),
+                      Text(
+                        '$tempYear',
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18),
+                      ),
+                    ],
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.chevron_right_rounded, color: Color(0xFF38BDF8)),
+                    onPressed: () {
+                      setPickerState(() {
+                        tempYear++;
+                      });
+                    },
+                  ),
+                ],
+              ),
+              content: SizedBox(
+                width: 320,
+                child: GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 3,
+                    childAspectRatio: 2.2,
+                    crossAxisSpacing: 8,
+                    mainAxisSpacing: 8,
+                  ),
+                  itemCount: 12,
+                  itemBuilder: (context, idx) {
+                    final mIndex = idx + 1;
+                    final mString = mIndex.toString().padLeft(2, '0');
+                    final filterValue = '$mString-$tempYear';
+                    final isSelected = currentMonthFilter == filterValue;
+                    final isCurrent = mIndex == now.month && tempYear == now.year;
+
+                    return InkWell(
+                      onTap: () => Navigator.pop(ctx, filterValue),
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? const Color(0xFF0284C7)
+                              : (isCurrent ? const Color(0xFF0284C7).withOpacity(0.25) : const Color(0xFF0F172A)),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: isSelected
+                                ? const Color(0xFF38BDF8)
+                                : (isCurrent ? const Color(0xFF38BDF8).withOpacity(0.6) : const Color(0xFF334155)),
+                            width: isSelected ? 1.5 : 1,
+                          ),
+                        ),
+                        child: Text(
+                          months[idx],
+                          style: TextStyle(
+                            color: isSelected ? Colors.white : (isCurrent ? const Color(0xFF38BDF8) : Colors.white70),
+                            fontWeight: isSelected || isCurrent ? FontWeight.bold : FontWeight.normal,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, 'SEMUA PERIODE'),
+                  child: const Text('Semua Periode', style: TextStyle(color: Color(0xFF38BDF8), fontWeight: FontWeight.bold)),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, null),
+                  child: const Text('Batal', style: TextStyle(color: Color(0xFF94A3B8))),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
   Widget _buildHistoryTab(StockProvider stockProvider) {
     if (stockProvider.isLoading) {
       return const Center(child: CircularProgressIndicator());
@@ -1185,11 +1308,14 @@ class _StockInputViewState extends State<StockInputView> with SingleTickerProvid
     final products = productProvider.products;
 
     final availableMonths = _getAvailableHistoryMonths(allEntries);
-    if (!availableMonths.contains(_historyFilterMonthYear)) {
-      final currentMonth = DateFormat('MM-yyyy').format(DateTime.now());
-      _historyFilterMonthYear = availableMonths.contains(currentMonth)
-          ? currentMonth
-          : (availableMonths.length > 1 ? availableMonths[1] : 'SEMUA PERIODE');
+    if (!_hasAutoSelectedHistoryMonth) {
+      _hasAutoSelectedHistoryMonth = true;
+      if (!availableMonths.contains(_historyFilterMonthYear)) {
+        final currentMonth = DateFormat('MM-yyyy').format(DateTime.now());
+        _historyFilterMonthYear = availableMonths.contains(currentMonth)
+            ? currentMonth
+            : (availableMonths.length > 1 ? availableMonths[1] : 'SEMUA PERIODE');
+      }
     }
 
     final filteredEntries = allEntries.where((e) {
@@ -1299,34 +1425,42 @@ class _StockInputViewState extends State<StockInputView> with SingleTickerProvid
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Container(
-                    height: 30,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF1E293B),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.5)),
-                    ),
-                    child: DropdownButtonHideUnderline(
-                      child: DropdownButton<String>(
-                        value: _historyFilterMonthYear,
-                        dropdownColor: const Color(0xFF1E293B),
-                        icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Color(0xFF38BDF8), size: 16),
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11.5),
-                        onChanged: (val) {
-                          if (val != null) {
-                            setState(() {
-                              _historyFilterMonthYear = val;
-                              _historyFilterWeek = null; // Reset week filter on month change
-                            });
-                          }
-                        },
-                        items: availableMonths.map((m) {
-                          return DropdownMenuItem<String>(
-                            value: m,
-                            child: Text(_formatMonthName(m)),
-                          );
-                        }).toList(),
+                  InkWell(
+                    onTap: () async {
+                      final picked = await _showMonthYearPicker(context, _historyFilterMonthYear);
+                      if (picked != null && mounted) {
+                        setState(() {
+                          _historyFilterMonthYear = picked;
+                          _historyFilterWeek = null; // Reset week filter on month change
+                        });
+                      }
+                    },
+                    borderRadius: BorderRadius.circular(6),
+                    child: Container(
+                      height: 30,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1E293B),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: _historyFilterMonthYear != 'SEMUA PERIODE'
+                              ? const Color(0xFF38BDF8)
+                              : const Color(0xFF38BDF8).withOpacity(0.5),
+                          width: _historyFilterMonthYear != 'SEMUA PERIODE' ? 1.2 : 1,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.calendar_month_rounded, color: Color(0xFF38BDF8), size: 14),
+                          const SizedBox(width: 6),
+                          Text(
+                            _formatMonthName(_historyFilterMonthYear),
+                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11.5),
+                          ),
+                          const SizedBox(width: 4),
+                          const Icon(Icons.keyboard_arrow_down_rounded, color: Color(0xFF38BDF8), size: 16),
+                        ],
                       ),
                     ),
                   ),
