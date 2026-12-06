@@ -1,7 +1,7 @@
 {
-  "gateway": "3.3.376",
+  "gateway": "3.3.377",
   "files": {
-    "server.js": "3.3.371",
+    "server.js": "3.3.377",
     "autonomous-po-processor.js": "3.3.363",
     "wavis-interactive-engine.js": "3.3.376",
     "wavis-pdf-generator.js": "3.3.362",
@@ -13,6 +13,6 @@
     "update.sh": "3.3.359",
     "update.bat": "3.3.370"
   },
-  "updatedAt": "2026-12-02",
-  "changelog": "v3.3.376: Fix 'hapus nomor 2' pada delLineMatch & suffixDelMatch agar targetIndex terbaca."
+  "updatedAt": "2026-12-07",
+  "changelog": "v3.3.377: Dukung perintah SEND_ERP_WA_LIST untuk mengirim teks + file PDF invoice otomatis dari Website/App."
 }

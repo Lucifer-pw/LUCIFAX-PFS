@@ -49,6 +49,7 @@ const notificationDispatcher = new NotificationDispatcher(firebaseAdapter);
 const AutonomousPoProcessor = require('./autonomous-po-processor');
 const autoPoProcessor = new AutonomousPoProcessor(firebaseAdapter, notificationDispatcher);
 const WavisInteractiveEngine = require('./wavis-interactive-engine');
+const WavisPdfGenerator = require('./wavis-pdf-generator');
 const wavisEngine = new WavisInteractiveEngine(firebaseAdapter, autoPoProcessor);
 wavisEngine.setSocketGetter(() => currentSock);
 autoPoProcessor.setWavisEngine(wavisEngine);
@@ -2571,6 +2572,102 @@ firebaseAdapter.listenToCommands(async (cmd, data) => {
     });
     isConnecting = false;
     setTimeout(startBaileys, 2000);
+  } else if (cmd === 'SEND_ERP_WA_LIST') {
+    if (isStandby || gatewayStatus !== 'CONNECTED' || !currentSock) {
+      console.warn('[COMMAND SEND_ERP_WA_LIST] ⚠️ Gateway sedang STANDBY / tidak terhubung. Perintah dilewati.');
+      return;
+    }
+
+    let cleanP = String(data?.phone || '').replace(/\D/g, '');
+    if (cleanP.startsWith('08')) cleanP = '628' + cleanP.slice(2);
+    else if (cleanP.startsWith('8')) cleanP = '62' + cleanP;
+    if (!cleanP) {
+      console.warn('[COMMAND SEND_ERP_WA_LIST] ⚠️ Nomor WhatsApp tujuan kosong.');
+      return;
+    }
+
+    const targetJid = phoneToLidMap.has(cleanP)
+      ? `${phoneToLidMap.get(cleanP)}@lid`
+      : `${cleanP}@s.whatsapp.net`;
+    const textToSend = String(data?.text || '').trim();
+    const includePdf = Boolean(data?.includePdf);
+    const invoiceNos = Array.isArray(data?.invoiceNos) ? data.invoiceNos : [];
+
+    console.log(`[COMMAND SEND_ERP_WA_LIST] 🚀 Mengirim List ERP ke +${cleanP} (${targetJid}) | PDF: ${includePdf ? invoiceNos.length : 0} file...`);
+
+    if (textToSend) {
+      await wavisEngine.sendReply(targetJid, textToSend, null, cleanP);
+    }
+
+    let sentPdfCount = 0;
+    let failedPdfCount = 0;
+
+    if (includePdf && invoiceNos.length > 0) {
+      const db = firebaseAdapter.db || firebaseAdapter.clientDb;
+      for (const rawInvNo of invoiceNos) {
+        const invNo = String(rawInvNo).replace(/^#/, '').trim();
+        if (!invNo) continue;
+
+        try {
+          // Jeda aman antar file agar tidak terkena spam limit WhatsApp
+          await new Promise(r => setTimeout(r, 1500));
+
+          let invData = null;
+          if (db) {
+            if (firebaseAdapter.mode === 'admin') {
+              const snap = await db.collection('transactions').doc(invNo).get();
+              if (snap.exists) {
+                invData = snap.data();
+              } else {
+                const qSnap = await db.collection('transactions').where('invoiceNo', '==', invNo).limit(1).get();
+                if (!qSnap.empty) invData = qSnap.docs[0].data();
+              }
+            } else if (firebaseAdapter.clientSdk) {
+              const { doc, getDoc, collection, query, where, getDocs, limit } = firebaseAdapter.clientSdk;
+              const snap = await getDoc(doc(db, 'transactions', invNo));
+              if (snap.exists()) {
+                invData = snap.data();
+              } else {
+                const qSnap = await getDocs(query(collection(db, 'transactions'), where('invoiceNo', '==', invNo), limit(1)));
+                if (!qSnap.empty) invData = qSnap.docs[0].data();
+              }
+            }
+          }
+
+          if (!invData) {
+            console.warn(`[COMMAND SEND_ERP_WA_LIST] ⚠️ Transaksi #${invNo} tidak ditemukan di Firestore.`);
+            failedPdfCount++;
+            continue;
+          }
+
+          if (!invData.invoiceNo) invData.invoiceNo = invNo;
+          if (invData.note && invData.note.toLowerCase().includes('revisi wa l-w.a.v.i.s')) {
+            invData.note = '';
+          }
+
+          const pdfBuffer = WavisPdfGenerator.generateInvoicePdf(invData);
+          const custDisplay = invData.aliasName ? `${invData.aliasName} (${invData.customerName})` : (invData.customerName || 'Pelanggan');
+          const safeCust = custDisplay.replace(/[^a-zA-Z0-9_-]/g, '_').replace(/_+/g, '_').slice(0, 30);
+          const fileName = `Invoice_#${invNo}_${safeCust}.pdf`;
+          const caption = `📄 *Faktur #${invNo}* • ${custDisplay}\nTotal: Rp ${Math.round(invData.grandTotal || 0).toLocaleString('id-ID')}`;
+
+          const ok = await wavisEngine.sendDocumentReply(
+            targetJid,
+            { buffer: pdfBuffer, mimetype: 'application/pdf', fileName, caption },
+            caption,
+            null,
+            cleanP
+          );
+          if (ok) sentPdfCount++;
+          else failedPdfCount++;
+        } catch (pdfErr) {
+          console.error(`[COMMAND SEND_ERP_WA_LIST ERROR] Gagal kirim PDF #${invNo}:`, pdfErr.message);
+          failedPdfCount++;
+        }
+      }
+    }
+
+    console.log(`[COMMAND SEND_ERP_WA_LIST] ✅ Selesai kirim ke +${cleanP} (PDF terkirim: ${sentPdfCount}, gagal: ${failedPdfCount}).`);
   }
 });
 
