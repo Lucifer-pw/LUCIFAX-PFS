@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import 'package:file_picker/file_picker.dart';
@@ -10309,6 +10310,9 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
       return generateAdminErpText(greeting, contact, dt, items);
     }
 
+    bool includePdfInvoices = true;
+    bool isSendingWa = false;
+
     showDialog(
       context: context,
       builder: (dialogCtx) {
@@ -10670,47 +10674,187 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
                               userEditedMessage = true;
                             },
                           ),
+                          const SizedBox(height: 12),
+                          InkWell(
+                            onTap: isSendingWa
+                                ? null
+                                : () {
+                                    setDialogState(() {
+                                      includePdfInvoices = !includePdfInvoices;
+                                    });
+                                  },
+                            borderRadius: BorderRadius.circular(10),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: includePdfInvoices
+                                    ? const Color(0xFF0F172A)
+                                    : const Color(0xFF0F172A).withOpacity(0.5),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: includePdfInvoices
+                                      ? const Color(0xFF25D366).withOpacity(0.6)
+                                      : const Color(0xFF334155),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Checkbox(
+                                    value: includePdfInvoices,
+                                    activeColor: const Color(0xFF25D366),
+                                    checkColor: Colors.black,
+                                    onChanged: isSendingWa
+                                        ? null
+                                        : (val) {
+                                            setDialogState(() {
+                                              includePdfInvoices = val ?? true;
+                                            });
+                                          },
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            const Text(
+                                              'Sertakan File PDF Invoice Otomatis (L-W.A.V.I.S)',
+                                              style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.bold),
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFF25D366).withOpacity(0.18),
+                                                borderRadius: BorderRadius.circular(4),
+                                              ),
+                                              child: Text(
+                                                '${activeTrs.length} PDF',
+                                                style: const TextStyle(color: Color(0xFF4ADE80), fontSize: 10, fontWeight: FontWeight.bold),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 2),
+                                        const Text(
+                                          'Gateway WA akan langsung mengirim teks + file PDF tiap invoice tanpa perlu download manual.',
+                                          style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                         ],
                       ),
                     ),
                   ),
                   actions: [
                     TextButton(
-                      onPressed: () => Navigator.pop(dialogCtx),
+                      onPressed: isSendingWa ? null : () => Navigator.pop(dialogCtx),
                       child: const Text('Batal', style: TextStyle(color: Color(0xFF94A3B8))),
                     ),
                     ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF25D366),
+                        disabledBackgroundColor: const Color(0xFF25D366).withOpacity(0.5),
                         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                       ),
-                      onPressed: () async {
-                        final rawPhone = phoneCtrl.text.trim();
-                        final formattedPhone = cleanPhone(rawPhone);
+                      onPressed: isSendingWa
+                          ? null
+                          : () async {
+                              final rawPhone = phoneCtrl.text.trim();
+                              final formattedPhone = cleanPhone(rawPhone);
 
-                        if (formattedPhone.isEmpty) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Isi nomor WhatsApp tujuan terlebih dahulu!'), backgroundColor: Colors.redAccent),
-                          );
-                          return;
-                        }
+                              if (formattedPhone.isEmpty) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('Isi nomor WhatsApp tujuan terlebih dahulu!'), backgroundColor: Colors.redAccent),
+                                );
+                                return;
+                              }
 
-                        final textToSend = customMessageCtrl.text;
-                        final waAppUrl = 'whatsapp://send?phone=$formattedPhone&text=${Uri.encodeComponent(textToSend)}';
+                              final textToSend = customMessageCtrl.text;
 
-                        try {
-                          final appUri = Uri.parse(waAppUrl);
-                          await launchUrl(appUri, webOnlyWindowName: '_self');
-                          if (mounted) Navigator.pop(dialogCtx);
-                        } catch (e) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('Gagal membuka Aplikasi WhatsApp Desktop: $e'), backgroundColor: Colors.redAccent),
-                          );
-                        }
-                      },
-                      icon: const Icon(Icons.send_rounded, color: Colors.white, size: 18),
-                      label: const Text('Kirim via WhatsApp', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                              if (includePdfInvoices) {
+                                setDialogState(() => isSendingWa = true);
+                                try {
+                                  final gwSnap = await FirebaseFirestore.instance.collection('wa_bot_session').doc('gateway').get();
+                                  final gwStatus = (gwSnap.data()?['status'] ?? '').toString().toUpperCase();
+                                  if (gwStatus != 'CONNECTED') {
+                                    if (dialogCtx.mounted) {
+                                      setDialogState(() => isSendingWa = false);
+                                    }
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(
+                                          content: Text('WA Gateway sedang tidak CONNECTED. Nyalakan Gateway terlebih dahulu atau hapus centang PDF untuk kirim teks saja.'),
+                                          backgroundColor: Colors.orangeAccent,
+                                        ),
+                                      );
+                                    }
+                                    return;
+                                  }
+
+                                  final invoiceNos = activeTrs.map((e) => e.invoiceNo.toString()).toList();
+                                  await FirebaseFirestore.instance.collection('wa_bot_session').doc('gateway_command').set({
+                                    'command': 'SEND_ERP_WA_LIST',
+                                    'phone': formattedPhone,
+                                    'text': textToSend,
+                                    'invoiceNos': invoiceNos,
+                                    'includePdf': true,
+                                    'executed': false,
+                                    'createdAt': FieldValue.serverTimestamp(),
+                                  });
+
+                                  if (dialogCtx.mounted) Navigator.pop(dialogCtx);
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text('✅ Perintah kirim teks + ${invoiceNos.length} PDF Invoice dikirim ke L-W.A.V.I.S!'),
+                                        backgroundColor: const Color(0xFF16A34A),
+                                      ),
+                                    );
+                                  }
+                                } catch (e) {
+                                  if (dialogCtx.mounted) {
+                                    setDialogState(() => isSendingWa = false);
+                                  }
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text('Gagal mengirim perintah ke Gateway: $e'), backgroundColor: Colors.redAccent),
+                                    );
+                                  }
+                                }
+                              } else {
+                                final waAppUrl = 'whatsapp://send?phone=$formattedPhone&text=${Uri.encodeComponent(textToSend)}';
+                                try {
+                                  final appUri = Uri.parse(waAppUrl);
+                                  await launchUrl(appUri, webOnlyWindowName: '_self');
+                                  if (mounted) Navigator.pop(dialogCtx);
+                                } catch (e) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('Gagal membuka Aplikasi WhatsApp Desktop: $e'), backgroundColor: Colors.redAccent),
+                                  );
+                                }
+                              }
+                            },
+                      icon: isSendingWa
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            )
+                          : const Icon(Icons.send_rounded, color: Colors.white, size: 18),
+                      label: Text(
+                        isSendingWa
+                            ? 'Mengirim ke Gateway...'
+                            : (includePdfInvoices ? 'Kirim Teks + PDF (L-W.A.V.I.S)' : 'Kirim via WhatsApp'),
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                      ),
                     ),
                   ],
                 );
