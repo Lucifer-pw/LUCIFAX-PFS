@@ -531,40 +531,80 @@ class FirebaseAdapter {
 
   listenToCommands(onCommand) {
     let isExecuting = false;
-    if (this.mode === 'admin') {
-      this.db.collection('wa_bot_session').doc('gateway_command').onSnapshot(async doc => {
-        if (doc.exists) {
-          const data = doc.data();
-          if (data && data.command && !data.executed && !isExecuting) {
-            isExecuting = true;
-            try {
-              await doc.ref.update({ executed: true, executedAt: new Date() });
-              onCommand(data.command, data);
-            } finally {
-              setTimeout(() => { isExecuting = false; }, 2000);
-            }
-          }
+    const handleCommandData = async (data, markExecuted) => {
+      if (data && data.command && !data.executed && !isExecuting) {
+        isExecuting = true;
+        try {
+          await markExecuted();
+          onCommand(data.command, data);
+        } finally {
+          setTimeout(() => { isExecuting = false; }, 2000);
         }
-      });
+      }
+    };
+
+    if (this.mode === 'admin') {
+      let unsub = null;
+      const attach = () => {
+        if (unsub) { try { unsub(); } catch (_) {} }
+        unsub = this.db.collection('wa_bot_session').doc('gateway_command').onSnapshot(
+          async doc => {
+            if (doc.exists) {
+              await handleCommandData(doc.data(), () => doc.ref.update({ executed: true, executedAt: new Date() }));
+            }
+          },
+          err => {
+            console.warn('[FIREBASE COMMAND LISTENER WARN]', err?.message || err);
+            setTimeout(attach, 5000);
+          }
+        );
+      };
+      attach();
+      // Fallback poll ringan tiap 10 detik jika gRPC Watch stream sempat drop
+      setInterval(async () => {
+        if (isExecuting) return;
+        try {
+          const doc = await this.db.collection('wa_bot_session').doc('gateway_command').get();
+          if (doc.exists) {
+            await handleCommandData(doc.data(), () => doc.ref.update({ executed: true, executedAt: new Date() }));
+          }
+        } catch (_) {}
+      }, 10000);
     } else if (this.mode === 'client') {
-      const { doc, onSnapshot, updateDoc, serverTimestamp } = this.clientSdk;
-      onSnapshot(doc(this.clientDb, 'wa_bot_session', 'gateway_command'), async snap => {
-        if (snap.exists()) {
-          const data = snap.data();
-          if (data && data.command && !data.executed && !isExecuting) {
-            isExecuting = true;
-            try {
-              await updateDoc(doc(this.clientDb, 'wa_bot_session', 'gateway_command'), {
+      const { doc, onSnapshot, updateDoc, getDoc, serverTimestamp } = this.clientSdk;
+      const cmdRef = doc(this.clientDb, 'wa_bot_session', 'gateway_command');
+      let unsub = null;
+      const attach = () => {
+        if (unsub) { try { unsub(); } catch (_) {} }
+        unsub = onSnapshot(
+          cmdRef,
+          async snap => {
+            if (snap.exists()) {
+              await handleCommandData(snap.data(), () => updateDoc(cmdRef, {
                 executed: true,
                 executedAt: serverTimestamp()
-              });
-              onCommand(data.command, data);
-            } finally {
-              setTimeout(() => { isExecuting = false; }, 2000);
+              }));
             }
+          },
+          err => {
+            console.warn('[FIREBASE COMMAND LISTENER WARN]', err?.message || err);
+            setTimeout(attach, 5000);
           }
-        }
-      });
+        );
+      };
+      attach();
+      setInterval(async () => {
+        if (isExecuting) return;
+        try {
+          const snap = await getDoc(cmdRef);
+          if (snap.exists()) {
+            await handleCommandData(snap.data(), () => updateDoc(cmdRef, {
+              executed: true,
+              executedAt: serverTimestamp()
+            }));
+          }
+        } catch (_) {}
+      }, 10000);
     }
   }
 
