@@ -1444,116 +1444,118 @@ Kirim besok pagi ya pak bc''';
 
                 // Control Toggles Banner
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  padding: EdgeInsets.symmetric(horizontal: isMobile ? 10 : 14, vertical: isMobile ? 6 : 10),
                   decoration: BoxDecoration(
                     color: const Color(0xFF1E293B),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: settings.autoPoEnabled ? Colors.teal.withOpacity(0.4) : const Color(0xFF334155)),
                   ),
                   child: isMobile
-                      ? Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Icon(
-                                  settings.autoPoEnabled ? Icons.bolt_rounded : Icons.flash_off_rounded,
-                                  color: settings.autoPoEnabled ? Colors.tealAccent : const Color(0xFF64748B),
-                                  size: 20,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                      ? SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: () async {
+                                  final updated = settings.copyWith(autoPoEnabled: !settings.autoPoEnabled);
+                                  await _firebaseService.saveWaAutoPoSettings(updated);
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: settings.autoPoEnabled ? Colors.teal.withOpacity(0.18) : const Color(0xFF0F172A),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(color: settings.autoPoEnabled ? Colors.tealAccent.withOpacity(0.6) : const Color(0xFF334155)),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Row(
-                                        children: [
-                                          const Text('Auto-PO: ', style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
-                                          Text(
-                                            settings.autoPoEnabled ? 'AKTIF (PO instan)' : 'NONAKTIF',
-                                            style: TextStyle(
-                                              color: settings.autoPoEnabled ? Colors.tealAccent : const Color(0xFF94A3B8),
-                                              fontWeight: FontWeight.bold,
-                                              fontSize: 11,
-                                            ),
-                                          ),
-                                        ],
+                                      Icon(
+                                        settings.autoPoEnabled ? Icons.bolt_rounded : Icons.flash_off_rounded,
+                                        color: settings.autoPoEnabled ? Colors.tealAccent : const Color(0xFF64748B),
+                                        size: 14,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        settings.autoPoEnabled ? 'Auto-PO: ON' : 'Auto-PO: OFF',
+                                        style: TextStyle(
+                                          color: settings.autoPoEnabled ? Colors.tealAccent : const Color(0xFF94A3B8),
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 11,
+                                        ),
                                       ),
                                     ],
                                   ),
                                 ),
-                                Transform.scale(
-                                  scale: 0.82,
-                                  child: Switch(
-                                    value: settings.autoPoEnabled,
-                                    activeColor: Colors.tealAccent,
-                                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                    onChanged: (val) async {
-                                      final updated = settings.copyWith(autoPoEnabled: val);
-                                      await _firebaseService.saveWaAutoPoSettings(updated);
-                                    },
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            Row(
-                              children: [
-                                Icon(
-                                  settings.autoSettleTransferSlips ? Icons.verified_rounded : Icons.pending_actions_rounded,
-                                  color: settings.autoSettleTransferSlips ? const Color(0xFF34D399) : const Color(0xFFFBBF24),
-                                  size: 16,
-                                ),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Text(
-                                    settings.autoSettleTransferSlips ? 'Pelunasan: Opsi B (Otomatis)' : 'Pelunasan: Opsi A (Konfirmasi)',
-                                    style: TextStyle(
-                                      color: settings.autoSettleTransferSlips ? const Color(0xFF34D399) : const Color(0xFFFBBF24),
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.bold,
+                              ),
+                              const SizedBox(width: 6),
+                              InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: () async {
+                                  final updated = settings.copyWith(autoSettleTransferSlips: !settings.autoSettleTransferSlips);
+                                  await _firebaseService.saveWaAutoPoSettings(updated);
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: settings.autoSettleTransferSlips
+                                        ? const Color(0xFF065F46).withOpacity(0.35)
+                                        : const Color(0xFF78350F).withOpacity(0.35),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: settings.autoSettleTransferSlips
+                                          ? const Color(0xFF34D399).withOpacity(0.6)
+                                          : const Color(0xFFFBBF24).withOpacity(0.6),
                                     ),
                                   ),
-                                ),
-                                Transform.scale(
-                                  scale: 0.82,
-                                  child: Switch(
-                                    value: settings.autoSettleTransferSlips,
-                                    activeColor: const Color(0xFF34D399),
-                                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                    onChanged: (val) async {
-                                      final updated = settings.copyWith(autoSettleTransferSlips: val);
-                                      await _firebaseService.saveWaAutoPoSettings(updated);
-                                    },
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        settings.autoSettleTransferSlips ? Icons.verified_rounded : Icons.pending_actions_rounded,
+                                        color: settings.autoSettleTransferSlips ? const Color(0xFF34D399) : const Color(0xFFFBBF24),
+                                        size: 14,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        settings.autoSettleTransferSlips ? 'Lunas: Opsi B' : 'Lunas: Opsi A',
+                                        style: TextStyle(
+                                          color: settings.autoSettleTransferSlips ? const Color(0xFF34D399) : const Color(0xFFFBBF24),
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: settings.strictWhitelistOnly ? const Color(0xFF065F46).withOpacity(0.4) : const Color(0xFF0F172A),
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(color: settings.strictWhitelistOnly ? const Color(0xFF059669) : const Color(0xFF334155)),
                               ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.shield_rounded, color: settings.strictWhitelistOnly ? const Color(0xFF34D399) : const Color(0xFF64748B), size: 14),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    settings.strictWhitelistOnly ? 'Strict Filter: ON (Whitelist saja)' : 'Strict Filter: OFF',
-                                    style: TextStyle(
-                                      color: settings.strictWhitelistOnly ? const Color(0xFF34D399) : const Color(0xFF94A3B8),
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.bold,
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: settings.strictWhitelistOnly ? const Color(0xFF065F46).withOpacity(0.35) : const Color(0xFF0F172A),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: settings.strictWhitelistOnly ? const Color(0xFF059669) : const Color(0xFF334155)),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.shield_rounded, color: settings.strictWhitelistOnly ? const Color(0xFF34D399) : const Color(0xFF64748B), size: 14),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      settings.strictWhitelistOnly ? 'Whitelist' : 'Filter: OFF',
+                                      style: TextStyle(
+                                        color: settings.strictWhitelistOnly ? const Color(0xFF34D399) : const Color(0xFF94A3B8),
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.bold,
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         )
                       : Row(
                           children: [
