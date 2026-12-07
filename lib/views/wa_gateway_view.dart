@@ -3077,6 +3077,30 @@ Kirim besok pagi ya pak bc''';
         'processedAt': FieldValue.serverTimestamp(),
       });
 
+      // 4b. Kirim konfirmasi WA + info sisa piutang customer ke pengirim (jika OFFICE & Gateway CONNECTED)
+      if (chat.senderPhone.isNotEmpty || chat.senderJid.isNotEmpty) {
+        try {
+          final gwSnap = await FirebaseFirestore.instance.collection('wa_bot_session').doc('gateway').get();
+          final gwStatus = (gwSnap.data()?['status'] ?? '').toString().toUpperCase();
+          if (gwStatus == 'CONNECTED') {
+            final slipBank = (chat.transferInfo?['bank'] ?? 'TRANSFER').toString();
+            await FirebaseFirestore.instance.collection('wa_bot_session').doc('gateway_command').set({
+              'command': 'SEND_PAYMENT_CONFIRMATION',
+              'invoiceNo': invClean,
+              'amount': effectivePay,
+              'bank': slipBank,
+              'isPartial': !willBeLunas,
+              'remaining': remainingAfter,
+              'senderJid': chat.senderJid,
+              'senderPhone': chat.senderPhone,
+              'senderName': chat.senderName,
+              'executed': false,
+              'createdAt': FieldValue.serverTimestamp(),
+            });
+          }
+        } catch (_) {}
+      }
+
       // 5. 🧠 ENGINE SELF-LEARNING (ESL): Pelajari identitas perbankan pengirim secara terstruktur & aman
       final List<String> learnedClues = [];
       try {
