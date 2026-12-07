@@ -326,6 +326,58 @@ function isInteractiveAllowed(senderPhone, rawJidDigits) {
 }
 autoPoProcessor.setIsInteractiveChecker((phone, jid) => isInteractiveAllowed(phone, jid));
 
+async function sendTransferPaymentConfirmationIfOffice({
+  invoiceNo,
+  amount = 0,
+  bank = 'TRANSFER',
+  isPartial = false,
+  remaining = 0,
+  senderJid = '',
+  senderPhone = '',
+  senderName = 'Kak'
+} = {}) {
+  try {
+    if (isStandby || gatewayStatus !== 'CONNECTED' || !currentSock) return false;
+    if (!invoiceNo) return false;
+    if (senderJid && String(senderJid).endsWith('@g.us')) return false;
+
+    const cleanP = cleanPhone(senderPhone);
+    const role = getContactRole(cleanP, senderJid);
+    const allowed = isInteractiveAllowed(cleanP, senderJid);
+    if (role !== 'OFFICE' || !allowed) {
+      console.log(`[TRANSFER WA CONFIRM SKIP] Pengirim ${senderName} (+${cleanP || senderJid}) bukan OFFICE/Interactive (Role: ${role}, Allowed: ${allowed}).`);
+      return false;
+    }
+
+    let targetJid = senderJid;
+    if (!targetJid && cleanP) {
+      targetJid = phoneToLidMap.has(cleanP)
+        ? `${phoneToLidMap.get(cleanP)}@lid`
+        : `${cleanP}@s.whatsapp.net`;
+    }
+    if (!targetJid) return false;
+
+    const replyText = await wavisEngine.buildPaymentConfirmationMessage({
+      invoiceNo,
+      amount,
+      bank,
+      isPartial,
+      remaining,
+      senderName: senderName || 'Kak'
+    });
+    if (!replyText) return false;
+
+    const sent = await wavisEngine.sendReply(targetJid, replyText, null, cleanP);
+    if (sent) {
+      console.log(`[TRANSFER WA CONFIRM] ✅ Konfirmasi Faktur #${invoiceNo} + info sisa piutang terkirim ke ${senderName} (${targetJid})!`);
+    }
+    return sent;
+  } catch (err) {
+    console.warn('[TRANSFER WA CONFIRM ERROR]', err.message);
+    return false;
+  }
+}
+
 // Processed message IDs to prevent duplicates across restarts and history sync
 const processedMessageIds = new Set();
 
@@ -1773,6 +1825,16 @@ async function startBaileys() {
             invoiceNo: bankResult.invoiceNo,
             customerName: bankResult.matchedToko || senderName
           });
+          await sendTransferPaymentConfirmationIfOffice({
+            invoiceNo: bankResult.invoiceNo,
+            amount: bankResult.amount,
+            bank: bankResult.bank,
+            isPartial,
+            remaining: remainingAmount,
+            senderJid: remoteJid,
+            senderPhone,
+            senderName
+          });
         }
 
         return; // Selesai! Langsung keluar agar tidak masuk buffer chat teks pesanan
@@ -2005,6 +2067,19 @@ async function startBaileys() {
               }
             } catch (upOrigErr) {
               console.warn('[UPDATE ORIGINAL SLIP ERROR]', upOrigErr.message);
+            }
+
+            if (isAutoSettled && targetInvoiceNo) {
+              await sendTransferPaymentConfirmationIfOffice({
+                invoiceNo: targetInvoiceNo,
+                amount: slipAmount,
+                bank: quotedBankResult.bank || 'TRANSFER',
+                isPartial,
+                remaining: remainingAmount,
+                senderJid: remoteJid,
+                senderPhone,
+                senderName
+              });
             }
           }
 
@@ -2668,6 +2743,17 @@ firebaseAdapter.listenToCommands(async (cmd, data) => {
     }
 
     console.log(`[COMMAND SEND_ERP_WA_LIST] ✅ Selesai kirim ke +${cleanP} (PDF terkirim: ${sentPdfCount}, gagal: ${failedPdfCount}).`);
+  } else if (cmd === 'SEND_PAYMENT_CONFIRMATION') {
+    await sendTransferPaymentConfirmationIfOffice({
+      invoiceNo: data?.invoiceNo,
+      amount: Number(data?.amount) || 0,
+      bank: data?.bank || 'TRANSFER',
+      isPartial: Boolean(data?.isPartial),
+      remaining: Number(data?.remaining) || 0,
+      senderJid: data?.senderJid || '',
+      senderPhone: data?.senderPhone || '',
+      senderName: data?.senderName || 'Kak'
+    });
   }
 });
 

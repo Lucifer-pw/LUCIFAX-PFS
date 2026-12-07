@@ -2600,6 +2600,153 @@ class WavisInteractiveEngine {
   }
 
   /**
+   * Menyusun Pesan Konfirmasi Bukti Transfer + Info Sisa Piutang Customer
+   */
+  async buildPaymentConfirmationMessage({ invoiceNo, amount = 0, bank = 'TRANSFER', isPartial = false, remaining = 0, senderName = 'Kak' } = {}) {
+    const invClean = String(invoiceNo || '').replace(/\D/g, '').trim();
+    if (!invClean) return null;
+
+    const db = this.firebaseAdapter?.db || this.firebaseAdapter?.clientDb;
+    if (!db) return null;
+
+    let invData = null;
+    try {
+      if (this.firebaseAdapter.mode === 'admin') {
+        const snap = await db.collection('transactions').doc(invClean).get();
+        if (snap.exists) {
+          invData = snap.data();
+        } else {
+          const qSnap = await db.collection('transactions').where('invoiceNo', '==', invClean).limit(1).get();
+          if (!qSnap.empty) invData = qSnap.docs[0].data();
+        }
+      } else if (this.firebaseAdapter.clientSdk) {
+        const { doc, getDoc, collection, query, where, getDocs, limit } = this.firebaseAdapter.clientSdk;
+        const snap = await getDoc(doc(db, 'transactions', invClean));
+        if (snap.exists()) {
+          invData = snap.data();
+        } else {
+          const qSnap = await getDocs(query(collection(db, 'transactions'), where('invoiceNo', '==', invClean), limit(1)));
+          if (!qSnap.empty) invData = qSnap.docs[0].data();
+        }
+      }
+    } catch (e) {
+      console.warn('[PAYMENT CONFIRM INV FETCH WARN]', e.message);
+    }
+
+    if (!invData) return null;
+
+    const custName = (invData.customerName || 'PELANGGAN').toString().trim();
+    const aliasName = (invData.aliasName || '').toString().trim();
+    const custDisplay = aliasName ? `${aliasName} (${custName})` : custName;
+
+    // Query seluruh transaksi customer ini untuk menghitung sisa piutang keseluruhan
+    let allCustomerTransactions = [];
+    try {
+      const queryCol = async (field, val) => {
+        if (!val) return [];
+        if (this.firebaseAdapter.mode === 'admin') {
+          const snap = await db.collection('transactions').where(field, '==', val).get();
+          return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        } else if (this.firebaseAdapter.clientSdk) {
+          const { collection, query, where, getDocs } = this.firebaseAdapter.clientSdk;
+          const snap = await getDocs(query(collection(db, 'transactions'), where(field, '==', val)));
+          return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        }
+        return [];
+      };
+
+      if (invData.customerId) {
+        allCustomerTransactions = await queryCol('customerId', invData.customerId);
+      }
+      if (allCustomerTransactions.length === 0 && custName) {
+        allCustomerTransactions = await queryCol('customerName', custName);
+      }
+    } catch (e) {
+      console.warn('[PAYMENT CONFIRM RECEIVABLES WARN]', e.message);
+    }
+
+    const unpaidList = [];
+    let totalRemainingAll = 0;
+
+    for (const tr of allCustomerTransactions) {
+      const trStatus = String(tr.status || '').toUpperCase();
+      const trNote = String(tr.note || '').toUpperCase();
+      const grandTotal = Number(tr.grandTotal) || 0;
+      const isMoved = trStatus === 'DIPINDAH' ||
+        trNote.startsWith('DIPINDAH') ||
+        Boolean(tr.movedToInvoice) ||
+        (Array.isArray(tr.movedItems) && tr.movedItems.length > 0) ||
+        grandTotal <= 0;
+      if (isMoved) continue;
+
+      const trInvNo = String(tr.invoiceNo || tr.id || '').replace(/\D/g, '');
+      const statusTransfer = String(tr.statusTransfer || 'UNPAID').toUpperCase();
+      if (statusTransfer === 'PAID') continue;
+
+      const paid = Number(tr.transferBankDetails?.totalPaid || 0);
+      const rem = Math.max(0, grandTotal - paid);
+      if (rem <= 1) continue;
+
+      totalRemainingAll += rem;
+      unpaidList.push({
+        invoiceNo: trInvNo || tr.invoiceNo || tr.id,
+        date: tr.date,
+        remaining: rem
+      });
+    }
+
+    unpaidList.sort((a, b) => {
+      const na = parseInt(a.invoiceNo, 10);
+      const nb = parseInt(b.invoiceNo, 10);
+      if (!isNaN(na) && !isNaN(nb) && na !== nb) return na - nb;
+      return String(a.invoiceNo).localeCompare(String(b.invoiceNo));
+    });
+
+    const fmtRp = (v) => `Rp ${Math.round(Number(v) || 0).toLocaleString('id-ID')}`;
+    const fmtDate = (dRaw) => {
+      try {
+        const d = dRaw ? (dRaw.toDate ? dRaw.toDate() : new Date(dRaw)) : null;
+        if (!d || isNaN(d.getTime())) return '-';
+        return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
+      } catch (_) {
+        return '-';
+      }
+    };
+
+    const statusStr = isPartial
+      ? `⏳ CICILAN (Sisa Faktur #${invClean}: ${fmtRp(remaining)})`
+      : `✅ LUNAS PENUH`;
+
+    let text = `🤖 *[KONFIRMASI BUKTI TRANSFER: L-W.A.V.I.S]*\n`;
+    text += `_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n`;
+    text += `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
+    text += `Halo ${senderName}! Bukti transfer telah diverifikasi & diterapkan:\n\n`;
+    text += `🏦 *Bank:* ${bank || 'TRANSFER'}\n`;
+    text += `💰 *Nominal:* ${fmtRp(amount)}\n`;
+    text += `📄 *Faktur:* #${invClean} — ${custDisplay}\n`;
+    text += `📌 *Status Faktur:* ${statusStr}\n\n`;
+    text += `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
+
+    if (unpaidList.length === 0 || totalRemainingAll <= 1) {
+      text += `💳 *INFO SISA PIUTANG: ${custDisplay}*\n`;
+      text += `✅ Semua tagihan toko ini saat ini sudah *LUNAS BERSIH (Rp 0)*! 🎉`;
+    } else {
+      text += `💳 *INFO SISA PIUTANG: ${custDisplay}*\n`;
+      text += `• Total Sisa Tagihan: *${fmtRp(totalRemainingAll)}* (${unpaidList.length} Faktur belum lunas)\n\n`;
+      text += `*Rincian Faktur Belum Lunas:*\n`;
+      const shown = unpaidList.slice(0, 10);
+      shown.forEach((u, idx) => {
+        text += `${idx + 1}. #${u.invoiceNo} (${fmtDate(u.date)}) — Sisa ${fmtRp(u.remaining)}\n`;
+      });
+      if (unpaidList.length > 10) {
+        text += `... dan ${unpaidList.length - 10} faktur lainnya.`;
+      }
+    }
+
+    return text.trim();
+  }
+
+  /**
    * Membuat dan Mengirimkan File PDF Faktur Penjualan Resmi
    * Mendukung nomor faktur spesifik, nama toko + nominal (14jt an), maupun faktur terakhir toko.
    */
