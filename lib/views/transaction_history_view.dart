@@ -11143,30 +11143,50 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
                                         ),
                                         title: Text(item.name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
                                         subtitle: Text(subDetails, style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11)),
-                                        trailing: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            IconButton(
-                                              icon: const Icon(Icons.edit_outlined, color: Color(0xFF38BDF8), size: 18),
-                                              onPressed: () {
-                                                setDialogState(() {
-                                                  editingContactId = item.id;
-                                                  nameCtrl.text = item.name;
-                                                  phoneCtrl.text = item.phone;
-                                                  roleCtrl.text = item.role;
-                                                  templateCtrl.text = item.template;
-                                                  selectedFormat = item.templateFormat;
-                                                });
-                                              },
-                                            ),
-                                            IconButton(
-                                              icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 18),
-                                              onPressed: () async {
-                                                await _firebaseService.deleteWaContact(item.id);
+                                        trailing: PopupMenuButton<String>(
+                                          icon: const Icon(Icons.more_vert_rounded, color: Color(0xFF94A3B8), size: 20),
+                                          color: const Color(0xFF1E293B),
+                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                          tooltip: 'Aksi Kontak',
+                                          onSelected: (value) async {
+                                            if (value == 'edit') {
+                                              setDialogState(() {
+                                                editingContactId = item.id;
+                                                nameCtrl.text = item.name;
+                                                phoneCtrl.text = item.phone;
+                                                roleCtrl.text = item.role;
+                                                templateCtrl.text = item.template;
+                                                selectedFormat = item.templateFormat;
+                                              });
+                                            } else if (value == 'delete') {
+                                              await _firebaseService.deleteWaContact(item.id);
+                                              if (context.mounted) {
                                                 ScaffoldMessenger.of(context).showSnackBar(
                                                   SnackBar(content: Text('Kontak "${item.name}" berhasil dihapus.'), backgroundColor: Colors.orange),
                                                 );
-                                              },
+                                              }
+                                            }
+                                          },
+                                          itemBuilder: (ctx) => const [
+                                            PopupMenuItem(
+                                              value: 'edit',
+                                              child: Row(
+                                                children: [
+                                                  Icon(Icons.edit_outlined, color: Color(0xFF38BDF8), size: 16),
+                                                  SizedBox(width: 8),
+                                                  Text('Edit Kontak', style: TextStyle(color: Colors.white, fontSize: 12.5)),
+                                                ],
+                                              ),
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'delete',
+                                              child: Row(
+                                                children: [
+                                                  Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 16),
+                                                  SizedBox(width: 8),
+                                                  Text('Hapus Kontak', style: TextStyle(color: Colors.redAccent, fontSize: 12.5)),
+                                                ],
+                                              ),
                                             ),
                                           ],
                                         ),

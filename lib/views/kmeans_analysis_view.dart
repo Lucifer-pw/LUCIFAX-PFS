@@ -57,7 +57,7 @@ class _KMeansAnalysisViewState extends State<KMeansAnalysisView> {
 
       final products = productProvider.products;
       final allTransactions = trProvider.transactions.where((t) => !t.isLocked).toList();
-      _lastProcessedTrCount = allTransactions.length;
+      _lastProcessedTrCount = trProvider.transactions.length;
 
       final initialStocks = await stockProvider.fetchInitialStocks(_selectedMonthYear == 'Semua Periode (Semua Histori)' ? '06-2026' : _selectedMonthYear);
       final weeklyMap = stockProvider.getWeeklySummary(_selectedMonthYear == 'Semua Periode (Semua Histori)' ? '06-2026' : _selectedMonthYear);
