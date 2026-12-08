@@ -1,7 +1,7 @@
 {
-  "gateway": "3.3.381",
+  "gateway": "3.3.382",
   "files": {
-    "server.js": "3.3.381",
+    "server.js": "3.3.382",
     "autonomous-po-processor.js": "3.3.363",
     "wavis-interactive-engine.js": "3.3.380",
     "wavis-pdf-generator.js": "3.3.362",
@@ -14,5 +14,5 @@
     "update.bat": "3.3.370"
   },
   "updatedAt": "2026-12-08",
-  "changelog": "v3.3.381: Keamanan API lokal wa-gateway (binding 127.0.0.1:7419, token sesi acak, CORS ketat, dan rate limit)."
+  "changelog": "v3.3.382: Sensor (masking) nomor HP dan pushName pada endpoint /api/status dan dashboard lokal."
 }

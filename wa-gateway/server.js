@@ -2807,11 +2807,25 @@ firebaseAdapter.listenToCommands(async (cmd, data) => {
 // REST API & WEB DASHBOARD ENDPOINTS
 // ==========================================
 
+function maskPhone(phone) {
+  if (!phone) return null;
+  const s = String(phone);
+  if (s.length <= 6) return '*'.repeat(s.length);
+  return `${s.slice(0, 4)}${'*'.repeat(s.length - 7)}${s.slice(-3)}`;
+}
+
+function maskPushName(name) {
+  if (!name) return null;
+  const s = String(name).trim();
+  if (s.length <= 2) return '*'.repeat(s.length);
+  return `${s.slice(0, 2)}${'*'.repeat(Math.min(6, s.length - 2))}`;
+}
+
 app.get('/api/status', (req, res) => {
   res.json({
     status: gatewayStatus,
-    phone: connectedUser?.phone || null,
-    pushName: connectedUser?.pushName || null,
+    phone: maskPhone(connectedUser?.phone),
+    pushName: maskPushName(connectedUser?.pushName),
     hasQr: !!currentQrDataUrl,
     recentChatsCount: recentChats.length,
     timestamp: new Date()
@@ -2963,7 +2977,7 @@ app.get('/', (req, res) => {
     ${gatewayStatus === 'CONNECTED' ? `
       <div style="background: #064e3b; border: 1px solid #059669; padding: 16px; border-radius: 10px; margin: 20px 0;">
         <h3 style="margin: 0 0 6px 0; color: #6ee7b7;">✅ Perangkat Terhubung!</h3>
-        <p style="margin: 0; color: #a7f3d0; font-size: 14px;">Nomor WA: <strong>+${connectedUser?.phone || ''}</strong> (${connectedUser?.pushName || ''})</p>
+        <p style="margin: 0; color: #a7f3d0; font-size: 14px;">Nomor WA: <strong>+${maskPhone(connectedUser?.phone) || ''}</strong> (${maskPushName(connectedUser?.pushName) || ''})</p>
         <p style="margin: 6px 0 0 0; color: #6ee7b7; font-size: 12px;">Gateway aktif mendengarkan chat dari Pak BC dan otomatis menginput ke sistem sebagai antrean PO.</p>
       </div>
     ` : ''}
