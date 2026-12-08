@@ -288,15 +288,15 @@ service cloud.firestore {
     // 29. WA_BOT_GATEWAY — Sesi QR Scan & Chat Masuk
     // ═══════════════════════════════════════════════════
     match /wa_bot_session/{docId} {
-      allow read, write: if isAuthenticated();
+      allow read, write: if isDeveloper();
     }
 
     match /incoming_po_chats/{chatId} {
-      allow read, write: if isAuthenticated();
+      allow read, write: if isDeveloper();
     }
 
     match /wa_gateway_session/{docId} {
-      allow read, write: if isAuthenticated();
+      allow read, write: if isDeveloper();
     }
 
     match /incoming_wa_orders/{orderId} {
@@ -304,7 +304,7 @@ service cloud.firestore {
     }
 
     match /wa_gateway_nodes/{nodeId} {
-      allow read, write: if isAuthenticated();
+      allow read, write: if isDeveloper();
     }
 
 

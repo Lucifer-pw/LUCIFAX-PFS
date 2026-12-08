@@ -32,6 +32,7 @@ const pino = require('pino');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const crypto = require('crypto');
 const {
   default: makeWASocket,
   useMultiFileAuthState,
@@ -58,8 +59,44 @@ if (firebaseAdapter && typeof firebaseAdapter.setNotificationDispatcher === 'fun
 }
 
 const app = express();
-const PORT = process.env.PORT || 3001;
+const HOST = process.env.HOST || '127.0.0.1';
+const PORT = process.env.PORT || 7419;
 const AUTH_DIR = path.join(__dirname, 'auth_info_baileys');
+
+// Token acak per sesi di memori (atau override via GATEWAY_API_TOKEN di .env)
+const LOCAL_API_TOKEN = (process.env.GATEWAY_API_TOKEN && process.env.GATEWAY_API_TOKEN.trim())
+  ? process.env.GATEWAY_API_TOKEN.trim()
+  : crypto.randomBytes(32).toString('hex');
+
+const _authFailures = new Map();
+const AUTH_WINDOW_MS = 60 * 1000;
+const AUTH_MAX_FAILURES = 10;
+
+function requireLocalApiToken(req, res, next) {
+  const clientKey = req.ip || 'local';
+  const now = Date.now();
+  const rec = _authFailures.get(clientKey);
+  if (rec && now - rec.firstAttempt < AUTH_WINDOW_MS && rec.count >= AUTH_MAX_FAILURES) {
+    return res.status(429).json({ success: false, error: 'Terlalu banyak percobaan token gagal. Coba lagi nanti.' });
+  }
+
+  const provided = req.get('x-gateway-token') || '';
+  const expectedBuf = Buffer.from(LOCAL_API_TOKEN, 'utf8');
+  const providedBuf = Buffer.from(provided, 'utf8');
+  const isValid = providedBuf.length === expectedBuf.length && crypto.timingSafeEqual(providedBuf, expectedBuf);
+
+  if (!isValid) {
+    if (!rec || now - rec.firstAttempt >= AUTH_WINDOW_MS) {
+      _authFailures.set(clientKey, { count: 1, firstAttempt: now });
+    } else {
+      rec.count += 1;
+    }
+    return res.status(401).json({ success: false, error: 'Unauthorized: Token lokal tidak valid atau tidak disertakan.' });
+  }
+
+  _authFailures.delete(clientKey);
+  return next();
+}
 
 // Auto-Heal Corrupted Signal Sessions (Over 2000 messages into the future)
 // Membersihkan file session-*.json yang macet tanpa menghapus creds.json (tidak perlu scan QR ulang)
@@ -93,8 +130,17 @@ function cleanupCorruptedSessions() {
   }
 }
 
-app.use(cors());
-app.use(express.json());
+app.use(cors({
+  origin: (origin, callback) => {
+    if (!origin || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
+      return callback(null, true);
+    }
+    return callback(new Error('Origin tidak diizinkan oleh kebijakan CORS lokal WA Gateway'));
+  },
+  methods: ['GET', 'POST'],
+  allowedHeaders: ['Content-Type', 'x-gateway-token']
+}));
+app.use(express.json({ limit: '15mb' }));
 
 // Device Identification & Multi-Device Preemption
 let lastClaimTime = Date.now();
@@ -2772,14 +2818,14 @@ app.get('/api/status', (req, res) => {
   });
 });
 
-app.get('/api/qr', (req, res) => {
+app.get('/api/qr', requireLocalApiToken, (req, res) => {
   res.json({
     status: gatewayStatus,
     qrCode: currentQrDataUrl
   });
 });
 
-app.post('/api/restart', (req, res) => {
+app.post('/api/restart', requireLocalApiToken, (req, res) => {
   cleanupSocket();
   isConnecting = false;
 
@@ -2798,7 +2844,7 @@ app.post('/api/restart', (req, res) => {
   res.json({ success: true, message: 'Gateway direstart.' });
 });
 
-app.post('/api/logout', async (req, res) => {
+app.post('/api/logout', requireLocalApiToken, async (req, res) => {
   cleanupSocket();
   try { fs.rmSync(AUTH_DIR, { recursive: true, force: true }); } catch (_) {}
   isConnecting = false;
@@ -2807,7 +2853,7 @@ app.post('/api/logout', async (req, res) => {
 });
 
 // Endpoint untuk simulasi pesan masuk saat dev / testing
-app.post('/api/simulate-chat', async (req, res) => {
+app.post('/api/simulate-chat', requireLocalApiToken, async (req, res) => {
   const { senderName, senderPhone, text } = req.body;
   if (!text) return res.status(400).json({ error: 'Field "text" wajib diisi' });
 
@@ -2825,7 +2871,7 @@ app.post('/api/simulate-chat', async (req, res) => {
 });
 
 // Endpoint Scanning Bukti Transfer via AI OCR (Dipanggil oleh Web / Mobile Admin)
-app.post('/api/scan-receipt', async (req, res) => {
+app.post('/api/scan-receipt', requireLocalApiToken, async (req, res) => {
   try {
     const { imageBase64, imageBuffer } = req.body;
     let buf = null;
@@ -2946,9 +2992,10 @@ app.get('/', (req, res) => {
   res.send(html);
 });
 
-// Start Express server & Baileys
-app.listen(PORT, () => {
-  console.log(`[WA GATEWAY SERVER] 🚀 v${GATEWAY_VERSION} | Berjalan di http://localhost:${PORT}`);
+// Start Express server & Baileys (terikat hanya ke 127.0.0.1 / localhost)
+app.listen(PORT, HOST, () => {
+  console.log(`[WA GATEWAY SERVER] 🚀 v${GATEWAY_VERSION} | Berjalan di http://${HOST}:${PORT}`);
+  console.log(`[SECURITY] 🔒 API lokal terkunci di ${HOST}:${PORT} (Token sesi acak + CORS ketat aktif)`);
   printAllVersions();
   startBaileys();
   // Auto-update checker: cek setiap 15 menit apakah ada versi baru di GitHub
