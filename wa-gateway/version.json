@@ -1,7 +1,7 @@
 {
-  "gateway": "3.3.380",
+  "gateway": "3.3.381",
   "files": {
-    "server.js": "3.3.380",
+    "server.js": "3.3.381",
     "autonomous-po-processor.js": "3.3.363",
     "wavis-interactive-engine.js": "3.3.380",
     "wavis-pdf-generator.js": "3.3.362",
@@ -13,6 +13,6 @@
     "update.sh": "3.3.359",
     "update.bat": "3.3.370"
   },
-  "updatedAt": "2026-12-07",
-  "changelog": "v3.3.380: Kirim balasan WA konfirmasi bukti transfer + rincian sisa piutang customer ke kontak OFFICE (auto-settle & manual link Web Admin)."
+  "updatedAt": "2026-12-08",
+  "changelog": "v3.3.381: Keamanan API lokal wa-gateway (binding 127.0.0.1:7419, token sesi acak, CORS ketat, dan rate limit)."
 }
