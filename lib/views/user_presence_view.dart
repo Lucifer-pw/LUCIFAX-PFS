@@ -12,6 +12,7 @@ import '../models/remote_print_command.dart';
 import '../services/firebase_service.dart';
 import '../services/webrtc_service.dart';
 import '../widgets/live_screen_viewer.dart';
+import '../utils/error_sanitizer.dart';
 
 class UserPresenceView extends StatefulWidget {
   const UserPresenceView({super.key});
@@ -1113,7 +1114,7 @@ class _UserPresenceViewState extends State<UserPresenceView> {
                   const Icon(Icons.error_outline_rounded, color: Colors.redAccent, size: 48),
                   const SizedBox(height: 12),
                   Text(
-                    'Gagal memuat log: ${snapshot.error}',
+                    'Gagal memuat log: ${sanitizeErrorMessage(snapshot.error)}',
                     style: const TextStyle(color: Colors.redAccent, fontSize: 13),
                     textAlign: TextAlign.center,
                   ),
@@ -2009,7 +2010,7 @@ class _UserPresenceViewState extends State<UserPresenceView> {
                   const Icon(Icons.error_outline_rounded, color: Colors.redAccent, size: 48),
                   const SizedBox(height: 12),
                   Text(
-                    'Gagal memuat perintah remote print: ${snapshot.error}',
+                    'Gagal memuat perintah remote print: ${sanitizeErrorMessage(snapshot.error)}',
                     style: const TextStyle(color: Colors.redAccent, fontSize: 13),
                     textAlign: TextAlign.center,
                   ),

@@ -16,6 +16,7 @@ import '../providers/product_provider.dart';
 import '../services/firebase_service.dart';
 import '../services/import_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../utils/error_sanitizer.dart';
 
 class ProductListView extends StatefulWidget {
   const ProductListView({super.key});
@@ -2102,7 +2103,7 @@ class _ProductListViewState extends State<ProductListView> {
                         }
                         if (snapshot.hasError) {
                           return Center(
-                            child: Text('Error: ${snapshot.error}', style: const TextStyle(color: Colors.redAccent)),
+                            child: Text('Error: ${sanitizeErrorMessage(snapshot.error)}', style: const TextStyle(color: Colors.redAccent)),
                           );
                         }
                         var mutations = snapshot.data ?? [];
@@ -2581,7 +2582,7 @@ class _ProductListViewState extends State<ProductListView> {
                     }
                     if (snapshot.hasError) {
                       return Center(
-                        child: Text('Error: ${snapshot.error}', style: const TextStyle(color: Colors.redAccent)),
+                        child: Text('Error: ${sanitizeErrorMessage(snapshot.error)}', style: const TextStyle(color: Colors.redAccent)),
                       );
                     }
                     var mutations = snapshot.data ?? [];

@@ -620,22 +620,28 @@ async function flushMessageBuffer(bufferKey) {
           // Cek apakah konfirmasi L-W.A.V.I.S perlu dikirim (jika belum pernah dikirim)
           if (!chatDoc.isReplySent && isInteractiveAllowed(chatPayload.senderPhone, chatPayload.senderJid)) {
             try {
-              const invNo = String(chatDoc.createdInvoiceNo || '').replace(/\D/g, '');
-              if (invNo) {
+              const uniqueInvoices = Array.from(new Set(String(chatDoc.createdInvoiceNo || '').match(/\d+/g) || []));
+              if (uniqueInvoices.length > 0) {
                 const db = firebaseAdapter.db || firebaseAdapter.clientDb;
                 if (db) {
-                  let invData = null;
-                  if (firebaseAdapter.mode === 'admin') {
-                    const snap = await db.collection('transactions').doc(invNo).get();
-                    if (snap.exists) invData = snap.data();
-                  } else if (firebaseAdapter.clientSdk) {
-                    const { doc, getDoc } = firebaseAdapter.clientSdk;
-                    const snap = await getDoc(doc(db, 'transactions', invNo));
-                    if (snap.exists()) invData = snap.data();
+                  let anySent = false;
+                  for (const invNo of uniqueInvoices) {
+                    let invData = null;
+                    if (firebaseAdapter.mode === 'admin') {
+                      const snap = await db.collection('transactions').doc(invNo).get();
+                      if (snap.exists) invData = snap.data();
+                    } else if (firebaseAdapter.clientSdk) {
+                      const { doc, getDoc } = firebaseAdapter.clientSdk;
+                      const snap = await getDoc(doc(db, 'transactions', invNo));
+                      if (snap.exists()) invData = snap.data();
+                    }
+                    if (invData) {
+                      const replyText = wavisEngine.formatPoConfirmation(invData, chatPayload.senderName || 'Kak');
+                      await wavisEngine.sendReply(chatPayload.senderJid, replyText, null, chatPayload.senderPhone);
+                      anySent = true;
+                    }
                   }
-                  if (invData) {
-                    const replyText = wavisEngine.formatPoConfirmation(invData, chatPayload.senderName || 'Kak');
-                    await wavisEngine.sendReply(chatPayload.senderJid, replyText, null, chatPayload.senderPhone);
+                  if (anySent) {
                     await firebaseAdapter.updateChatDocument(savedId, { isReplySent: true });
                   }
                 }
@@ -1456,6 +1462,16 @@ async function startBaileys() {
 
       if (!senderPhone) {
         senderPhone = rawJidDigits;
+      }
+
+      if (!matchedContact && senderPhone) {
+        matchedContact = whitelistContactsList.find(c =>
+          c.phone && (senderPhone === c.phone || senderPhone.endsWith(c.phone) || c.phone.endsWith(senderPhone))
+        ) || null;
+      }
+
+      if (matchedContact && matchedContact.name) {
+        senderName = matchedContact.name;
       }
 
       // 1. CEK KHUSUS STATUS OFF: Jika nomor atau WhatsApp LID ini dimatikan (OFF), LANGSUNG BLOKIR!
@@ -2397,9 +2413,27 @@ async function startBaileys() {
       const isOrderDetected = detectOrderRegular(cleanText, !!isImageMessage, bankResult);
       const messageType = isOrderDetected ? 'ORDER_PO' : 'CASUAL_CHAT';
 
+      const isStandaloneCompletePo = (text) => {
+        const lines = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+        if (lines.length < 2) return false;
+        const qtyUnitRegex = /(?:^|\s|\.\.\.)\d+(?:[.,]\d+)?\s*(k|ktn|krton|krt|karton|dus|box|pack|pak|pcs|pc|bal|ball|roll|rol|q)\b/i;
+        const scheduleRegex = /^(krm|kirim|tgl|tanggal|hari|jam|note|catatan|nb)\b/i;
+        const firstLine = lines[0];
+        if (qtyUnitRegex.test(firstLine) || scheduleRegex.test(firstLine)) return false;
+        return lines.slice(1).some(l => qtyUnitRegex.test(l));
+      };
+
       const bufferKey = senderPhone || rawJidDigits || remoteJid;
       const now = Date.now();
       const waitMs = isHistorySync ? 2000 : DEBOUNCE_WAIT_MS;
+
+      if (pendingMessageBuffers.has(bufferKey)) {
+        const existingBuf = pendingMessageBuffers.get(bufferKey);
+        if (existingBuf.isOrderDetected && isOrderDetected && isStandaloneCompletePo(cleanText)) {
+          console.log(`[BUFFER WA SPLIT] ✂️ Pesan baru dari ${senderName} terdeteksi sebagai PO lengkap terpisah. Mem-flush PO sebelumnya dulu...`);
+          await flushMessageBuffer(bufferKey);
+        }
+      }
 
       if (pendingMessageBuffers.has(bufferKey)) {
         const buf = pendingMessageBuffers.get(bufferKey);

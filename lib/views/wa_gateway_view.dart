@@ -19,6 +19,7 @@ import '../services/ai_chat_parser_service.dart';
 import '../widgets/ai_chat_order_dialog.dart';
 import '../widgets/wa_revision_dialog.dart';
 import '../services/ktp_cache_service.dart';
+import '../utils/error_sanitizer.dart';
 
 class _InvoiceLinkCandidate {
   final String invoiceNo;
@@ -288,8 +289,11 @@ class _WaGatewayViewState extends State<WaGatewayView> {
           );
         } else {
           // Fallback: Check if senderPhone matches any registered customer
+          // HANYA jika teks chat tidak menyebut nama toko secara eksplisit (mencegah order atas nama toko lain dibajak nomor pengirim)
+          final hasExplicitStoreName = draft.customerName.trim().isNotEmpty &&
+              draft.customerName.trim().toLowerCase() != 'pelanggan whatsapp';
           Customer? matchedByPhone;
-          if (chat.senderPhone.isNotEmpty) {
+          if (!hasExplicitStoreName && chat.senderPhone.isNotEmpty) {
             for (var c in customerProvider.customers) {
               if (c.phone.isNotEmpty && _phonesMatch(c.phone, chat.senderPhone)) {
                 matchedByPhone = c;
@@ -393,7 +397,7 @@ class _WaGatewayViewState extends State<WaGatewayView> {
       debugPrint('Error processing auto-PO: $e');
       if (!isAuto && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Gagal membuat PO: $e'), backgroundColor: Colors.redAccent),
+          SnackBar(content: Text('Gagal membuat PO: ${sanitizeErrorMessage(e)}'), backgroundColor: Colors.redAccent),
         );
       }
     } finally {
@@ -2376,7 +2380,7 @@ Kirim besok pagi ya pak bc''';
                         border: Border.all(color: Colors.redAccent.withOpacity(0.5)),
                       ),
                       child: Text(
-                        'Gagal memuat status cluster: ${snapshot.error}',
+                        'Gagal memuat status cluster: ${sanitizeErrorMessage(snapshot.error)}',
                         style: const TextStyle(color: Colors.redAccent, fontSize: 12),
                       ),
                     );
@@ -3192,7 +3196,7 @@ Kirim besok pagi ya pak bc''';
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Gagal verifikasi pembayaran: $e'), backgroundColor: Colors.redAccent),
+          SnackBar(content: Text('Gagal verifikasi pembayaran: ${sanitizeErrorMessage(e)}'), backgroundColor: Colors.redAccent),
         );
       }
     }

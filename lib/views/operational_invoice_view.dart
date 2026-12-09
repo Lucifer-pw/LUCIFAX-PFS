@@ -9,6 +9,7 @@ import '../models/operational_payment_method.dart';
 import '../providers/auth_provider.dart';
 import '../services/firebase_service.dart';
 import '../services/operational_invoice_pdf_service.dart';
+import '../utils/error_sanitizer.dart';
 
 class OperationalInvoiceView extends StatefulWidget {
   const OperationalInvoiceView({super.key});
@@ -409,7 +410,7 @@ class _OperationalInvoiceViewState extends State<OperationalInvoiceView> {
 
                   if (snapshot.hasError) {
                     return Center(
-                      child: Text('Error: ${snapshot.error}', style: const TextStyle(color: Colors.redAccent)),
+                      child: Text('Error: ${sanitizeErrorMessage(snapshot.error)}', style: const TextStyle(color: Colors.redAccent)),
                     );
                   }
 
@@ -1268,7 +1269,7 @@ class _OperationalInvoiceViewState extends State<OperationalInvoiceView> {
                 return const Center(child: CircularProgressIndicator());
               }
               if (snapshot.hasError) {
-                return Center(child: Text('Error: ${snapshot.error}', style: const TextStyle(color: Colors.redAccent, fontSize: 12)));
+                return Center(child: Text('Error: ${sanitizeErrorMessage(snapshot.error)}', style: const TextStyle(color: Colors.redAccent, fontSize: 12)));
               }
 
               final categories = snapshot.data ?? [];
@@ -1500,7 +1501,7 @@ class _OperationalInvoiceViewState extends State<OperationalInvoiceView> {
                 return const Center(child: CircularProgressIndicator());
               }
               if (snapshot.hasError) {
-                return Center(child: Text('Error: ${snapshot.error}', style: const TextStyle(color: Colors.redAccent, fontSize: 12)));
+                return Center(child: Text('Error: ${sanitizeErrorMessage(snapshot.error)}', style: const TextStyle(color: Colors.redAccent, fontSize: 12)));
               }
 
               final methods = snapshot.data ?? [];

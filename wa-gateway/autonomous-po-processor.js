@@ -123,25 +123,54 @@ class AutonomousPoProcessor {
 
   resolveCustomer(lines, senderPhone, pushName) {
     const cleanSender = this.cleanPhone(senderPhone);
-
-    // 1. Cek dari nomor HP
-    if (cleanSender) {
-      const byPhone = this.cachedCustomers.find(c => {
-        const cp = this.cleanPhone(c.phone);
-        return cp && (cleanSender.endsWith(cp) || cp.endsWith(cleanSender) || cleanSender === cp);
-      });
-      if (byPhone) return byPhone;
-    }
-
-    // 2. Cek baris pertama / kedua apakah cocok dengan alias rule atau nama pelanggan
     const custRules = this.cachedRules.filter(r => r.type === 'customer_alias');
+    const qtyUnitRegex = /(?:^|\s|\.\.\.)\d+(?:[.,]\d+)?\s*(k|ktn|krton|krt|karton|dus|box|pack|pak|pcs|pc|bal|ball|roll|rol|q)\b/i;
+    const scheduleRegex = /^(krm|kirim|tgl|tanggal|hari|jam|note|catatan|nb)\b/i;
+
+    const cityHintMap = {
+      pkl: 'pekalongan',
+      smg: 'semarang',
+      slo: 'surakarta',
+      solo: 'surakarta',
+      byll: 'boyolali',
+      byl: 'boyolali',
+      wsb: 'wonosobo',
+      jogja: 'yogyakarta',
+      yk: 'yogyakarta',
+      kds: 'kudus',
+      pti: 'pati',
+      jpr: 'jepara',
+      mgl: 'magelang',
+      sltg: 'salatiga',
+      tgl: 'tegal',
+      pwt: 'purwokerto',
+      clcp: 'cilacap',
+      kbmn: 'kebumen',
+      kdl: 'kendal'
+    };
+
+    const stripOrderIntro = (raw) => raw
+      .replace(/[^a-zA-Z0-9\s]/g, ' ')
+      .trim()
+      .toLowerCase()
+      .replace(/^(?:(?:pak|bu|mas|mbak|kak|bos)\s+)?(?:(?:mau|tolong|mohon|minta)\s+)?(?:(?:order|pesan|po|pesen|buat|bikin|input)\s+)?(?:(?:dari|untuk|ke|toko|a\/n|an|atas\s+nama)\s+)+/i, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    let hasExplicitStoreLine = false;
+
+    // 1. PRIORITAS UTAMA: Cek baris pesan untuk nama toko / alias / akronim
     for (let i = 0; i < Math.min(lines.length, 3); i++) {
-      const lineClean = lines[i].replace(/[^a-zA-Z0-9\s]/g, ' ').trim().toLowerCase();
+      const rawLine = lines[i].trim();
+      if (!rawLine || qtyUnitRegex.test(rawLine) || scheduleRegex.test(rawLine)) continue;
+
+      const lineClean = stripOrderIntro(rawLine);
       if (!lineClean || lineClean.length < 2) continue;
-      // Skip jika line adalah header, kontak, nomor fax, atau invoice
       if (/^(fax|tel|telp|phone|hp|wa|alamat|kepada|no\s*invoice|tgl|tanggal|subtotal|grand\s*total)/i.test(lineClean)) continue;
       const validLetters = lineClean.replace(/[^a-zA-Z]/g, '');
       if (validLetters.length < 2) continue;
+
+      hasExplicitStoreLine = true;
 
       // Cek rule alias
       const ruleMatch = custRules.find(r => {
@@ -149,7 +178,6 @@ class AutonomousPoProcessor {
         return from && (lineClean === from || lineClean.startsWith(from + ' ') || lineClean.endsWith(' ' + from));
       });
       if (ruleMatch) {
-        // Cek targetId dulu
         if (ruleMatch.targetId) {
           const byId = this.cachedCustomers.find(c => c.id === ruleMatch.targetId);
           if (byId) return byId;
@@ -169,7 +197,6 @@ class AutonomousPoProcessor {
         if (validQueryLetters.length < 3) return false;
         if (targetName === queryLine) return true;
         if (queryLine.includes(targetName)) return true;
-        // targetName mengandung queryLine HANYA jika queryLine >= 4 huruf dan cocok kata utuh
         if (queryLine.length >= 4) {
           const words = targetName.split(/\s+/);
           if (words.some(w => w === queryLine || (queryLine.length >= 5 && w.includes(queryLine)))) {
@@ -185,9 +212,56 @@ class AutonomousPoProcessor {
         return isSafeCustomerMatch(cn, lineClean) || isSafeCustomerMatch(an, lineClean);
       });
       if (directMatch) return directMatch;
+
+      // Cek akronim / singkatan (misal: "MMM PKL" -> "MAJU MARKET MANDIRI" di "PEKALONGAN")
+      const qWords = lineClean.split(/\s+/).filter(Boolean);
+      const firstToken = qWords[0] || '';
+      const secondToken = qWords[1] || '';
+      const cityHint = cityHintMap[secondToken] || secondToken;
+
+      if (firstToken.length >= 2 && firstToken.length <= 6) {
+        const acronymMatches = this.cachedCustomers.filter(c => {
+          const getInitials = (txt) => (txt || '')
+            .toLowerCase()
+            .replace(/[^a-z0-9\s]/g, ' ')
+            .split(/\s+/)
+            .filter(w => w && !['cv', 'pt', 'ud', 'tb', 'toko', 'ff'].includes(w))
+            .map(w => w[0])
+            .join('');
+          const cnInit = getInitials(c.customerName);
+          const anInit = getInitials(c.aliasName);
+          return cnInit === firstToken || anInit === firstToken;
+        });
+
+        if (acronymMatches.length === 1) {
+          return acronymMatches[0];
+        }
+        if (acronymMatches.length > 1 && cityHint) {
+          const withCity = acronymMatches.find(c =>
+            (c.city || '').toLowerCase().includes(cityHint) ||
+            (c.customerName || '').toLowerCase().includes(cityHint)
+          );
+          if (withCity) return withCity;
+        }
+      }
     }
 
-    // 3. Cek pushName WhatsApp
+    // Jika pesan secara eksplisit menyebut nama toko baru yang belum dikenal di database,
+    // JANGAN menimpa dengan nomor HP pengirim (mencegah salah pelanggan seperti MMM -> SETIAWAN).
+    if (hasExplicitStoreLine) {
+      return null;
+    }
+
+    // 2. Fallback nomor HP pengirim (hanya jika pesan tidak menulis nama toko sama sekali)
+    if (cleanSender) {
+      const byPhone = this.cachedCustomers.find(c => {
+        const cp = this.cleanPhone(c.phone);
+        return cp && (cleanSender.endsWith(cp) || cp.endsWith(cleanSender) || cleanSender === cp);
+      });
+      if (byPhone) return byPhone;
+    }
+
+    // 3. Fallback pushName WhatsApp
     if (pushName) {
       const pnClean = pushName.toLowerCase().trim();
       const byPush = this.cachedCustomers.find(c => {
@@ -1054,6 +1128,9 @@ class AutonomousPoProcessor {
               `Pesanan ini identik dengan pesanan yang sudah tercatat sebelumnya di *Faktur #${duplicateTr.invoiceNo}* (${duplicateTr.diffHours} jam lalu).\n\n` +
               `✅ *Faktur #${duplicateTr.invoiceNo}* sudah aman di antrean kasir kami dan tidak dibuatkan faktur dobel ya. Terima kasih! 🙏😊`;
             await this.wavisEngine.sendReply(chatPayload.senderJid, dedupReply, null, chatPayload.senderPhone);
+            if (chatDocId) {
+              await this.firebaseAdapter.updateChatDocument(chatDocId, { isReplySent: true });
+            }
           } catch (replyErr) {
             console.warn('[DEDUP REPLY WARN]', replyErr.message);
           }
@@ -1136,6 +1213,9 @@ class AutonomousPoProcessor {
             }, chatPayload.senderName || 'Kak');
 
             await this.wavisEngine.sendReply(remoteJid, replyText, chatPayload.rawMessage || null, phone);
+            if (chatDocId) {
+              await this.firebaseAdapter.updateChatDocument(chatDocId, { isReplySent: true });
+            }
           } catch (replyErr) {
             console.warn('[L-W.A.V.I.S REPLY WARNING]', replyErr.message);
           }

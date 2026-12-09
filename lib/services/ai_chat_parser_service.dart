@@ -810,7 +810,17 @@ class AiChatParserService {
   Customer? _findNearestMasterCustomer(String text, List<Customer> customers) {
     if (customers.isEmpty) return null;
 
-    final clean = text.toLowerCase().trim();
+    final clean = text
+        .toLowerCase()
+        .trim()
+        .replaceFirst(
+          RegExp(
+            r'^(?:(?:pak|bu|mas|mbak|kak|bos)\s+)?(?:(?:mau|tolong|mohon|minta)\s+)?(?:(?:order|pesan|po|pesen|buat|bikin|input)\s+)?(?:(?:dari|untuk|ke|toko|a\/n|an|atas\s+nama)\s+)+',
+            caseSensitive: false,
+          ),
+          '',
+        )
+        .trim();
     if (clean.isEmpty) return null;
 
     // 1. Direct exact match check on master customers (customerName or aliasName) FIRST!
@@ -844,12 +854,44 @@ class AiChatParserService {
           .trim();
     }
 
+    const cityHintAbbr = {
+      'pkl': 'pekalongan',
+      'smg': 'semarang',
+      'slo': 'surakarta',
+      'solo': 'surakarta',
+      'byll': 'boyolali',
+      'byl': 'boyolali',
+      'wsb': 'wonosobo',
+      'jogja': 'yogyakarta',
+      'yk': 'yogyakarta',
+      'kds': 'kudus',
+      'pti': 'pati',
+      'jpr': 'jepara',
+      'mgl': 'magelang',
+      'sltg': 'salatiga',
+      'tgl': 'tegal',
+      'pwt': 'purwokerto',
+      'clcp': 'cilacap',
+      'kbmn': 'kebumen',
+      'kdl': 'kendal',
+    };
+
     final queryCleaned = stripStopwords(clean);
-    // Remove city names from query tokens so they don't falsely match customer names
-    final queryTokens = queryCleaned.split(RegExp(r'\s+'))
-        .where((w) => w.length >= 2 && !knownCities.contains(w))
+    final rawCleanTokens = queryCleaned.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    String queryCityHint = '';
+    for (final tok in rawCleanTokens) {
+      if (knownCities.contains(tok)) {
+        queryCityHint = tok;
+      } else if (cityHintAbbr.containsKey(tok)) {
+        queryCityHint = cityHintAbbr[tok]!;
+      }
+    }
+
+    // Remove city names & city abbreviations from query tokens so they don't break acronym/name matching
+    final queryTokens = rawCleanTokens
+        .where((w) => w.length >= 2 && !knownCities.contains(w) && !cityHintAbbr.containsKey(w))
         .toList();
-    final queryAlphaNumOnly = clean.replaceAll(RegExp(r'[^a-z0-9]'), '');
+    final queryAlphaNumOnly = queryTokens.join();
 
     // Helper: checks if phrase is found as a whole word/phrase within container (avoids false matches like "selasa" -> "ela")
     bool containsWordOrPhrase(String container, String phrase) {
@@ -880,15 +922,20 @@ class AiChatParserService {
       }
 
       final cTokens = cNameClean.split(RegExp(r'\s+')).where((w) => w.length >= 2).toList();
+      final cTokensNoCity = cTokens.where((w) => !knownCities.contains(w)).toList();
       final cAliasTokens = cAliasClean.split(RegExp(r'\s+')).where((w) => w.length >= 2).toList();
 
-      // 2. Acronym / Initials Match (e.g. "MMM" -> M-aju M-arket M-andiri, "SJJ" -> S-umber J-adi J-aya)
+      // 2. Acronym / Initials Match (e.g. "MMM" -> M-aju M-arket M-andiri, "MMM PKL" -> MMM + Pekalongan)
       // Only for short acronym queries (length 2-5) and EXACT match (== initials)
       if (queryAlphaNumOnly.length >= 2 && queryAlphaNumOnly.length <= 5) {
         if (cTokens.length >= 2) {
           final initials = cTokens.map((w) => w[0]).join(); // e.g. "mmm", "sjj"
-          if (queryAlphaNumOnly == initials) {
+          final initialsNoCity = cTokensNoCity.length >= 2 ? cTokensNoCity.map((w) => w[0]).join() : '';
+          if (queryAlphaNumOnly == initials || (initialsNoCity.isNotEmpty && queryAlphaNumOnly == initialsNoCity)) {
             score += 150; // Exact acronym match only!
+            if (queryCityHint.isNotEmpty && (cCity.contains(queryCityHint) || cNameRaw.contains(queryCityHint))) {
+              score += 40;
+            }
           }
         }
 
@@ -896,6 +943,9 @@ class AiChatParserService {
           final aliasInitials = cAliasTokens.map((w) => w[0]).join();
           if (queryAlphaNumOnly == aliasInitials) {
             score += 140;
+            if (queryCityHint.isNotEmpty && cCity.contains(queryCityHint)) {
+              score += 40;
+            }
           }
         }
       }
