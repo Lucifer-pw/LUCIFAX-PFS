@@ -819,7 +819,7 @@ class _WaGatewayViewState extends State<WaGatewayView> {
                       ),
                       if (contacts.isNotEmpty && !isMobile)
                         const Text(
-                          'Klik ✏️ untuk edit, 🗑️ untuk hapus',
+                          'Klik ⋮ untuk edit atau hapus',
                           style: TextStyle(color: Color(0xFF64748B), fontSize: 11),
                         ),
                     ],
@@ -1091,76 +1091,95 @@ class _WaGatewayViewState extends State<WaGatewayView> {
                                           },
                                         ),
                                         const SizedBox(width: 2),
-                                        // Edit Button
-                                        IconButton(
-                                          visualDensity: VisualDensity.compact,
-                                          padding: const EdgeInsets.all(5),
-                                          constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-                                          icon: const Icon(Icons.edit_rounded, color: Color(0xFF38BDF8), size: 17),
-                                          tooltip: 'Edit Kontak',
-                                          onPressed: () {
-                                            setDialogState(() {
-                                              editingIndex = idx;
-                                              nameController.text = item['name'] ?? '';
-                                              phoneController.text = item['phone'] ?? '';
-                                            });
-                                          },
-                                        ),
-                                        // Delete Button
-                                        IconButton(
-                                          visualDensity: VisualDensity.compact,
-                                          padding: const EdgeInsets.all(5),
-                                          constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-                                          icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 17),
-                                          tooltip: 'Hapus Kontak',
-                                          onPressed: () async {
-                                            final confirm = await showDialog<bool>(
-                                              context: dialogCtx,
-                                              builder: (confCtx) => AlertDialog(
-                                                backgroundColor: const Color(0xFF1E293B),
-                                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                                                title: const Text('Hapus Kontak Whitelist?', style: TextStyle(color: Colors.white, fontSize: 15)),
-                                                content: Text(
-                                                  'Hapus $displayName (+${item['phone']}) dari daftar whitelist?',
-                                                  style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                                        PopupMenuButton<String>(
+                                          padding: EdgeInsets.zero,
+                                          icon: const Icon(Icons.more_vert_rounded, color: Color(0xFF94A3B8), size: 18),
+                                          tooltip: 'Opsi Kontak',
+                                          color: const Color(0xFF1E293B),
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.circular(10),
+                                            side: const BorderSide(color: Color(0xFF334155)),
+                                          ),
+                                          onSelected: (action) async {
+                                            if (action == 'edit') {
+                                              setDialogState(() {
+                                                editingIndex = idx;
+                                                nameController.text = item['name'] ?? '';
+                                                phoneController.text = item['phone'] ?? '';
+                                              });
+                                            } else if (action == 'delete') {
+                                              final confirm = await showDialog<bool>(
+                                                context: dialogCtx,
+                                                builder: (confCtx) => AlertDialog(
+                                                  backgroundColor: const Color(0xFF1E293B),
+                                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                                  title: const Text('Hapus Kontak Whitelist?', style: TextStyle(color: Colors.white, fontSize: 15)),
+                                                  content: Text(
+                                                    'Hapus $displayName (+${item['phone']}) dari daftar whitelist?',
+                                                    style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                                                  ),
+                                                  actions: [
+                                                    TextButton(
+                                                      onPressed: () => Navigator.pop(confCtx, false),
+                                                      child: const Text('Batal', style: TextStyle(color: Color(0xFF94A3B8))),
+                                                    ),
+                                                    ElevatedButton(
+                                                      style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
+                                                      onPressed: () => Navigator.pop(confCtx, true),
+                                                      child: const Text('Hapus', style: TextStyle(color: Colors.white)),
+                                                    ),
+                                                  ],
                                                 ),
-                                                actions: [
-                                                  TextButton(
-                                                    onPressed: () => Navigator.pop(confCtx, false),
-                                                    child: const Text('Batal', style: TextStyle(color: Color(0xFF94A3B8))),
-                                                  ),
-                                                  ElevatedButton(
-                                                    style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
-                                                    onPressed: () => Navigator.pop(confCtx, true),
-                                                    child: const Text('Hapus', style: TextStyle(color: Colors.white)),
-                                                  ),
-                                                ],
-                                              ),
-                                            );
+                                              );
 
-                                            if (confirm == true) {
-                                              try {
-                                                final updatedContacts = List<Map<String, String>>.from(localSettings.whitelistContacts);
-                                                updatedContacts.removeAt(idx);
+                                              if (confirm == true) {
+                                                try {
+                                                  final updatedContacts = List<Map<String, String>>.from(localSettings.whitelistContacts);
+                                                  updatedContacts.removeAt(idx);
 
-                                                final updated = localSettings.copyWith(whitelistContacts: updatedContacts);
-                                                await _firebaseService.saveWaAutoPoSettings(updated);
+                                                  final updated = localSettings.copyWith(whitelistContacts: updatedContacts);
+                                                  await _firebaseService.saveWaAutoPoSettings(updated);
 
-                                                setDialogState(() {
-                                                  localSettings = updated;
-                                                  if (editingIndex == idx) {
-                                                    editingIndex = null;
-                                                    nameController.clear();
-                                                    phoneController.clear();
-                                                  } else if (editingIndex != null && editingIndex! > idx) {
-                                                    editingIndex = editingIndex! - 1;
-                                                  }
-                                                });
-                                              } catch (e) {
-                                                debugPrint('Gagal hapus kontak whitelist: $e');
+                                                  setDialogState(() {
+                                                    localSettings = updated;
+                                                    if (editingIndex == idx) {
+                                                      editingIndex = null;
+                                                      nameController.clear();
+                                                      phoneController.clear();
+                                                    } else if (editingIndex != null && editingIndex! > idx) {
+                                                      editingIndex = editingIndex! - 1;
+                                                    }
+                                                  });
+                                                } catch (e) {
+                                                  debugPrint('Gagal hapus kontak whitelist: $e');
+                                                }
                                               }
                                             }
                                           },
+                                          itemBuilder: (_) => const [
+                                            PopupMenuItem<String>(
+                                              value: 'edit',
+                                              height: 36,
+                                              child: Row(
+                                                children: [
+                                                  Icon(Icons.edit_rounded, color: Color(0xFF38BDF8), size: 16),
+                                                  SizedBox(width: 8),
+                                                  Text('Edit', style: TextStyle(color: Colors.white, fontSize: 12)),
+                                                ],
+                                              ),
+                                            ),
+                                            PopupMenuItem<String>(
+                                              value: 'delete',
+                                              height: 36,
+                                              child: Row(
+                                                children: [
+                                                  Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 16),
+                                                  SizedBox(width: 8),
+                                                  Text('Hapus', style: TextStyle(color: Colors.redAccent, fontSize: 12)),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ],
                                     ),

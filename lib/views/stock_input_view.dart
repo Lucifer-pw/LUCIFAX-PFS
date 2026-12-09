@@ -20,9 +20,11 @@ class _StockInputViewState extends State<StockInputView> with SingleTickerProvid
   final currencyFormatter = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
   final dateFormatter = DateFormat('dd-MM-yyyy');
 
+  static int _weekOfDate(DateTime date) => (((date.day - 1) ~/ 7) + 1).clamp(1, 5);
+
   Product? _selectedProduct;
-  int _selectedWeek = 1;
   DateTime _selectedDate = DateTime.now();
+  late int _selectedWeek = _weekOfDate(_selectedDate);
   final TextEditingController _stockInputController = TextEditingController();
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _qtyFocusNode = FocusNode();
@@ -831,7 +833,10 @@ class _StockInputViewState extends State<StockInputView> with SingleTickerProvid
                                                 lastDate: DateTime(2030),
                                               );
                                               if (picked != null) {
-                                                setState(() => _selectedDate = picked);
+                                                setState(() {
+                                                  _selectedDate = picked;
+                                                  _selectedWeek = _weekOfDate(picked);
+                                                });
                                               }
                                             },
                                             child: Container(

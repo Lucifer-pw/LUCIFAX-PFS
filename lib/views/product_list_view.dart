@@ -13,6 +13,7 @@ import '../models/stock_entry.dart';
 import '../models/stock_mutation.dart';
 import '../providers/auth_provider.dart';
 import '../providers/product_provider.dart';
+import '../providers/transaction_provider.dart';
 import '../services/firebase_service.dart';
 import '../services/import_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -1881,6 +1882,36 @@ class _ProductListViewState extends State<ProductListView> {
   }
 
   void _confirmDeleteMutation(BuildContext dialogCtx, StockMutation m) {
+    final isDabActive = Provider.of<TransactionProvider>(dialogCtx, listen: false).isDabModeActive;
+    if (!isDabActive) {
+      showDialog(
+        context: dialogCtx,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: const Color(0xFF1E293B),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Row(
+            children: [
+              Icon(Icons.shield_rounded, color: Color(0xFFF59E0B)),
+              SizedBox(width: 10),
+              Text('Mode DAB Diperlukan', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+            ],
+          ),
+          content: const Text(
+            'Hapus Log Mutasi hanya dapat dilakukan ketika Mode DAB (Developer Administrative Bypass) sedang aktif.',
+            style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
+          ),
+          actions: [
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFD97706)),
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Mengerti', style: TextStyle(color: Colors.white)),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
     showDialog(
       context: dialogCtx,
       builder: (ctx) => AlertDialog(
