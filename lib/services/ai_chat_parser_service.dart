@@ -579,6 +579,16 @@ class AiChatParserService {
     if (nQ == nT) return true;
     final minLen = nQ.length < nT.length ? nQ.length : nT.length;
     if (minLen >= 4) {
+      // Damerau-Levenshtein 1-transposition check (e.g. aaym <-> ayam, saip <-> sapi)
+      if (nQ.length == nT.length) {
+        for (int i = 0; i < nQ.length - 1; i++) {
+          if (nQ[i] != nT[i]) {
+            final swapped = nQ.substring(0, i) + nQ[i + 1] + nQ[i] + nQ.substring(i + 2);
+            if (swapped == nT) return true;
+            break;
+          }
+        }
+      }
       final d = _levenshtein(nQ, nT);
       if (d == 1 || (d == 2 && minLen >= 6)) return true;
     }
@@ -1509,8 +1519,8 @@ class AiChatParserService {
     final bool queryHasBeres = qTokens.contains('beres') || qTokens.contains('beras') || qTokens.contains('brs');
     final bool queryHasMerah = qTokens.contains('merah');
     final bool queryHasCoklat = qTokens.contains('coklat') || qTokens.contains('cklt');
-    final bool queryHasSapi = qTokens.contains('sapi') || qTokens.contains('sp');
-    final bool queryHasAyam = qTokens.contains('ayam') || qTokens.contains('ay');
+    final bool queryHasSapi = qTokens.any((t) => const {'sapi', 'sp', 'spai', 'saip', 'sapii'}.contains(t));
+    final bool queryHasAyam = qTokens.any((t) => const {'ayam', 'ay', 'aym', 'aaym', 'ayma', 'ayamm', 'yaam'}.contains(t));
     final bool queryHas13 = qTokens.contains('13') || qTokens.contains('13s');
     final bool queryHas24 = qTokens.contains('24') || qTokens.contains('24s');
     final bool queryHas7 = qTokens.contains('7') || qTokens.contains('7s');
@@ -1870,8 +1880,8 @@ class AiChatParserService {
     final bool queryHasBeres = qWords.contains('beres') || qWords.contains('beras') || qWords.contains('brs');
     final bool queryHasMerah = qWords.contains('merah');
     final bool queryHasCoklat = qWords.contains('coklat') || qWords.contains('cklt');
-    final bool queryHasSapi = qWords.contains('sapi') || qWords.contains('sp');
-    final bool queryHasAyam = qWords.contains('ayam') || qWords.contains('ay');
+    final bool queryHasSapi = qWords.any((t) => const {'sapi', 'sp', 'spai', 'saip', 'sapii'}.contains(t));
+    final bool queryHasAyam = qWords.any((t) => const {'ayam', 'ay', 'aym', 'aaym', 'ayma', 'ayamm', 'yaam'}.contains(t));
     final bool queryHas13 = qWords.contains('13') || qWords.contains('13s');
     final bool queryHas24 = qWords.contains('24') || qWords.contains('24s');
     final bool queryHas7 = qWords.contains('7') || qWords.contains('7s');

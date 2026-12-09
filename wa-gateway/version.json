@@ -1,8 +1,8 @@
 {
-  "gateway": "3.3.383",
+  "gateway": "3.3.384",
   "files": {
     "server.js": "3.3.383",
-    "autonomous-po-processor.js": "3.3.383",
+    "autonomous-po-processor.js": "3.3.384",
     "wavis-interactive-engine.js": "3.3.380",
     "wavis-pdf-generator.js": "3.3.362",
     "firebase-adapter.js": "3.3.379",
@@ -14,5 +14,5 @@
     "update.bat": "3.3.370"
   },
   "updatedAt": "2026-12-08",
-  "changelog": "v3.3.383: Pisah otomatis PO beruntun beda toko di buffer, fix notif Multi-PO, cegah balasan dobel, & dukung akronim pelanggan (MMM PKL)."
+  "changelog": "v3.3.384: Deteksi typo protein umum (aaym/aym/ayma -> ayam, spai/saip -> sapi) agar tidak salah varian."
 }

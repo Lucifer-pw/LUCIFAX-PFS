@@ -46,6 +46,16 @@ function isFuzzyWordMatch(qWord, targetWord) {
   if (nQ === nT) return true;
   const minLen = Math.min(nQ.length, nT.length);
   if (minLen >= 4) {
+    // Damerau-Levenshtein 1-transposition check (e.g. aaym <-> ayam, saip <-> sapi)
+    if (nQ.length === nT.length) {
+      for (let i = 0; i < nQ.length - 1; i++) {
+        if (nQ[i] !== nT[i]) {
+          const swapped = nQ.slice(0, i) + nQ[i + 1] + nQ[i] + nQ.slice(i + 2);
+          if (swapped === nT) return true;
+          break;
+        }
+      }
+    }
     const d = levenshteinDistance(nQ, nT);
     if (d === 1 || (d === 2 && minLen >= 6)) return true;
   }
@@ -486,8 +496,8 @@ class AutonomousPoProcessor {
     const queryHasBeres = qTokens.includes('beres') || qTokens.includes('beras') || qTokens.includes('brs');
     const queryHasMerah = qTokens.includes('merah');
     const queryHasCoklat = qTokens.includes('coklat') || qTokens.includes('cklt');
-    const queryHasSapi = qTokens.includes('sapi') || qTokens.includes('sp');
-    const queryHasAyam = qTokens.includes('ayam') || qTokens.includes('ay');
+    const queryHasSapi = qTokens.some(t => ['sapi', 'sp', 'spai', 'saip', 'sapii'].includes(t));
+    const queryHasAyam = qTokens.some(t => ['ayam', 'ay', 'aym', 'aaym', 'ayma', 'ayamm', 'yaam'].includes(t));
     const queryHasRoll = qTokens.includes('roll') || qTokens.includes('rol');
     const queryHasLoyang = qTokens.includes('loyang') || qTokens.includes('lyg');
     const queryHasPolos = qTokens.includes('polos');
