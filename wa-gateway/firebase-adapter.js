@@ -220,28 +220,57 @@ class FirebaseAdapter {
       try {
         const serverTs = this.admin.firestore.FieldValue.serverTimestamp();
         const adminPayload = { ...payload, lastHeartbeat: serverTs };
+        let preemptedBy = null;
         if (status === 'CONNECTED') {
-          await this.db.collection('wa_bot_session').doc('gateway').set(adminPayload, { merge: true });
-          await this.db.collection('wa_bot_session').doc('gateway_master').set(adminPayload, { merge: true });
-          await this.db.collection('wa_gateway_session').doc('gateway').set(adminPayload, { merge: true });
+          const masterSnap = await this.db.collection('wa_bot_session').doc('gateway_master').get();
+          const masterData = masterSnap.exists ? masterSnap.data() : null;
+          const activeId = masterData && (masterData.activeInstanceId || masterData.instanceId);
+          if (activeId && activeId !== instanceId) {
+            preemptedBy = {
+              activeInstanceId: activeId,
+              activeDeviceName: masterData.activeDeviceName || masterData.deviceName || 'Perangkat Lain',
+              claimedAt: masterData.claimedAt || masterData.lastConnectedAt || masterData.updatedAt,
+              lastHeartbeat: masterData.lastHeartbeat || masterData.updatedAt
+            };
+          } else {
+            await this.db.collection('wa_bot_session').doc('gateway').set(adminPayload, { merge: true });
+            await this.db.collection('wa_bot_session').doc('gateway_master').set(adminPayload, { merge: true });
+            await this.db.collection('wa_gateway_session').doc('gateway').set(adminPayload, { merge: true });
+          }
         }
         // Always record node in cluster list
         await this.db.collection('wa_gateway_nodes').doc(instanceId).set({
           ...adminPayload,
           updatedAt: serverTs
         }, { merge: true });
+        return preemptedBy ? { preemptedBy } : null;
       } catch (_) {}
     } else if (this.mode === 'client') {
       try {
-        const { doc, setDoc, serverTimestamp } = this.clientSdk;
+        const { doc, getDoc, setDoc, serverTimestamp } = this.clientSdk;
         const cPayload = { ...payload, lastHeartbeat: serverTimestamp(), updatedAt: serverTimestamp() };
+        let preemptedBy = null;
         if (status === 'CONNECTED') {
-          await setDoc(doc(this.clientDb, 'wa_bot_session', 'gateway'), cPayload, { merge: true });
-          await setDoc(doc(this.clientDb, 'wa_bot_session', 'gateway_master'), cPayload, { merge: true });
+          const masterSnap = await getDoc(doc(this.clientDb, 'wa_bot_session', 'gateway_master'));
+          const masterData = masterSnap.exists() ? masterSnap.data() : null;
+          const activeId = masterData && (masterData.activeInstanceId || masterData.instanceId);
+          if (activeId && activeId !== instanceId) {
+            preemptedBy = {
+              activeInstanceId: activeId,
+              activeDeviceName: masterData.activeDeviceName || masterData.deviceName || 'Perangkat Lain',
+              claimedAt: masterData.claimedAt || masterData.lastConnectedAt || masterData.updatedAt,
+              lastHeartbeat: masterData.lastHeartbeat || masterData.updatedAt
+            };
+          } else {
+            await setDoc(doc(this.clientDb, 'wa_bot_session', 'gateway'), cPayload, { merge: true });
+            await setDoc(doc(this.clientDb, 'wa_bot_session', 'gateway_master'), cPayload, { merge: true });
+          }
         }
         await setDoc(doc(this.clientDb, 'wa_gateway_nodes', instanceId), cPayload, { merge: true });
+        return preemptedBy ? { preemptedBy } : null;
       } catch (_) {}
     }
+    return null;
   }
 
   listenToMaster(currentInstanceId, onPreempted) {
@@ -258,16 +287,43 @@ class FirebaseAdapter {
       }
     };
 
-    if (this.mode === 'admin') {
-      this.db.collection('wa_bot_session').doc('gateway_master').onSnapshot(doc => {
-        if (doc && doc.exists) checkDoc(doc.data());
-      });
-    } else if (this.mode === 'client') {
-      const { doc, onSnapshot } = this.clientSdk;
-      onSnapshot(doc(this.clientDb, 'wa_bot_session', 'gateway_master'), snap => {
-        if (snap && snap.exists()) checkDoc(snap.data());
-      });
-    }
+    const attach = () => {
+      if (this.mode === 'admin') {
+        try {
+          this.db.collection('wa_bot_session').doc('gateway_master').onSnapshot(
+            doc => {
+              if (doc && doc.exists) checkDoc(doc.data());
+            },
+            err => {
+              console.warn('[FIREBASE MASTER LISTENER WARN]', err.message, '- menyambung ulang dalam 5 detik...');
+              setTimeout(attach, 5000);
+            }
+          );
+        } catch (e) {
+          console.warn('[FIREBASE MASTER LISTENER ERR]', e.message);
+          setTimeout(attach, 5000);
+        }
+      } else if (this.mode === 'client') {
+        try {
+          const { doc, onSnapshot } = this.clientSdk;
+          onSnapshot(
+            doc(this.clientDb, 'wa_bot_session', 'gateway_master'),
+            snap => {
+              if (snap && snap.exists()) checkDoc(snap.data());
+            },
+            err => {
+              console.warn('[FIREBASE MASTER LISTENER WARN]', err.message, '- menyambung ulang dalam 5 detik...');
+              setTimeout(attach, 5000);
+            }
+          );
+        } catch (e) {
+          console.warn('[FIREBASE MASTER LISTENER ERR]', e.message);
+          setTimeout(attach, 5000);
+        }
+      }
+    };
+
+    attach();
   }
 
   listenToOcrRequests(processor) {

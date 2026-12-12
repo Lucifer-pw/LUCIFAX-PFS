@@ -295,13 +295,16 @@ setInterval(async () => {
   try {
     const curStatus = isStandby ? 'STANDBY' : gatewayStatus;
     const curDetails = getDeviceDetails();
-    await firebaseAdapter.sendHeartbeat(
+    const hbRes = await firebaseAdapter.sendHeartbeat(
       INSTANCE_ID,
       curDetails.fullModelName || DEVICE_NAME,
       process.platform,
       curDetails,
       curStatus
     );
+    if (hbRes && hbRes.preemptedBy && typeof handleMasterSnapshot === 'function') {
+      await handleMasterSnapshot(hbRes.preemptedBy);
+    }
   } catch (_) {}
 }, 50000);
 
@@ -2613,7 +2616,7 @@ let lastObservedServerClaimMs = 0;
 let isInitialMasterSnapshot = true;
 let hasBeenConfirmedMaster = false;
 
-firebaseAdapter.listenToMaster(INSTANCE_ID, async (masterData) => {
+async function handleMasterSnapshot(masterData) {
   if (!masterData || !masterData.activeInstanceId) return;
 
   const claimedTimeMs = masterData.claimedAt?.toDate?.()?.getTime() || 
@@ -2667,7 +2670,9 @@ firebaseAdapter.listenToMaster(INSTANCE_ID, async (masterData) => {
       standbyDevice: DEVICE_NAME
     });
   }
-});
+}
+
+firebaseAdapter.listenToMaster(INSTANCE_ID, handleMasterSnapshot);
 
 // Listen to commands from Flutter via Firestore
 let restartDebounceTimer = null;
