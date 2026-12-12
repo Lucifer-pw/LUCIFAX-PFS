@@ -11,10 +11,18 @@ console.error = function (...args) {
     combined.includes('No matching sessions found for message') ||
     combined.includes('Over 2000 messages into the future') ||
     combined.includes('messages into the future') ||
+    combined.includes('MessageCounterError') ||
     combined.includes('Session error:SessionError') ||
     combined.includes('SessionError')
   ) {
-    if (combined.includes('messages into the future') || combined.includes('Over 2000')) {
+    if (
+      combined.includes('messages into the future') ||
+      combined.includes('Over 2000') ||
+      combined.includes('Bad MAC') ||
+      combined.includes('Failed to decrypt message with any known session') ||
+      combined.includes('MessageCounterError') ||
+      combined.includes('No matching sessions found')
+    ) {
       if (typeof cleanupCorruptedSessions === 'function') {
         cleanupCorruptedSessions();
       }

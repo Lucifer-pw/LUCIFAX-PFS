@@ -1,7 +1,7 @@
 {
-  "gateway": "3.3.385",
+  "gateway": "3.3.386",
   "files": {
-    "server.js": "3.3.385",
+    "server.js": "3.3.386",
     "autonomous-po-processor.js": "3.3.384",
     "wavis-interactive-engine.js": "3.3.380",
     "wavis-pdf-generator.js": "3.3.362",
@@ -14,5 +14,5 @@
     "update.bat": "3.3.370"
   },
   "updatedAt": "2026-12-12",
-  "changelog": "v3.3.385: Auto-reconnect listenToMaster & pengecekan master saat heartbeat agar AUTO-YIELD STANDBY tetap jalan meski jaringan sempat putus."
+  "changelog": "v3.3.386: Auto-heal otomatis file session-*.json yang rusak akibat Bad MAC / MessageCounterError tanpa perlu scan QR ulang."
 }
