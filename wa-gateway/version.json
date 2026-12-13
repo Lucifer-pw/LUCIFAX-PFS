@@ -1,8 +1,8 @@
 {
-  "gateway": "3.3.386",
+  "gateway": "3.3.387",
   "files": {
-    "server.js": "3.3.386",
-    "autonomous-po-processor.js": "3.3.384",
+    "server.js": "3.3.387",
+    "autonomous-po-processor.js": "3.3.387",
     "wavis-interactive-engine.js": "3.3.380",
     "wavis-pdf-generator.js": "3.3.362",
     "firebase-adapter.js": "3.3.385",
@@ -13,6 +13,6 @@
     "update.sh": "3.3.359",
     "update.bat": "3.3.370"
   },
-  "updatedAt": "2026-12-12",
-  "changelog": "v3.3.386: Auto-heal otomatis file session-*.json yang rusak akibat Bad MAC / MessageCounterError tanpa perlu scan QR ulang."
+  "updatedAt": "2026-12-14",
+  "changelog": "v3.3.387: Tutup kebocoran role getContactRole (fail-safe GENERAL) & dukung Category Header (Beres :) tanpa item qty=1."
 }

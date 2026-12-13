@@ -807,6 +807,9 @@ class AutonomousPoProcessor {
     }
 
     const items = [];
+    let activeCategoryPrefix = '';
+    const categoryHeaderRegex = /^(?:(?:fiva|fv)\s+)?(beres|beras|brs|sosis|kornet|rolade|rollade|nugget|baso|bakso|bratwurst|bratwust|cocktail)\s*:?\s*$/i;
+    const otherCategoryRegex = /\b(beres|beras|brs|sosis|kornet|rolade|rollade|nugget|baso|bakso|bratwurst|bratwust|cocktail|tempura|siomay|otak|scallop|miniku|kaki\s*naga|burger|patty|dimsum)\b/i;
     for (const line of lines) {
       const lower = line.toLowerCase();
       // Skip instruksi / sapaan / header toko / nomor surat / footer OCR
@@ -837,7 +840,28 @@ class AutonomousPoProcessor {
       if (customer.aliasName && lower.includes(customer.aliasName.toLowerCase())) continue;
       if (customer.customerName && lower.includes(customer.customerName.toLowerCase())) continue;
 
-      const item = await this.resolveProductWithHistory(line, customerHistory, customer);
+      // Deteksi judul kategori tanpa kuantiti (misal "Beres :", "Sosis :")
+      if (!/\d/.test(line)) {
+        const catMatch = line.trim().match(categoryHeaderRegex);
+        if (catMatch) {
+          activeCategoryPrefix = catMatch[1] || '';
+          continue;
+        }
+        if (line.trim().endsWith(':')) {
+          continue;
+        }
+      }
+
+      let effectiveLine = line;
+      if (activeCategoryPrefix) {
+        if (otherCategoryRegex.test(lower) && !lower.includes(activeCategoryPrefix.toLowerCase())) {
+          activeCategoryPrefix = '';
+        } else if (!lower.includes(activeCategoryPrefix.toLowerCase())) {
+          effectiveLine = `${activeCategoryPrefix} ${line.trim()}`;
+        }
+      }
+
+      const item = await this.resolveProductWithHistory(effectiveLine, customerHistory, customer);
       if (item) {
         items.push(item);
       }

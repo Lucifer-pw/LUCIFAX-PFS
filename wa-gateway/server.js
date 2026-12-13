@@ -337,7 +337,7 @@ let officeNumbers = new Set(); // Set of numbers with OFFICE role (Tim Internal 
 let generalNumbers = new Set(); // Set of numbers with GENERAL role (Orang Luar / Umum)
 
 function getContactRole(senderPhone, rawJidDigits) {
-  if (!senderPhone && !rawJidDigits) return 'OFFICE';
+  if (!senderPhone && !rawJidDigits) return 'GENERAL';
   const p = cleanPhone(senderPhone);
   if (p) {
     // 1. PRIORITAS KANTOR: Tim Internal PT PFS dicek pertama kali
@@ -363,7 +363,8 @@ function getContactRole(senderPhone, rawJidDigits) {
       }
     }
   }
-  return 'OFFICE';
+  // Fail-safe: jika tidak teridentifikasi sebagai OFFICE, WAJIB diperlakukan sebagai GENERAL (bukan Admin)
+  return 'GENERAL';
 }
 
 function isInteractiveAllowed(senderPhone, rawJidDigits) {
@@ -722,6 +723,8 @@ async function flushMessageBuffer(bufferKey) {
         }, 1500);
         return;
       }
+      // Fail-safe: blokir seluruh intent lain untuk non-OFFICE
+      return;
     }
 
     if (interactiveIntent === 'QUERY_RECEIVABLES') {

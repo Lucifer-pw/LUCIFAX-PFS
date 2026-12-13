@@ -97,6 +97,15 @@ class AiChatParserService {
       // Extract Product Items and Chat Instructions/Notes from lines
       final draftItems = <ChatOrderItemDraft>[];
       final chatInstructionNotes = <String>[];
+      String activeCategoryPrefix = '';
+      final categoryHeaderRegex = RegExp(
+        r'^(?:(?:fiva|fv)\s+)?(beres|beras|brs|sosis|kornet|rolade|rollade|nugget|baso|bakso|bratwurst|bratwust|cocktail)\s*:?\s*$',
+        caseSensitive: false,
+      );
+      final otherCategoryRegex = RegExp(
+        r'\b(beres|beras|brs|sosis|kornet|rolade|rollade|nugget|baso|bakso|bratwurst|bratwust|cocktail|tempura|siomay|otak|scallop|miniku|kaki\s*naga|burger|patty|dimsum)\b',
+        caseSensitive: false,
+      );
 
       for (int i = 0; i < lines.length; i++) {
         final line = lines[i];
@@ -118,8 +127,32 @@ class AiChatParserService {
         // Skip non-item lines (greetings, timestamps)
         if (_isIgnoredLine(line)) continue;
 
+        // Deteksi judul kategori tanpa kuantiti (misal "Beres :", "Sosis :")
+        // Jangan pernah dijadikan item qty=1; wariskan nama kategorinya ke baris varian di bawahnya!
+        final trimmedLine = line.trim();
+        if (!RegExp(r'\d').hasMatch(trimmedLine)) {
+          final catMatch = categoryHeaderRegex.firstMatch(trimmedLine);
+          if (catMatch != null) {
+            activeCategoryPrefix = catMatch.group(1) ?? '';
+            continue;
+          }
+          if (trimmedLine.endsWith(':')) {
+            continue;
+          }
+        }
+
+        String effectiveLine = line;
+        if (activeCategoryPrefix.isNotEmpty) {
+          final lowerLine = trimmedLine.toLowerCase();
+          if (otherCategoryRegex.hasMatch(lowerLine) && !lowerLine.contains(activeCategoryPrefix.toLowerCase())) {
+            activeCategoryPrefix = '';
+          } else if (!lowerLine.contains(activeCategoryPrefix.toLowerCase())) {
+            effectiveLine = '$activeCategoryPrefix $trimmedLine';
+          }
+        }
+
         final itemDraft = await _parseItemLine(
-          rawLine: line,
+          rawLine: effectiveLine,
           products: products,
           productRules: productRules,
           unitRules: unitRules,
