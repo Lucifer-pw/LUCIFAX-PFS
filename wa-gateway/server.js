@@ -110,9 +110,9 @@ function requireLocalApiToken(req, res, next) {
 // Membersihkan file session-*.json yang macet tanpa menghapus creds.json (tidak perlu scan QR ulang)
 let _isCleaningCorruptedSessions = false;
 let _lastSessionCleanupTime = 0;
-function cleanupCorruptedSessions() {
+function cleanupCorruptedSessions(force = false, reason = 'AUTO-HEAL') {
   const now = Date.now();
-  if (_isCleaningCorruptedSessions || (now - _lastSessionCleanupTime < 30000)) return;
+  if (_isCleaningCorruptedSessions || (!force && (now - _lastSessionCleanupTime < 30000))) return;
   _isCleaningCorruptedSessions = true;
   _lastSessionCleanupTime = now;
   try {
@@ -128,7 +128,7 @@ function cleanupCorruptedSessions() {
         }
       }
       if (cleaned > 0) {
-        console.log(`[L-W.A.V.I.S AUTO-HEAL] Berhasil mereset ${cleaned} file session Signal yang desinkron (Over 2000 messages). Sesi login WhatsApp tetap aktif & akan handshake ulang otomatis.`);
+        console.log(`[L-W.A.V.I.S ${reason}] Berhasil mereset ${cleaned} file session-*.json lama (creds.json tetap aman, tidak perlu scan QR ulang).`);
       }
     }
   } catch (err) {
@@ -2587,6 +2587,7 @@ async function activateGatewayThisDevice(reason = 'MANUAL') {
 
   cleanupSocket();
   isConnecting = false;
+  cleanupCorruptedSessions(true, 'TAKE-OVER CLEAN');
 
   // Refresh cache pesan terbaru dari Firestore saat takeover untuk cegah dobel proses
   if (firebaseAdapter && typeof firebaseAdapter.loadRecentMessageIds === 'function') {
@@ -2892,6 +2893,7 @@ app.get('/api/qr', requireLocalApiToken, (req, res) => {
 app.post('/api/restart', requireLocalApiToken, (req, res) => {
   cleanupSocket();
   isConnecting = false;
+  cleanupCorruptedSessions(true, 'TAKE-OVER CLEAN');
 
   // Refresh cache pesan terbaru dari Firestore saat takeover untuk cegah dobel proses
   if (firebaseAdapter && typeof firebaseAdapter.loadRecentMessageIds === 'function') {
@@ -3061,6 +3063,7 @@ app.listen(PORT, HOST, () => {
   console.log(`[WA GATEWAY SERVER] 🚀 v${GATEWAY_VERSION} | Berjalan di http://${HOST}:${PORT}`);
   console.log(`[SECURITY] 🔒 API lokal terkunci di ${HOST}:${PORT} (Token sesi acak + CORS ketat aktif)`);
   printAllVersions();
+  cleanupCorruptedSessions(true, 'STARTUP CLEAN');
   startBaileys();
   // Auto-update checker: cek setiap 15 menit apakah ada versi baru di GitHub
   setTimeout(checkForUpdates, 10000);
