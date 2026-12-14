@@ -881,17 +881,6 @@ async function resolveWhitelistLids() {
         // Individual phone lookup failure ignored
       }
     }
-    if (typeof currentSock.assertSessions === 'function') {
-      const jidsToAssert = [];
-      for (const phone of phones) {
-        jidsToAssert.push(`${phone}@s.whatsapp.net`);
-      }
-      if (jidsToAssert.length > 0) {
-        try {
-          await currentSock.assertSessions(jidsToAssert, false);
-        } catch (_) {}
-      }
-    }
   } catch (err) {
     console.error('[LID RESOLVE ERROR]', err?.message || err);
   }
@@ -1204,7 +1193,7 @@ async function startBaileys() {
     const sock = makeWASocket({
       version,
       auth: state,
-      logger: pino({ level: 'error' }),
+      logger: pino({ level: 'silent' }),
       browser: ['Lucifax-PFS AI Scanner', 'Chrome', '1.0.0'],
       connectTimeoutMs: 60000,
       defaultQueryTimeoutMs: 0,
@@ -2553,19 +2542,8 @@ async function startBaileys() {
     });
 
     // 2. Tangkap pesan masuk real-time
-    if (sock.ws && typeof sock.ws.on === 'function') {
-      sock.ws.on('CB:message', (node) => {
-        const from = node?.attrs?.from || '?';
-        const id = node?.attrs?.id || '?';
-        console.log(`[RAW WS CB:message] from=${from} id=${id}`);
-      });
-    }
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
       if (!Array.isArray(messages)) return;
-      if (messages.length > 0) {
-        const first = messages[0];
-        console.log(`[RAW UPSERT] type=${type} count=${messages.length} jid=${first?.key?.remoteJid || '?'} fromMe=${!!first?.key?.fromMe} hasMsg=${!!first?.message}`);
-      }
       const isAppend = (type === 'append');
       for (const m of messages) {
         if (!m?.message && m?.key && !m.key.fromMe) {
