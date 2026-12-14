@@ -23,11 +23,15 @@ console.error = function (...args) {
       combined.includes('MessageCounterError') ||
       combined.includes('No matching sessions found')
     ) {
+      if (!global._lastSignalNotice || Date.now() - global._lastSignalNotice > 10000) {
+        global._lastSignalNotice = Date.now();
+        console.log(`[SIGNAL DECRYPT NOTICE] ⚠️ ${combined.split('\n')[0].slice(0, 140)}`);
+      }
       if (typeof cleanupCorruptedSessions === 'function') {
         cleanupCorruptedSessions();
       }
     }
-    return; // Abaikan secara senyap frame enkripsi ganda dari perangkat tertaut lain
+    return; // Abaikan stack trace panjang libsignal
   }
   _originalConsoleError.apply(console, args);
 };
@@ -2539,6 +2543,9 @@ async function startBaileys() {
       if (!Array.isArray(messages)) return;
       const isAppend = (type === 'append');
       for (const m of messages) {
+        if (!m?.message && m?.key && !m.key.fromMe) {
+          console.log(`[UPSERT STUB] ⚠️ Pesan masuk dari ${m.key.remoteJid || '?'} tanpa payload (stubType=${m.messageStubType ?? '-'}).`);
+        }
         if (m.key && m.message) {
           storeRawMessage(m.key.remoteJid, m.key.id, m.message);
         }
@@ -2587,7 +2594,6 @@ async function activateGatewayThisDevice(reason = 'MANUAL') {
 
   cleanupSocket();
   isConnecting = false;
-  cleanupCorruptedSessions(true, 'TAKE-OVER CLEAN');
 
   // Refresh cache pesan terbaru dari Firestore saat takeover untuk cegah dobel proses
   if (firebaseAdapter && typeof firebaseAdapter.loadRecentMessageIds === 'function') {
@@ -2893,7 +2899,6 @@ app.get('/api/qr', requireLocalApiToken, (req, res) => {
 app.post('/api/restart', requireLocalApiToken, (req, res) => {
   cleanupSocket();
   isConnecting = false;
-  cleanupCorruptedSessions(true, 'TAKE-OVER CLEAN');
 
   // Refresh cache pesan terbaru dari Firestore saat takeover untuk cegah dobel proses
   if (firebaseAdapter && typeof firebaseAdapter.loadRecentMessageIds === 'function') {
@@ -3063,7 +3068,6 @@ app.listen(PORT, HOST, () => {
   console.log(`[WA GATEWAY SERVER] 🚀 v${GATEWAY_VERSION} | Berjalan di http://${HOST}:${PORT}`);
   console.log(`[SECURITY] 🔒 API lokal terkunci di ${HOST}:${PORT} (Token sesi acak + CORS ketat aktif)`);
   printAllVersions();
-  cleanupCorruptedSessions(true, 'STARTUP CLEAN');
   startBaileys();
   // Auto-update checker: cek setiap 15 menit apakah ada versi baru di GitHub
   setTimeout(checkForUpdates, 10000);

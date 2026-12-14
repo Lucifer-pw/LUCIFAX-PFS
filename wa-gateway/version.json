@@ -1,7 +1,7 @@
 {
-  "gateway": "3.3.388",
+  "gateway": "3.3.389",
   "files": {
-    "server.js": "3.3.388",
+    "server.js": "3.3.389",
     "autonomous-po-processor.js": "3.3.387",
     "wavis-interactive-engine.js": "3.3.380",
     "wavis-pdf-generator.js": "3.3.362",
@@ -14,5 +14,5 @@
     "update.bat": "3.3.370"
   },
   "updatedAt": "2026-12-14",
-  "changelog": "v3.3.388: Auto-clean session-*.json basi saat TAKE-OVER dan startup antar perangkat (Asus <-> Lenovo) agar bebas Bad MAC tanpa scan QR ulang."
+  "changelog": "v3.3.389: Hapus wipe session-*.json paksa saat startup/take-over (mencegah No matching sessions found) + tambah log diagnostik Signal/stub."
 }
