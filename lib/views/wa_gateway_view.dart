@@ -99,6 +99,7 @@ class _WaGatewayViewState extends State<WaGatewayView> {
   final FirebaseService _firebaseService = FirebaseService();
   final TextEditingController _searchController = TextEditingController();
   String _selectedStatusFilter = 'all'; // 'all', 'pending', 'processed', 'dismissed'
+  String? _selectedContactPhone; // null = Semua Kontak Whitelist
   final Set<String> _processingChatIds = {};
   bool _isProcessingBatch = false;
 
@@ -2761,12 +2762,34 @@ Kirim besok pagi ya pak bc''';
               ],
             ),
           ),
+          if (settings.whitelistContacts.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _buildContactFilterChip(null, 'Semua Kontak'),
+                  ...settings.whitelistContacts.map((c) {
+                    final phone = (c['phone'] ?? '').trim();
+                    final name = (c['name'] ?? '').trim();
+                    final label = name.isNotEmpty ? name : '+$phone';
+                    return Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: _buildContactFilterChip(phone, label, role: c['role']),
+                    );
+                  }),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 14),
 
           // List of incoming chats
           Expanded(
             child: StreamBuilder<List<IncomingPoChat>>(
-              stream: _firebaseService.streamIncomingPoChats(),
+              stream: (_selectedContactPhone != null && _selectedContactPhone!.isNotEmpty)
+                  ? _firebaseService.streamIncomingPoChatsByPhone(_selectedContactPhone!)
+                  : _firebaseService.streamIncomingPoChats(),
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Center(child: CircularProgressIndicator(color: Color(0xFF38BDF8)));
@@ -3746,6 +3769,51 @@ Kirim besok pagi ya pak bc''';
             fontSize: 12,
             fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildContactFilterChip(String? phone, String label, {String? role}) {
+    final isSelected = (_selectedContactPhone ?? '') == (phone ?? '');
+    final isOffice = (role ?? '').toUpperCase() == 'OFFICE';
+    final Color activeBg = phone == null
+        ? const Color(0xFF0F766E)
+        : (isOffice ? const Color(0xFF6D28D9) : const Color(0xFF0369A1));
+    final Color activeBorder = phone == null
+        ? const Color(0xFF2DD4BF)
+        : (isOffice ? const Color(0xFFA78BFA) : const Color(0xFF38BDF8));
+
+    return InkWell(
+      onTap: () => setState(() => _selectedContactPhone = (phone == null || phone.isEmpty) ? null : phone),
+      borderRadius: BorderRadius.circular(20),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+        decoration: BoxDecoration(
+          color: isSelected ? activeBg : const Color(0xFF0F172A),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: isSelected ? activeBorder : const Color(0xFF334155)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              phone == null
+                  ? Icons.groups_rounded
+                  : (isOffice ? Icons.business_rounded : Icons.person_outline_rounded),
+              color: isSelected ? Colors.white : const Color(0xFF94A3B8),
+              size: 13,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                color: isSelected ? Colors.white : const Color(0xFFCBD5E1),
+                fontSize: 11.5,
+                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+              ),
+            ),
+          ],
         ),
       ),
     );

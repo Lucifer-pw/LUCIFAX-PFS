@@ -4059,6 +4059,31 @@ class FirebaseService {
         .map((snap) => snap.docs.map((d) => IncomingPoChat.fromMap(d.data(), d.id)).toList());
   }
 
+  /// Stream incoming WhatsApp chats for a specific whitelisted sender phone
+  Stream<List<IncomingPoChat>> streamIncomingPoChatsByPhone(String senderPhone, {int limit = 50}) {
+    final digits = senderPhone.replaceAll(RegExp(r'\D'), '');
+    if (digits.isEmpty) return streamIncomingPoChats(limit: limit);
+
+    final variants = <String>{digits};
+    if (digits.startsWith('62') && digits.length > 2) {
+      variants.add('0${digits.substring(2)}');
+      variants.add('+$digits');
+    } else if (digits.startsWith('0') && digits.length > 1) {
+      variants.add('62${digits.substring(1)}');
+      variants.add('+62${digits.substring(1)}');
+    }
+
+    return _db
+        .collection('incoming_po_chats')
+        .where('senderPhone', whereIn: variants.take(10).toList())
+        .snapshots()
+        .map((snap) {
+      final list = snap.docs.map((d) => IncomingPoChat.fromMap(d.data(), d.id)).toList();
+      list.sort((a, b) => b.receivedAt.compareTo(a.receivedAt));
+      return list.length > limit ? list.sublist(0, limit) : list;
+    });
+  }
+
   /// Update status of incoming chat ('pending', 'processed', 'dismissed')
   Future<void> updateIncomingPoChatStatus(String id, String status) async {
     await _db.collection('incoming_po_chats').doc(id).update({
