@@ -290,6 +290,9 @@ process.on('unhandledRejection', (reason) => {
     return;
   }
   console.error('[GATEWAY UNHANDLED REJECTION]', msg);
+  if (reason?.stack) {
+    console.error('[REJECTION STACK]', reason.stack.split('\n').slice(0, 5).join('\n'));
+  }
 });
 
 // Singleton State Management
@@ -2550,6 +2553,13 @@ async function startBaileys() {
     });
 
     // 2. Tangkap pesan masuk real-time
+    if (sock.ws && typeof sock.ws.on === 'function') {
+      sock.ws.on('CB:message', (node) => {
+        const from = node?.attrs?.from || '?';
+        const id = node?.attrs?.id || '?';
+        console.log(`[RAW WS CB:message] from=${from} id=${id}`);
+      });
+    }
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
       if (!Array.isArray(messages)) return;
       if (messages.length > 0) {
