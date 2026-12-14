@@ -1,7 +1,7 @@
 {
-  "gateway": "3.3.389",
+  "gateway": "3.3.390",
   "files": {
-    "server.js": "3.3.389",
+    "server.js": "3.3.390",
     "autonomous-po-processor.js": "3.3.387",
     "wavis-interactive-engine.js": "3.3.380",
     "wavis-pdf-generator.js": "3.3.362",
@@ -14,5 +14,5 @@
     "update.bat": "3.3.370"
   },
   "updatedAt": "2026-12-14",
-  "changelog": "v3.3.389: Hapus wipe session-*.json paksa saat startup/take-over (mencegah No matching sessions found) + tambah log diagnostik Signal/stub."
+  "changelog": "v3.3.390: Tampilkan error dekripsi Baileys (pino level error) & jalankan assertSessions untuk memulihkan sesi Signal whitelist."
 }

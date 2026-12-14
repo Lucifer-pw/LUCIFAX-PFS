@@ -878,6 +878,19 @@ async function resolveWhitelistLids() {
         // Individual phone lookup failure ignored
       }
     }
+    if (typeof currentSock.assertSessions === 'function') {
+      const jidsToAssert = [];
+      for (const phone of phones) {
+        jidsToAssert.push(`${phone}@s.whatsapp.net`);
+        const lid = phoneToLidMap.get(phone);
+        if (lid) jidsToAssert.push(`${lid}@lid`);
+      }
+      if (jidsToAssert.length > 0) {
+        try {
+          await currentSock.assertSessions(jidsToAssert, false);
+        } catch (_) {}
+      }
+    }
   } catch (err) {
     console.error('[LID RESOLVE ERROR]', err?.message || err);
   }
@@ -1190,7 +1203,7 @@ async function startBaileys() {
     const sock = makeWASocket({
       version,
       auth: state,
-      logger: pino({ level: 'silent' }),
+      logger: pino({ level: 'error' }),
       browser: ['Lucifax-PFS AI Scanner', 'Chrome', '1.0.0'],
       connectTimeoutMs: 60000,
       defaultQueryTimeoutMs: 0,
