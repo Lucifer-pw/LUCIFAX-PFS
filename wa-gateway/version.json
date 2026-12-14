@@ -14,5 +14,5 @@
     "update.bat": "3.3.370"
   },
   "updatedAt": "2026-12-14",
-  "changelog": "v3.3.395: Hentikan penghapusan massal session-*.json saat Bad MAC/Failed to decrypt agar sesi @lid sehat tidak rusak."
+  "changelog": "v3.3.395: Matikan penghapusan massal session-*.json oleh AUTO-HEAL agar kontak @lid tidak rusak menjadi stubType=2 saat 1 pesan gagal dekripsi."
 }
