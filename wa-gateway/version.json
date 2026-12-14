@@ -1,7 +1,7 @@
 {
-  "gateway": "3.3.390",
+  "gateway": "3.3.391",
   "files": {
-    "server.js": "3.3.390",
+    "server.js": "3.3.391",
     "autonomous-po-processor.js": "3.3.387",
     "wavis-interactive-engine.js": "3.3.380",
     "wavis-pdf-generator.js": "3.3.362",
@@ -14,5 +14,5 @@
     "update.bat": "3.3.370"
   },
   "updatedAt": "2026-12-14",
-  "changelog": "v3.3.390: Tampilkan error dekripsi Baileys (pino level error) & jalankan assertSessions untuk memulihkan sesi Signal whitelist."
+  "changelog": "v3.3.391: Tambah log [RAW UPSERT] untuk melihat setiap event pesan masuk Baileys & hindari @lid pada assertSessions."
 }

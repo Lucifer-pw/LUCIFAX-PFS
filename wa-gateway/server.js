@@ -882,8 +882,6 @@ async function resolveWhitelistLids() {
       const jidsToAssert = [];
       for (const phone of phones) {
         jidsToAssert.push(`${phone}@s.whatsapp.net`);
-        const lid = phoneToLidMap.get(phone);
-        if (lid) jidsToAssert.push(`${lid}@lid`);
       }
       if (jidsToAssert.length > 0) {
         try {
@@ -2554,6 +2552,10 @@ async function startBaileys() {
     // 2. Tangkap pesan masuk real-time
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
       if (!Array.isArray(messages)) return;
+      if (messages.length > 0) {
+        const first = messages[0];
+        console.log(`[RAW UPSERT] type=${type} count=${messages.length} jid=${first?.key?.remoteJid || '?'} fromMe=${!!first?.key?.fromMe} hasMsg=${!!first?.message}`);
+      }
       const isAppend = (type === 'append');
       for (const m of messages) {
         if (!m?.message && m?.key && !m.key.fromMe) {
