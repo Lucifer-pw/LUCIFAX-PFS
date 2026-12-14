@@ -15,14 +15,7 @@ console.error = function (...args) {
     combined.includes('Session error:SessionError') ||
     combined.includes('SessionError')
   ) {
-    if (
-      combined.includes('messages into the future') ||
-      combined.includes('Over 2000') ||
-      combined.includes('Bad MAC') ||
-      combined.includes('Failed to decrypt message with any known session') ||
-      combined.includes('MessageCounterError') ||
-      combined.includes('No matching sessions found')
-    ) {
+    if (combined.includes('messages into the future') || combined.includes('Over 2000')) {
       if (!global._lastSignalNotice || Date.now() - global._lastSignalNotice > 10000) {
         global._lastSignalNotice = Date.now();
         console.log(`[SIGNAL DECRYPT NOTICE] ⚠️ ${combined.split('\n')[0].slice(0, 140)}`);
@@ -31,7 +24,7 @@ console.error = function (...args) {
         cleanupCorruptedSessions();
       }
     }
-    return; // Abaikan stack trace panjang libsignal
+    return; // Abaikan stack trace panjang libsignal (JANGAN hapus semua session-*.json untuk Bad MAC/Failed to decrypt biasa karena merusak sesi @lid!)
   }
   _originalConsoleError.apply(console, args);
 };
