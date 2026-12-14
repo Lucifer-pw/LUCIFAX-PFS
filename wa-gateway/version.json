@@ -1,9 +1,9 @@
 {
-  "gateway": "3.3.393",
+  "gateway": "3.3.394",
   "files": {
     "server.js": "3.3.393",
     "autonomous-po-processor.js": "3.3.387",
-    "wavis-interactive-engine.js": "3.3.380",
+    "wavis-interactive-engine.js": "3.3.394",
     "wavis-pdf-generator.js": "3.3.362",
     "firebase-adapter.js": "3.3.385",
     "notification-dispatcher.js": "3.3.272",
@@ -14,5 +14,5 @@
     "update.bat": "3.3.370"
   },
   "updatedAt": "2026-12-14",
-  "changelog": "v3.3.393: Bersihkan log diagnostik sementara & hapus assertSessions agar terminal bersih tanpa bad-request."
+  "changelog": "v3.3.394: Dukung perintah revisi PO pola 'hanya ... saja' / 'cuma ...' / 'sisakan ...' untuk menyisakan item terpilih dan menghapus sisanya."
 }

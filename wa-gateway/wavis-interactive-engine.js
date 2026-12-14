@@ -2339,6 +2339,47 @@ class WavisInteractiveEngine {
       }
       if (!cleanLine) continue;
 
+      // Deteksi perintah "hanya ... saja" / "cuma ..." / "sisakan ..." -> pertahankan item tersebut, hapus item lainnya
+      if (currentInvoiceItems.length > 0 && !/\b(?:jadi|menjadi|ganti|tukar|hapus|dihapus|buang|dibuang|cancel|coret|tambah|tambahkan)\b/i.test(cleanLine)) {
+        const keepOnlyMatch = cleanLine.match(/^(?:(?:revisi|ubah|tolong|mohon|minta)\s*[,:\-]?\s*)*(?:hanya|cuma|cm|sisakan|tinggal|tinggalkan|ambil|pakai)\s+(.+)$/i);
+        if (keepOnlyMatch) {
+          const keepParts = keepOnlyMatch[1]
+            .split(/\s*(?:;|\bdan\b|\bserta\b|,(?!\d))\s*/i)
+            .map(s => s.trim())
+            .filter(Boolean);
+          const keepIndices = new Set();
+          for (const kp of keepParts) {
+            const parsedKeep = this.parseSingleItemAndQty(kp);
+            const qText = (parsedKeep?.product || kp).trim();
+            const matchedIdx = this.matchItemFromList(qText, currentInvoiceItems);
+            if (matchedIdx !== -1) {
+              keepIndices.add(matchedIdx);
+              if (parsedKeep && parsedKeep.hasExplicitQty && parsedKeep.qty > 0) {
+                actions.push({
+                  action: 'QTY',
+                  targetIndex: matchedIdx,
+                  targetQuery: currentInvoiceItems[matchedIdx].productName || qText,
+                  qty: parsedKeep.qty,
+                  unit: parsedKeep.unit || 'karton'
+                });
+              }
+            }
+          }
+          if (keepIndices.size > 0) {
+            for (let i = 0; i < currentInvoiceItems.length; i++) {
+              if (!keepIndices.has(i)) {
+                actions.push({
+                  action: 'DELETE',
+                  targetIndex: i,
+                  targetQuery: currentInvoiceItems[i].productName || ''
+                });
+              }
+            }
+            continue;
+          }
+        }
+      }
+
       // Header blok baris (misal 'revisi tambahan', 'tambahan:', 'tambah:', 'hapus:', 'revisi qty:')
       if (/^(?:revisi\s+)?(?:tambahan|tambah|tambahkan|orderan\s+tambahan|order\s+tambahan)\s*[:]?$/i.test(cleanLine)) {
         currentBlockMode = 'ADD';
