@@ -682,34 +682,58 @@ class FirebaseAdapter {
 
   listenToSettings(onSettings) {
     if (this.mode === 'admin') {
-      this.db.collection('app_settings').doc('wa_auto_po_settings').onSnapshot(doc => {
-        if (doc && doc.exists) {
-          onSettings(doc.data());
-        }
-      }, err => {
-        console.warn('[FIREBASE ADMIN SETTINGS WARN]', err.message);
-      });
+      const attachPrimary = () => {
+        const unsub = this.db.collection('app_settings').doc('wa_auto_po_settings').onSnapshot(doc => {
+          if (doc && doc.exists) {
+            onSettings(doc.data());
+          }
+        }, err => {
+          console.warn('[FIREBASE ADMIN SETTINGS WARN]', err.message, '- menyambung ulang dalam 10 detik...');
+          try { unsub(); } catch (_) {}
+          setTimeout(attachPrimary, 10000);
+        });
+      };
+      attachPrimary();
+
       // Fallback listener ganda ke wa_bot_session/settings
-      this.db.collection('wa_bot_session').doc('settings').onSnapshot(doc => {
-        if (doc && doc.exists) {
-          onSettings(doc.data());
-        }
-      }, () => {});
+      const attachFallback = () => {
+        const unsub = this.db.collection('wa_bot_session').doc('settings').onSnapshot(doc => {
+          if (doc && doc.exists) {
+            onSettings(doc.data());
+          }
+        }, () => {
+          try { unsub(); } catch (_) {}
+          setTimeout(attachFallback, 10000);
+        });
+      };
+      attachFallback();
     } else if (this.mode === 'client') {
       const { doc, onSnapshot } = this.clientSdk;
-      onSnapshot(doc(this.clientDb, 'app_settings', 'wa_auto_po_settings'), snap => {
-        if (snap && snap.exists()) {
-          onSettings(snap.data());
-        }
-      }, err => {
-        console.warn('[FIREBASE CLIENT SETTINGS WARN]', err.message);
-      });
+      const attachPrimary = () => {
+        const unsub = onSnapshot(doc(this.clientDb, 'app_settings', 'wa_auto_po_settings'), snap => {
+          if (snap && snap.exists()) {
+            onSettings(snap.data());
+          }
+        }, err => {
+          console.warn('[FIREBASE CLIENT SETTINGS WARN]', err.message, '- menyambung ulang dalam 10 detik...');
+          try { unsub(); } catch (_) {}
+          setTimeout(attachPrimary, 10000);
+        });
+      };
+      attachPrimary();
+
       // Fallback listener ganda ke wa_bot_session/settings
-      onSnapshot(doc(this.clientDb, 'wa_bot_session', 'settings'), snap => {
-        if (snap && snap.exists()) {
-          onSettings(snap.data());
-        }
-      }, () => {});
+      const attachFallback = () => {
+        const unsub = onSnapshot(doc(this.clientDb, 'wa_bot_session', 'settings'), snap => {
+          if (snap && snap.exists()) {
+            onSettings(snap.data());
+          }
+        }, () => {
+          try { unsub(); } catch (_) {}
+          setTimeout(attachFallback, 10000);
+        });
+      };
+      attachFallback();
     }
   }
 
@@ -718,10 +742,39 @@ class FirebaseAdapter {
     if (typeof onNewIds !== 'function') return;
     try {
       if (this.mode === 'admin' && this.db) {
-        this.db.collection('incoming_po_chats')
-          .orderBy('receivedAt', 'desc')
-          .limit(30)
-          .onSnapshot(snap => {
+        const attach = () => {
+          const unsub = this.db.collection('incoming_po_chats')
+            .orderBy('receivedAt', 'desc')
+            .limit(30)
+            .onSnapshot(snap => {
+              if (!snap || snap.empty) return;
+              const ids = [];
+              snap.docChanges().forEach(change => {
+                if (change.type === 'added' || change.type === 'modified') {
+                  const d = change.doc.data();
+                  if (d.messageId) ids.push(d.messageId);
+                  if (Array.isArray(d.messageIds)) {
+                    d.messageIds.forEach(id => ids.push(id));
+                  }
+                }
+              });
+              if (ids.length > 0) onNewIds(ids);
+            }, err => {
+              console.warn('[FIREBASE RECENT MSG IDS WARN]', err.message, '- menyambung ulang dalam 10 detik...');
+              try { unsub(); } catch (_) {}
+              setTimeout(attach, 10000);
+            });
+        };
+        attach();
+      } else if (this.mode === 'client' && this.clientDb) {
+        const { collection, query, orderBy, limit, onSnapshot } = this.clientSdk;
+        const q = query(
+          collection(this.clientDb, 'incoming_po_chats'),
+          orderBy('receivedAt', 'desc'),
+          limit(30)
+        );
+        const attach = () => {
+          const unsub = onSnapshot(q, snap => {
             if (!snap || snap.empty) return;
             const ids = [];
             snap.docChanges().forEach(change => {
@@ -735,31 +788,12 @@ class FirebaseAdapter {
             });
             if (ids.length > 0) onNewIds(ids);
           }, err => {
-            console.warn('[FIREBASE RECENT MSG IDS WARN]', err.message);
+            console.warn('[FIREBASE CLIENT RECENT MSG IDS WARN]', err.message, '- menyambung ulang dalam 10 detik...');
+            try { unsub(); } catch (_) {}
+            setTimeout(attach, 10000);
           });
-      } else if (this.mode === 'client' && this.clientDb) {
-        const { collection, query, orderBy, limit, onSnapshot } = this.clientSdk;
-        const q = query(
-          collection(this.clientDb, 'incoming_po_chats'),
-          orderBy('receivedAt', 'desc'),
-          limit(30)
-        );
-        onSnapshot(q, snap => {
-          if (!snap || snap.empty) return;
-          const ids = [];
-          snap.docChanges().forEach(change => {
-            if (change.type === 'added' || change.type === 'modified') {
-              const d = change.doc.data();
-              if (d.messageId) ids.push(d.messageId);
-              if (Array.isArray(d.messageIds)) {
-                d.messageIds.forEach(id => ids.push(id));
-              }
-            }
-          });
-          if (ids.length > 0) onNewIds(ids);
-        }, err => {
-          console.warn('[FIREBASE CLIENT RECENT MSG IDS WARN]', err.message);
-        });
+        };
+        attach();
       }
     } catch (e) {
       console.warn('[FIREBASE LISTEN MSG IDS INIT ERROR]', e.message);

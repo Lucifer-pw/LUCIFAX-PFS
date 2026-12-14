@@ -1044,14 +1044,42 @@ function initProcessedPoListener() {
     let isInitialSnapshot = true;
     const initialIgnoredDocIds = new Set();
 
-    if (firebaseAdapter.mode === 'admin') {
-      db.collection('incoming_po_chats')
-        .where('status', '==', 'processed')
-        .onSnapshot(snapshot => {
+    const attach = () => {
+      if (firebaseAdapter.mode === 'admin') {
+        const unsub = db.collection('incoming_po_chats')
+          .where('status', '==', 'processed')
+          .onSnapshot(snapshot => {
+            if (isInitialSnapshot) {
+              snapshot.docs.forEach(d => initialIgnoredDocIds.add(d.id));
+              isInitialSnapshot = false;
+              console.log(`[PO CONFIRM LISTENER] 🚀 Inisialisasi listener aktif (${initialIgnoredDocIds.size} chat historis dilewati agar tidak spam faktur lama).`);
+              return;
+            }
+
+            snapshot.docChanges().forEach(change => {
+              if (change.type === 'added' || change.type === 'modified') {
+                const data = change.doc.data();
+                if (data && !data.isReplySent && (data.createdInvoiceNo || data.createdTransactionId)) {
+                  handleProcessedChatConfirmation({ id: change.doc.id, ...data });
+                }
+              }
+            });
+          }, err => {
+            console.warn('[PO CONFIRM LISTENER WARN]', err.message, '- menyambung ulang dalam 10 detik...');
+            try { unsub(); } catch (_) {}
+            setTimeout(attach, 10000);
+          });
+      } else if (firebaseAdapter.clientSdk) {
+        const { collection, query, where, onSnapshot } = firebaseAdapter.clientSdk;
+        const q = query(
+          collection(db, 'incoming_po_chats'),
+          where('status', '==', 'processed')
+        );
+        const unsub = onSnapshot(q, snapshot => {
           if (isInitialSnapshot) {
             snapshot.docs.forEach(d => initialIgnoredDocIds.add(d.id));
             isInitialSnapshot = false;
-            console.log(`[PO CONFIRM LISTENER] 🚀 Inisialisasi listener aktif (${initialIgnoredDocIds.size} chat historis dilewati agar tidak spam faktur lama).`);
+            console.log(`[PO CONFIRM LISTENER] 🚀 Inisialisasi client listener aktif (${initialIgnoredDocIds.size} chat historis dilewati).`);
             return;
           }
 
@@ -1063,31 +1091,15 @@ function initProcessedPoListener() {
               }
             }
           });
-        }, err => console.warn('[PO CONFIRM LISTENER WARN]', err.message));
-    } else if (firebaseAdapter.clientSdk) {
-      const { collection, query, where, onSnapshot } = firebaseAdapter.clientSdk;
-      const q = query(
-        collection(db, 'incoming_po_chats'),
-        where('status', '==', 'processed')
-      );
-      onSnapshot(q, snapshot => {
-        if (isInitialSnapshot) {
-          snapshot.docs.forEach(d => initialIgnoredDocIds.add(d.id));
-          isInitialSnapshot = false;
-          console.log(`[PO CONFIRM LISTENER] 🚀 Inisialisasi client listener aktif (${initialIgnoredDocIds.size} chat historis dilewati).`);
-          return;
-        }
-
-        snapshot.docChanges().forEach(change => {
-          if (change.type === 'added' || change.type === 'modified') {
-            const data = change.doc.data();
-            if (data && !data.isReplySent && (data.createdInvoiceNo || data.createdTransactionId)) {
-              handleProcessedChatConfirmation({ id: change.doc.id, ...data });
-            }
-          }
+        }, err => {
+          console.warn('[PO CONFIRM LISTENER WARN]', err.message, '- menyambung ulang dalam 10 detik...');
+          try { unsub(); } catch (_) {}
+          setTimeout(attach, 10000);
         });
-      }, err => console.warn('[PO CONFIRM LISTENER WARN]', err.message));
-    }
+      }
+    };
+
+    attach();
     console.log('[L-W.A.V.I.S] 🎧 Real-time Listener Konfirmasi PO Aktif!');
   } catch (e) {
     console.warn('[L-W.A.V.I.S LISTENER INIT ERROR]', e.message);
@@ -1295,13 +1307,13 @@ async function startBaileys() {
             startBaileys();
           }, 2000);
         } else {
-          // Temporary network error
+          // Temporary network error: jangan await Firestore agar reconnect tidak tertahan timeout 600s saat sinyal mati
           gatewayStatus = 'DISCONNECTED';
-          await firebaseAdapter.updateGatewayStatus({
+          firebaseAdapter.updateGatewayStatus({
             status: 'DISCONNECTED',
             qrCode: null,
             lastDisconnectReason: lastDisconnect?.error?.message || 'TEMPORARY_DISCONNECT'
-          });
+          }).catch(() => {});
           cleanupSocket();
           console.log('[BAILEYS] Mencoba menghubungkan kembali dalam 6 detik...');
           reconnectTimer = setTimeout(() => {

@@ -1,11 +1,11 @@
 {
-  "gateway": "3.3.395",
+  "gateway": "3.3.396",
   "files": {
-    "server.js": "3.3.395",
+    "server.js": "3.3.396",
     "autonomous-po-processor.js": "3.3.387",
     "wavis-interactive-engine.js": "3.3.394",
     "wavis-pdf-generator.js": "3.3.362",
-    "firebase-adapter.js": "3.3.385",
+    "firebase-adapter.js": "3.3.396",
     "notification-dispatcher.js": "3.3.272",
     "ocr-engine.js": "3.3.270",
     "bank-slip-parser.js": "3.3.340",
@@ -13,6 +13,6 @@
     "update.sh": "3.3.359",
     "update.bat": "3.3.370"
   },
-  "updatedAt": "2026-12-14",
-  "changelog": "v3.3.395: Matikan penghapusan massal session-*.json oleh AUTO-HEAL agar kontak @lid tidak rusak menjadi stubType=2 saat 1 pesan gagal dekripsi."
+  "updatedAt": "2026-12-15",
+  "changelog": "v3.3.396: Non-blocking updateGatewayStatus saat disconnect & auto-reattach listener Firestore (Settings, RecentMsgIds, PO Confirm) agar gateway pulih otomatis setelah internet putus."
 }
