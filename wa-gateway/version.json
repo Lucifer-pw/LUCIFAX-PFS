@@ -1,7 +1,7 @@
 {
-  "gateway": "3.3.399",
+  "gateway": "3.3.400",
   "files": {
-    "server.js": "3.3.399",
+    "server.js": "3.3.400",
     "autonomous-po-processor.js": "3.3.387",
     "wavis-interactive-engine.js": "3.3.394",
     "wavis-pdf-generator.js": "3.3.362",
@@ -15,5 +15,5 @@
     "update.bat": "3.3.398"
   },
   "updatedAt": "2026-12-15",
-  "changelog": "v3.3.399: Blokir total screenshot terminal/log agar tidak memicu L-W.A.V.I.S, simpan sampleProofs galeri foto di profil ONNX, dan pelajari otomatis foto dari konfirmasi manual."
+  "changelog": "v3.3.400: Reset isInitialSnapshot di dalam attach() + batas umur 60 menit pada PO Confirm Listener agar faktur lama tidak pernah terkirim ulang saat reconnect."
 }

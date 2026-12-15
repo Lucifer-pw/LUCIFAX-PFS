@@ -1048,10 +1048,31 @@ function initProcessedPoListener() {
     const db = firebaseAdapter.db || firebaseAdapter.clientDb;
     if (!db) return;
 
-    let isInitialSnapshot = true;
     const initialIgnoredDocIds = new Set();
+    const MAX_CONFIRM_AGE_MS = 60 * 60 * 1000; // 60 menit
+
+    const shouldSendConfirm = (docId, data) => {
+      if (!data || data.isReplySent) return false;
+      if (!data.createdInvoiceNo && !data.createdTransactionId) return false;
+      if (initialIgnoredDocIds.has(docId)) return false;
+
+      const rawTs = data.processedAt || data.receivedAt;
+      let tsMs = 0;
+      if (rawTs && typeof rawTs.toDate === 'function') {
+        tsMs = rawTs.toDate().getTime();
+      } else if (rawTs && rawTs._seconds) {
+        tsMs = rawTs._seconds * 1000;
+      } else if (rawTs) {
+        tsMs = new Date(rawTs).getTime();
+      }
+      if (tsMs > 0 && (Date.now() - tsMs > MAX_CONFIRM_AGE_MS)) {
+        return false; // Abaikan faktur lama (> 60 menit) agar tidak spam saat reconnect
+      }
+      return true;
+    };
 
     const attach = () => {
+      let isInitialSnapshot = true;
       if (firebaseAdapter.mode === 'admin') {
         const unsub = db.collection('incoming_po_chats')
           .where('status', '==', 'processed')
@@ -1066,7 +1087,7 @@ function initProcessedPoListener() {
             snapshot.docChanges().forEach(change => {
               if (change.type === 'added' || change.type === 'modified') {
                 const data = change.doc.data();
-                if (data && !data.isReplySent && (data.createdInvoiceNo || data.createdTransactionId)) {
+                if (shouldSendConfirm(change.doc.id, data)) {
                   handleProcessedChatConfirmation({ id: change.doc.id, ...data });
                 }
               }
@@ -1093,7 +1114,7 @@ function initProcessedPoListener() {
           snapshot.docChanges().forEach(change => {
             if (change.type === 'added' || change.type === 'modified') {
               const data = change.doc.data();
-              if (data && !data.isReplySent && (data.createdInvoiceNo || data.createdTransactionId)) {
+              if (shouldSendConfirm(change.doc.id, data)) {
                 handleProcessedChatConfirmation({ id: change.doc.id, ...data });
               }
             }
