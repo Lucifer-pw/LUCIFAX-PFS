@@ -1,11 +1,11 @@
 {
-  "gateway": "3.3.398",
+  "gateway": "3.3.399",
   "files": {
-    "server.js": "3.3.398",
+    "server.js": "3.3.399",
     "autonomous-po-processor.js": "3.3.387",
     "wavis-interactive-engine.js": "3.3.394",
     "wavis-pdf-generator.js": "3.3.362",
-    "firebase-adapter.js": "3.3.397",
+    "firebase-adapter.js": "3.3.399",
     "notification-dispatcher.js": "3.3.272",
     "ocr-engine.js": "3.3.270",
     "bank-slip-parser.js": "3.3.397",
@@ -15,5 +15,5 @@
     "update.bat": "3.3.398"
   },
   "updatedAt": "2026-12-15",
-  "changelog": "v3.3.398: Sertakan onnx-visual-matcher.js & package.json di daftar auto-update dan graceful fallback bila npm install belum dijalankan."
+  "changelog": "v3.3.399: Blokir total screenshot terminal/log agar tidak memicu L-W.A.V.I.S, simpan sampleProofs galeri foto di profil ONNX, dan pelajari otomatis foto dari konfirmasi manual."
 }

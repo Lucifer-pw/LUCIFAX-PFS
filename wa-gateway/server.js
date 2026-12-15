@@ -512,6 +512,8 @@ function _looksLikeScreenshot(t) {
     'update tersedia', 'gateway berhasil diupdate',
     'faktur #', 'grand total: rp', 'history match:',
     'autonomous po success', 'menunggu 120 detik',
+    'strict filter blocked', 'role check', 'kartu_piutang_',
+    'onnx', 'notif fcm', 'bank-slip-parser', 'onnx-visual-matcher',
   ];
   const matchCount = indicators.filter(ind => t.includes(ind)).length;
   if (matchCount >= 2) {
@@ -603,9 +605,13 @@ async function flushMessageBuffer(bufferKey) {
   const isInteractive = !isGroupChat && isInteractiveAllowed(buf.senderPhone, buf.senderJid);
 
   let interactiveIntent = 'UNKNOWN';
-  if (isInteractive && !isTransfer) {
+  const hasPhotoInBuf = !!buf.hasImage;
+  const interactiveQueryText = hasPhotoInBuf
+    ? (buf.texts ? buf.texts.filter(t => !t.startsWith('[FOTO') && t.length < 180).join(' ') : '')
+    : combinedText;
+  if (isInteractive && !isTransfer && interactiveQueryText.trim().length > 0 && !_looksLikeScreenshot(interactiveQueryText.toLowerCase())) {
     const products = autoPoProcessor?.cachedProducts || [];
-    interactiveIntent = wavisEngine.classifyIntent(combinedText, products);
+    interactiveIntent = wavisEngine.classifyIntent(interactiveQueryText, products);
     console.log(`[L-W.A.V.I.S CLASSIFY] 🧠 Intent dari ${buf.senderName}: ${interactiveIntent}`);
 
     // Jika pesan terklasifikasi sebagai interaksi L-W.A.V.I.S, cegah agar TIDAK dianggap sebagai ORDER_PO!
@@ -1743,6 +1749,10 @@ async function startBaileys() {
             if (ocrText.length > 0) {
               console.log(`[LOCAL OCR] 📝 Hasil scan: "${ocrText.substring(0, 80).replace(/\n/g, ' ')}..."`);
               bankResult = bankSlipParser.parseBankReceipt(ocrText);
+              if (!bankResult.isBankSlip && _looksLikeScreenshot(ocrText.toLowerCase())) {
+                console.log('[SCREENSHOT FILTER] 📵 Foto terdeteksi sebagai screenshot terminal/log. Diabaikan total.');
+                return;
+              }
               if (bankResult.isBankSlip) {
                 console.log(`[BANK SLIP DETECTED] 💳 Terdeteksi Bukti Transfer ${bankResult.bank}! Nominal: Rp ${bankResult.amount.toLocaleString('id-ID')} | Berita: "${bankResult.berita}" | Faktur: #${bankResult.invoiceNo || '-'}`);
 
@@ -1885,6 +1895,8 @@ async function startBaileys() {
                   embedding: bankResult._visualFeatures.embedding,
                   bankHint: bankResult.bank || '',
                   keywords: [bankResult.berita].filter(Boolean),
+                  imageUrl: imageUrl || '',
+                  invoiceNo: bankResult.invoiceNo || '',
                 }).catch(() => {});
               }
             }
@@ -2907,6 +2919,15 @@ firebaseAdapter.listenToCommands(async (cmd, data) => {
       senderPhone: data?.senderPhone || '',
       senderName: data?.senderName || 'Kak'
     });
+    if (data?.imageUrl && (data?.customerId || data?.customerName)) {
+      firebaseAdapter.learnFromStorageUrl({
+        customerId: data?.customerId || '',
+        customerName: data?.customerName || '',
+        imageUrl: data?.imageUrl || '',
+        invoiceNo: data?.invoiceNo || '',
+        bankHint: data?.bank || '',
+      }).catch(() => {});
+    }
   }
 });
 

@@ -1737,7 +1737,7 @@ class FirebaseAdapter {
     }
   }
 
-  async learnCustomerTransferProof({ customerId, customerName, embedding, bankHint = '', keywords = [] }) {
+  async learnCustomerTransferProof({ customerId, customerName, embedding, bankHint = '', keywords = [], imageUrl = '', invoiceNo = '' }) {
     if (!embedding || (!customerId && !customerName)) return;
     try {
       await this.ensureAuthenticated();
@@ -1745,11 +1745,17 @@ class FirebaseAdapter {
       const existing = this.customerProfiles.get(docKey) || this.customerProfiles.get((customerName || '').toUpperCase().trim());
       const prototypes = onnxMatcher.mergePrototype(existing?.prototypes || [], embedding, { bankHint, keywords });
       const totalPhotosLearned = Number(existing?.totalPhotosLearned || 0) + 1;
+      const sampleProofs = Array.isArray(existing?.sampleProofs) ? [...existing.sampleProofs] : [];
+      if (imageUrl && !sampleProofs.some(sp => sp.url === imageUrl)) {
+        sampleProofs.unshift({ url: imageUrl, invoiceNo: String(invoiceNo || '') });
+        if (sampleProofs.length > 8) sampleProofs.pop();
+      }
       const payload = {
         customerId: customerId || '',
         customerName: (customerName || '').toUpperCase().trim(),
         totalPhotosLearned,
         prototypes,
+        sampleProofs,
         updatedAt: new Date(),
       };
       if (this.mode === 'admin' && this.db) {
@@ -1761,6 +1767,27 @@ class FirebaseAdapter {
       }
     } catch (e) {
       console.warn('[ONNX LEARN WARN]', e.message);
+    }
+  }
+
+  async learnFromStorageUrl({ customerId = '', customerName = '', imageUrl = '', invoiceNo = '', bankHint = '' }) {
+    if (!imageUrl || (!customerId && !customerName)) return;
+    try {
+      const buf = await this._downloadStorageImageBuffer(imageUrl);
+      if (!buf) return;
+      const res = await onnxMatcher.extractVisualFeatures(buf);
+      if (!res?.embedding) return;
+      await this.learnCustomerTransferProof({
+        customerId,
+        customerName,
+        embedding: res.embedding,
+        bankHint,
+        imageUrl,
+        invoiceNo,
+      });
+      console.log(`[ONNX LEARN MANUAL] 🧠 Foto Faktur #${invoiceNo} dipelajari ke profil "${customerName}".`);
+    } catch (e) {
+      console.warn('[ONNX LEARN URL WARN]', e.message);
     }
   }
 
@@ -1806,14 +1833,16 @@ class FirebaseAdapter {
     trSnap.forEach(doc => {
       const d = doc.data();
       const urls = new Set();
+      collectUrls(d.transferReceiptUrl, urls);
       collectUrls(d.proofImageUrl, urls);
       collectUrls(d.proofImages, urls);
       collectUrls(d.payments, urls);
       collectUrls(d.paymentHistory, urls);
       const custName = (d.aliasName || d.customerName || '').trim();
       const custId = (d.customerId || '').trim();
+      const invNo = String(d.invoiceNo || doc.id || '').replace(/\D/g, '');
       if (custName && urls.size > 0) {
-        urls.forEach(url => jobs.push({ customerId: custId, customerName: custName, url }));
+        urls.forEach(url => jobs.push({ customerId: custId, customerName: custName, invoiceNo: invNo, url }));
       }
     });
 
@@ -1821,15 +1850,18 @@ class FirebaseAdapter {
     recSnap.forEach(doc => {
       const d = doc.data();
       const urls = new Set();
+      collectUrls(d.latestReceiptUrl, urls);
+      collectUrls(d.transferReceiptUrl, urls);
       collectUrls(d.proofImageUrl, urls);
       collectUrls(d.proofImages, urls);
       collectUrls(d.payments, urls);
       const custName = (d.toko || d.customerName || '').trim();
       const custId = (d.customerId || '').trim();
+      const invNo = String(d.noInvoice || d.invoiceNo || '').replace(/\D/g, '');
       if (custName && urls.size > 0) {
         urls.forEach(url => {
           if (!jobs.some(j => j.url === url)) {
-            jobs.push({ customerId: custId, customerName: custName, url });
+            jobs.push({ customerId: custId, customerName: custName, invoiceNo: invNo, url });
           }
         });
       }
@@ -1854,9 +1886,13 @@ class FirebaseAdapter {
             customerName: job.customerName.toUpperCase(),
             totalPhotosLearned: 0,
             prototypes: [],
+            sampleProofs: [],
           };
           prev.prototypes = onnxMatcher.mergePrototype(prev.prototypes, embedding, {});
           prev.totalPhotosLearned++;
+          if (prev.sampleProofs.length < 8 && !prev.sampleProofs.some(sp => sp.url === job.url)) {
+            prev.sampleProofs.push({ url: job.url, invoiceNo: job.invoiceNo || '' });
+          }
           grouped.set(docKey, prev);
           learned++;
         }

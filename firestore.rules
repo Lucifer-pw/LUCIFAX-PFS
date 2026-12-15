@@ -333,6 +333,14 @@ service cloud.firestore {
 
 
     // ═══════════════════════════════════════════════════
+    // 33. CUSTOMER_TRANSFER_PROFILES — Profil Visual ONNX Bukti Transfer
+    // ═══════════════════════════════════════════════════
+    match /customer_transfer_profiles/{profileId} {
+      allow read, write: if isDeveloper();
+    }
+
+
+    // ═══════════════════════════════════════════════════
     // CATCH-ALL: Blokir collection lain
     // ═══════════════════════════════════════════════════
     match /{document=**} {

@@ -3139,6 +3139,9 @@ Kirim besok pagi ya pak bc''';
             'senderJid': chat.senderJid,
             'senderPhone': chat.senderPhone,
             'senderName': chat.senderName,
+            'imageUrl': chat.imageUrl ?? chat.quotedImageUrl ?? '',
+            'customerId': trData['customerId'] ?? '',
+            'customerName': custName,
             'executed': false,
             'createdAt': FieldValue.serverTimestamp(),
           });
