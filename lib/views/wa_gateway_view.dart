@@ -2970,7 +2970,7 @@ Kirim besok pagi ya pak bc''';
     'TELLER', 'PENYETOR', 'SALDO', 'BIAYA', 'BUKTI', 'KLIKBCA', 'LIVIN',
     'BRIMO', 'WONDR', 'TRANSACTION', 'FUND', 'TYPE', 'DATE', 'NOW', 'PLEASE',
     'KEEP', 'THANK', 'INTERNET', 'BANKING', 'CONTACT', 'PUTRA', 'FIVA', 'SEJAHTERA',
-    '2306039099'
+    '2306039099', 'SUBTOTAL', 'SUBT', 'DISKON', 'PPN', 'INVOICE', 'FAKTUR', 'ON SUBT', 'PT ON'
   ];
 
   static bool _isBankBlacklisted(String text) {

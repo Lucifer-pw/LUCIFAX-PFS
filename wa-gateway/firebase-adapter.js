@@ -1,13 +1,15 @@
 const fs = require('fs');
 const path = require('path');
 const { isBankBlacklisted } = require('./bank-slip-parser');
-const FA_VERSION = '3.3.338'; // v3.3.338 - Toleransi pembulatan setoran tunai teller kasir, waktu transaksi presisi, dan pencocokan struk teller fisik
+const onnxMatcher = require('./onnx-visual-matcher');
+const FA_VERSION = '3.3.397'; // v3.3.397 - ONNX Deep Learning Visual Transfer Profiles & Multi-Signal Receivable Scoring
 
 class FirebaseAdapter {
   constructor() {
     this.mode = 'uninitialized';
     this.db = null;
     this.notificationDispatcher = null;
+    this.customerProfiles = new Map();
     this.init();
   }
 
@@ -800,13 +802,20 @@ class FirebaseAdapter {
     }
   }
 
-  async findMatchingReceivable(customerHint, amount, rawOcrText = '') {
+  async findMatchingReceivable(customerHint, amount, rawOcrText = '', visualFeatures = null, referenceNo = '') {
     if (!amount || amount <= 0) return null;
     const cleanHint = (customerHint || '').toUpperCase().trim();
     const upperOcr = (rawOcrText || '').toUpperCase();
+    const cleanRef = (referenceNo || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    const incomingDHash = visualFeatures?.dHash || '';
+    const incomingEmbedding = visualFeatures?.embedding || null;
+    const incomingBank = (visualFeatures?.bankHint || '').toUpperCase().trim();
 
     try {
       await this.ensureAuthenticated();
+      if (this.customerProfiles.size === 0) {
+        await this.loadCustomerTransferProfiles();
+      }
 
       // 0. ENGINE SELF-LEARNING (ESL): Ambil memori aturan yang pernah dipelajari
       let learnedRules = [];
@@ -837,11 +846,10 @@ class FirebaseAdapter {
         if (!toko) return false;
         const cleanToko = toko.toUpperCase().trim();
 
-        // 0. Cek Engine Self-Learning (ESL) memory rules & Profil Bukti Transfer
         for (const rule of learnedRules) {
           const kw = (rule.keyword || '').toUpperCase().trim();
           const target = (rule.mappedValue || '').toUpperCase().trim();
-          if (isBankBlacklisted(kw)) continue; // BLOKIR TOTAL KATA SAMPAH PERBANKAN!
+          if (isBankBlacklisted(kw)) continue;
 
           if (rule.type === 'bank_transfer_profile') {
             const accNum = (rule.accountNumber || '').replace(/[^0-9]/g, '');
@@ -850,12 +858,10 @@ class FirebaseAdapter {
             const isNameHit = kw.length >= 3 && upperOcr.includes(kw);
             if (isAccHit || isNameHit) {
               if (cleanToko.includes(target) || target.includes(cleanToko)) {
-                console.log(`[BANK PROFILE HIT] 🏛️ Profil transfer cocok: "${kw}" (${accNum}) -> "${target}" pada Toko "${cleanToko}"`);
                 return true;
               }
             }
           } else {
-            // customer_alias standar
             if (kw.length >= 3 && target.length >= 3) {
               const kwDigits = kw.replace(/[^0-9]/g, '');
               const ocrDigits = upperOcr.replace(/[^0-9]/g, '');
@@ -863,7 +869,6 @@ class FirebaseAdapter {
               const isOcrHit = upperOcr.includes(kw) || cleanHint.includes(kw) || isNumericMatch;
               if (isOcrHit) {
                 if (cleanToko.includes(target) || target.includes(cleanToko)) {
-                  console.log(`[ESL RULE HIT] 🧠 Pola terpelajar cocok: "${kw}" -> "${target}" pada Toko "${cleanToko}"`);
                   return true;
                 }
               }
@@ -871,7 +876,6 @@ class FirebaseAdapter {
           }
         }
 
-        // 1. Cek langsung teks OCR struk apakah mengandung nama toko atau alias/pemilik (misal: "Wimbo Wiek Kustanto" / "LG FF")
         if (upperOcr) {
           if (cleanToko.includes('(')) {
             const parts = cleanToko.split('(');
@@ -886,7 +890,7 @@ class FirebaseAdapter {
 
         if (!hint) return false;
         const filteredHint = hint
-          .replace(/\b(DARI|KE|PENGIRIM|SEABANK|BCA|MANDIRI|BRI|BNI|BANK|TRANSFER|BI-FAST|REALTIME|SUKSES|BERHASIL)\b/gi, ' ')
+          .replace(/\b(DARI|KE|PENGIRIM|SEABANK|BCA|MANDIRI|BRI|BNI|BANK|TRANSFER|BI-FAST|REALTIME|SUKSES|BERHASIL|BAYAR|BERES|LUNAS|TITIP|INVOICE|INV)\b/gi, ' ')
           .replace(/[^A-Za-z0-9\s]/g, ' ')
           .trim();
 
@@ -897,119 +901,229 @@ class FirebaseAdapter {
 
         if (filteredHint.includes(cleanToko) || cleanToko.includes(filteredHint)) return true;
         if (filteredHint === tokoInitials || hintInitials === filteredHint || tokoInitials === hintInitials) return true;
-        const hintWords = filteredHint.split(/\s+/).filter(w => w.length >= 3 && !['CV', 'PT', 'TOKO', 'WARUNG', 'MARKET', 'DAN'].includes(w));
+        const hintWords = filteredHint.split(/\s+/).filter(w => w.length >= 3 && !['CV', 'PT', 'TOKO', 'WARUNG', 'MARKET', 'DAN', 'NOV', 'DES', 'JAN', 'FEB', 'MAR', 'APR', 'MEI', 'JUN', 'JUL', 'AGU', 'SEP', 'OKT'].includes(w));
         if (hintWords.some(w => cleanToko.includes(w))) return true;
 
         return false;
       };
 
-      const candidates = [];
+      // Extract optional date hint from OCR/caption (e.g. "4 nov", "4/12", "04-11")
+      const extractDateHints = (txt) => {
+        const hints = [];
+        const monthMap = {
+          jan: 0, januari: 0, feb: 1, februari: 1, mar: 2, maret: 2, apr: 3, april: 3,
+          mei: 4, jun: 5, juni: 5, jul: 6, juli: 6, agu: 7, agustus: 7, ags: 7,
+          sep: 8, september: 8, okt: 9, oktober: 9, nov: 10, november: 10, des: 11, desember: 11
+        };
+        const mText = txt.match(/\b(\d{1,2})\s+(jan|januari|feb|februari|mar|maret|apr|april|mei|jun|juni|jul|juli|agu|agustus|ags|sep|september|okt|oktober|nov|november|des|desember)\b/gi) || [];
+        for (const mt of mText) {
+          const p = mt.trim().split(/\s+/);
+          const day = parseInt(p[0], 10);
+          const mon = monthMap[p[1].toLowerCase()];
+          if (day >= 1 && day <= 31 && mon !== undefined) hints.push({ day, mon });
+        }
+        return hints;
+      };
+      const dateHints = extractDateHints(`${cleanHint} ${upperOcr}`);
+
+      // Extract explicit invoice numbers from OCR/caption (e.g. "706", "#706", "4/12-706")
+      const explicitInvNums = new Set();
+      const invMatches = `${cleanHint} ${upperOcr}`.match(/(?:#|INV(?:OICE)?\s*[:#-]?\s*|\/\d{1,2}\s*[-–]\s*)(\d{2,5})\b/gi) || [];
+      for (const im of invMatches) {
+        const d = im.match(/(\d{2,5})$/);
+        if (d) explicitInvNums.add(d[1]);
+      }
+
       const exactAmountUnpaidList = [];
+      const allUnpaidCandidates = [];
 
-      // 1. PRIORITAS UTAMA: Periksa langsung koleksi transactions (sumber kebenaran nominal riil setelah revisi nota)
-      try {
-        let trDocs = [];
-        if (this.mode === 'admin' && this.db) {
-          const trSnap = await this.db.collection('transactions').get();
-          trDocs = trSnap.docs.map(doc => ({ id: doc.id, data: doc.data() }));
-        } else if (this.mode === 'client' && this.clientDb) {
-          const { collection, getDocs } = this.clientSdk;
-          const trSnap = await getDocs(collection(this.clientDb, 'transactions'));
-          trDocs = trSnap.docs.map(doc => ({ id: doc.id, data: doc.data() }));
+      // 1. PRIORITAS UTAMA: Periksa transaksi & receivables
+      let trDocs = [];
+      if (this.mode === 'admin' && this.db) {
+        const trSnap = await this.db.collection('transactions').get();
+        trDocs = trSnap.docs.map(doc => ({ id: doc.id, data: doc.data() }));
+      } else if (this.mode === 'client' && this.clientDb) {
+        const { collection, getDocs } = this.clientSdk;
+        const trSnap = await getDocs(collection(this.clientDb, 'transactions'));
+        trDocs = trSnap.docs.map(doc => ({ id: doc.id, data: doc.data() }));
+      }
+
+      // Anti-Double-Pay check against PAID transactions
+      for (const { id, data: d } of trDocs) {
+        const stTr = (d.statusTransfer || '').toUpperCase();
+        if (stTr !== 'PAID') continue;
+        const usedRefs = Array.isArray(d.usedProofRefs) ? d.usedProofRefs : [];
+        const usedHashes = Array.isArray(d.usedProofHashes) ? d.usedProofHashes : [];
+        if ((cleanRef.length >= 10 && usedRefs.includes(cleanRef)) || (incomingDHash && usedHashes.includes(incomingDHash))) {
+          return {
+            isDuplicateProof: true,
+            duplicateInvoiceNo: String(d.invoiceNo || id),
+            duplicateCustomer: d.aliasName || d.customerName || '',
+          };
         }
+      }
 
-        trDocs.forEach(({ id, data: d }) => {
-          const statusTransfer = (d.statusTransfer || '').toUpperCase();
-          if (statusTransfer === 'PAID') return; // Lewati yang sudah lunas
-          const status = (d.status || '').toUpperCase();
-          const note = (d.note || '').toUpperCase();
-          if (status === 'DIPINDAH' || note.startsWith('DIPINDAH') || d.movedToInvoice || Number(d.grandTotal || 0) <= 0) return; // Lewati faktur dipindah
+      trDocs.forEach(({ id, data: d }) => {
+        const statusTransfer = (d.statusTransfer || '').toUpperCase();
+        if (statusTransfer === 'PAID') return;
+        const status = (d.status || '').toUpperCase();
+        const note = (d.note || '').toUpperCase();
+        if (status === 'DIPINDAH' || note.startsWith('DIPINDAH') || d.movedToInvoice || Number(d.grandTotal || 0) <= 0) return;
 
-          const noInvoice = String(d.invoiceNo || id || '').replace(/\D/g, '');
-          const toko = (d.aliasName || d.customerName || '').toUpperCase();
-          const fullCust = (d.customerName || '').toUpperCase();
-          const fullAlias = (d.aliasName || '').toUpperCase();
-          const total = Number(d.grandTotal || 0) - Number(d.returnAmount || 0);
+        const noInvoice = String(d.invoiceNo || id || '').replace(/\D/g, '');
+        const toko = (d.aliasName || d.customerName || '').toUpperCase();
+        const fullCust = (d.customerName || '').toUpperCase();
+        const fullAlias = (d.aliasName || '').toUpperCase();
+        const total = Number(d.grandTotal || 0) - Number(d.returnAmount || 0);
+        const paid = Number(d.paidAmount || 0);
+        const remaining = Math.max(0, total - paid);
+        const targetAmt = remaining > 0 ? remaining : total;
 
-          const amountDiff = Math.abs(total - amount);
-          const isAmountMatch = amountDiff <= 150 || (total > 1000000 && amount > 10000 && Math.abs(Math.floor(total / 1000) - amount) <= 1);
+        const amountDiff = Math.abs(targetAmt - amount);
+        const isAmountMatch = amountDiff <= 150 || (targetAmt > 1000000 && amount > 10000 && Math.abs(Math.floor(targetAmt / 1000) - amount) <= 1);
+        if (!isAmountMatch) return;
 
-          if (isAmountMatch) {
-            const item = { noInvoice, toko, nominal: total, isLunas: false, docId: id, fromTransaction: true };
-            exactAmountUnpaidList.push(item);
+        let trDate = null;
+        if (d.date && typeof d.date.toDate === 'function') trDate = d.date.toDate();
+        else if (d.date) trDate = new Date(d.date);
 
-            if (isNameMatched(toko, cleanHint) || isNameMatched(fullCust, cleanHint) || isNameMatched(fullAlias, cleanHint)) {
-              candidates.push(item);
-            }
-          }
+        const item = {
+          noInvoice,
+          toko,
+          customerId: d.customerId || '',
+          nominal: targetAmt,
+          isLunas: false,
+          docId: id,
+          fromTransaction: true,
+          trDate,
+        };
+        exactAmountUnpaidList.push(item);
+        allUnpaidCandidates.push(item);
+      });
+
+      // Also check receivables for remaining balances not reflected in transactions
+      let recSnap = null;
+      if (this.mode === 'admin' && this.db) {
+        recSnap = await this.db.collection('receivables').get();
+      } else if (this.mode === 'client' && this.clientDb) {
+        const { collection, getDocs } = this.clientSdk;
+        recSnap = await getDocs(collection(this.clientDb, 'receivables'));
+      }
+      if (recSnap) {
+        recSnap.forEach(doc => {
+          const d = doc.data();
+          if (d.isLunas) return;
+          const noInvoice = String(d.noInvoice || d.invoiceNo || '').replace(/\D/g, '');
+          if (allUnpaidCandidates.some(c => c.noInvoice === noInvoice)) return;
+          const toko = (d.toko || d.customerName || '').toUpperCase();
+          const nominal = Number(d.nominal || d.totalTagihan || d.total || 0);
+          const paid = Number(d.paidAmount || 0);
+          const remaining = Math.max(0, nominal - paid);
+          const targetAmt = remaining > 0 ? remaining : nominal;
+
+          const amountDiff = Math.abs(targetAmt - amount);
+          const isAmountMatch = amountDiff <= 150 || (targetAmt > 1000000 && amount > 10000 && Math.abs(Math.floor(targetAmt / 1000) - amount) <= 1);
+          if (!isAmountMatch) return;
+
+          let trDate = null;
+          if (d.tanggal && typeof d.tanggal.toDate === 'function') trDate = d.tanggal.toDate();
+          else if (d.tanggal) trDate = new Date(d.tanggal);
+
+          const item = {
+            noInvoice,
+            toko,
+            customerId: d.customerId || '',
+            nominal: targetAmt,
+            isLunas: false,
+            docId: doc.id,
+            fromTransaction: false,
+            trDate,
+          };
+          exactAmountUnpaidList.push(item);
+          allUnpaidCandidates.push(item);
         });
-      } catch (trErr) {
-        console.warn('[MATCH TRANSACTIONS ERROR]:', trErr.message);
       }
 
-      // Fallback: Jika ada tepat 1 invoice belum lunas dengan nominal persis sama, gunakan sebagai match!
-      // GUARD: Hanya gunakan fallback ini jika customerHint kosong (artinya dari OCR berita transfer).
-      // Jika customerHint non-empty tapi tidak cocok nama toko manapun, jangan paksa match!
-      if (candidates.length === 0 && exactAmountUnpaidList.length > 0 && (!cleanHint || cleanHint.length === 0)) {
-        const unpaidExact = exactAmountUnpaidList.filter(c => !c.isLunas);
-        if (unpaidExact.length === 1) {
-          console.log(`[AUTO-MATCH UNIQUE AMOUNT] 🎯 Hanya ada 1 faktur tertunggak (#${unpaidExact[0].noInvoice} - ${unpaidExact[0].toko}) dengan nominal Rp ${amount.toLocaleString('id-ID')}!`);
-          candidates.push(unpaidExact[0]);
+      // 2. MULTI-SIGNAL SCORING for all unpaid exact-amount candidates
+      const scored = allUnpaidCandidates.map(c => {
+        let score = 0;
+        const reasons = [];
+
+        if (explicitInvNums.has(c.noInvoice)) {
+          score += 50;
+          reasons.push(`No.Faktur #${c.noInvoice}`);
         }
-      }
 
-      // Prioritaskan faktur yang paling baru (misal #698 sebelum #408)
-      candidates.sort((a, b) => Number(b.noInvoice || 0) - Number(a.noInvoice || 0));
+        if (isNameMatched(c.toko, cleanHint)) {
+          score += 35;
+          reasons.push('Nama/ESL cocok');
+        }
 
-      // Jika berhasil dicocokkan via transactions, lakukan sinkronisasi otomatis ke receivables agar sinkron permanen
-      if (candidates.length > 0) {
-        const bestMatch = candidates[0];
+        // ONNX Visual Profile lookup
+        const profileKey = (c.customerId || c.toko || '').toUpperCase().trim();
+        const profile = this.customerProfiles.get(profileKey) || this.customerProfiles.get(c.toko) || null;
+        if (profile && incomingEmbedding) {
+          const { bestSim, bankMatch } = onnxMatcher.scoreCustomerVisual(profile.prototypes, incomingEmbedding, incomingBank);
+          if (bestSim >= 0.88) {
+            score += 30;
+            reasons.push(`ONNX Visual ${(bestSim * 100).toFixed(0)}%`);
+          } else if (bestSim >= 0.82) {
+            score += 20;
+            reasons.push(`ONNX Visual ${(bestSim * 100).toFixed(0)}%`);
+          }
+          if (bankMatch) {
+            score += 10;
+            reasons.push(`Bank ${incomingBank}`);
+          }
+        }
+
+        // Date hint match (e.g. "4 nov")
+        if (dateHints.length > 0 && c.trDate && !isNaN(c.trDate.getTime())) {
+          const cDay = c.trDate.getDate();
+          const cMon = c.trDate.getMonth();
+          if (dateHints.some(dh => dh.day === cDay && dh.mon === cMon)) {
+            score += 25;
+            reasons.push('Tanggal nota cocok');
+          }
+        }
+
+        // Unique unpaid amount bonus
+        if (exactAmountUnpaidList.length === 1) {
+          score += 30;
+          reasons.push('Nominal unik (1 nota)');
+        }
+
+        return { ...c, confidenceScore: score, matchReasons: reasons };
+      });
+
+      scored.sort((a, b) => (b.confidenceScore - a.confidenceScore) || (Number(b.noInvoice || 0) - Number(a.noInvoice || 0)));
+
+      if (scored.length === 0) return null;
+
+      const top1 = scored[0];
+      const top2 = scored[1] || null;
+      const isUniqueOrClearLead = !top2 || (top1.confidenceScore - top2.confidenceScore >= 15);
+
+      if (top1.confidenceScore >= 45 && isUniqueOrClearLead) {
+        console.log(`[MULTI-SIGNAL MATCH] 🎯 #${top1.noInvoice} (${top1.toko}) Skor=${top1.confidenceScore} [${top1.matchReasons.join(', ')}]`);
         try {
-          if (this.mode === 'admin') {
-            const recSnap = await this.db.collection('receivables').where('noInvoice', '==', bestMatch.noInvoice).get();
-            recSnap.forEach(rDoc => {
-              if (Math.abs(Number(rDoc.data().nominal || 0) - bestMatch.nominal) > 100) {
-                rDoc.ref.update({ nominal: bestMatch.nominal });
-                console.log(`[AUTO-RESYNC RECEIVABLE] Memperbarui nominal piutang Faktur #${bestMatch.noInvoice} dari ${rDoc.data().nominal} menjadi ${bestMatch.nominal}`);
+          if (this.mode === 'admin' && top1.fromTransaction) {
+            const recSnapUp = await this.db.collection('receivables').where('noInvoice', '==', top1.noInvoice).get();
+            recSnapUp.forEach(rDoc => {
+              if (Math.abs(Number(rDoc.data().nominal || 0) - top1.nominal) > 100) {
+                rDoc.ref.update({ nominal: top1.nominal });
               }
             });
           }
         } catch (_) {}
-        return bestMatch;
+        return { ...top1, topCandidates: scored.slice(0, 3) };
       }
 
-      // 2. PRIORITAS KEDUA: Periksa koleksi receivables (pencocokan piutang cadangan)
-      let snap;
-      if (this.mode === 'admin') {
-        snap = await this.db.collection('receivables').get();
-      } else if (this.mode === 'client') {
-        const { collection, getDocs } = this.clientSdk;
-        snap = await getDocs(collection(this.clientDb, 'receivables'));
-      } else {
-        return null;
+      if (scored.some(s => s.confidenceScore > 0)) {
+        console.log(`[MULTI-SIGNAL AMBIGUOUS] ⚠️ Kandidat terlalu dekat/skor rendah: ${scored.slice(0, 3).map(s => `#${s.noInvoice}(${s.toko}:${s.confidenceScore})`).join(' vs ')}`);
+        return { ambiguous: true, candidates: scored.slice(0, 3) };
       }
 
-      snap.forEach(doc => {
-        const d = doc.data();
-        const toko = (d.toko || d.customerName || '').toUpperCase();
-        const nominal = Number(d.nominal || d.totalTagihan || d.total || 0);
-        const noInvoice = String(d.noInvoice || d.invoiceNo || '');
-        const isLunas = !!d.isLunas;
-
-        const amountDiff = Math.abs(nominal - amount);
-        const isAmountMatch = amountDiff <= 150 || (nominal > 1000000 && amount > 10000 && Math.abs(Math.floor(nominal / 1000) - amount) <= 1);
-
-        if (!isAmountMatch) return;
-
-        if (isNameMatched(toko, cleanHint)) {
-          candidates.push({ noInvoice, toko, nominal, isLunas, docId: doc.id });
-        }
-      });
-
-      candidates.sort((a, b) => Number(b.noInvoice || 0) - Number(a.noInvoice || 0));
-      const unpaid = candidates.find(c => !c.isLunas);
-      if (unpaid) return unpaid;
-      if (candidates.length > 0) return candidates[0];
       return null;
     } catch (err) {
       console.warn('[FIREBASE RECEIVABLE MATCH ERROR]:', err.message);
@@ -1236,6 +1350,13 @@ class FirebaseAdapter {
       };
 
       if (this.mode === 'admin') {
+        const cleanRefSave = (paymentData.refNo || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+        if (cleanRefSave.length >= 10) {
+          updateData.usedProofRefs = this.admin.firestore.FieldValue.arrayUnion(cleanRefSave);
+        }
+        if (paymentData.proofDHash) {
+          updateData.usedProofHashes = this.admin.firestore.FieldValue.arrayUnion(paymentData.proofDHash);
+        }
         const docRef = this.db.collection('transactions').doc(invClean);
         const docSnap = await docRef.get();
         if (docSnap.exists) {
@@ -1594,6 +1715,170 @@ class FirebaseAdapter {
     } catch (e) {
       console.warn('[MARK CHAT DUPLICATE ERROR]', e.message);
     }
+  }
+
+  async loadCustomerTransferProfiles() {
+    try {
+      await this.ensureAuthenticated();
+      if (this.mode === 'admin' && this.db) {
+        const snap = await this.db.collection('customer_transfer_profiles').get();
+        snap.forEach(doc => {
+          const d = doc.data();
+          const key = (d.customerId || d.customerName || doc.id).toUpperCase().trim();
+          this.customerProfiles.set(key, { id: doc.id, ...d });
+          if (d.customerName) {
+            this.customerProfiles.set(d.customerName.toUpperCase().trim(), { id: doc.id, ...d });
+          }
+        });
+        console.log(`[ONNX PROFILES] 🧠 Memuat ${snap.size} profil visual bukti transfer customer.`);
+      }
+    } catch (e) {
+      console.warn('[ONNX PROFILES LOAD WARN]', e.message);
+    }
+  }
+
+  async learnCustomerTransferProof({ customerId, customerName, embedding, bankHint = '', keywords = [] }) {
+    if (!embedding || (!customerId && !customerName)) return;
+    try {
+      await this.ensureAuthenticated();
+      const docKey = String(customerId || customerName).replace(/[^\w\-]/g, '_').toUpperCase();
+      const existing = this.customerProfiles.get(docKey) || this.customerProfiles.get((customerName || '').toUpperCase().trim());
+      const prototypes = onnxMatcher.mergePrototype(existing?.prototypes || [], embedding, { bankHint, keywords });
+      const totalPhotosLearned = Number(existing?.totalPhotosLearned || 0) + 1;
+      const payload = {
+        customerId: customerId || '',
+        customerName: (customerName || '').toUpperCase().trim(),
+        totalPhotosLearned,
+        prototypes,
+        updatedAt: new Date(),
+      };
+      if (this.mode === 'admin' && this.db) {
+        await this.db.collection('customer_transfer_profiles').doc(docKey).set(payload, { merge: true });
+      }
+      this.customerProfiles.set(docKey, { id: docKey, ...payload });
+      if (payload.customerName) {
+        this.customerProfiles.set(payload.customerName, { id: docKey, ...payload });
+      }
+    } catch (e) {
+      console.warn('[ONNX LEARN WARN]', e.message);
+    }
+  }
+
+  async _downloadStorageImageBuffer(url) {
+    if (!url || typeof url !== 'string') return null;
+    const m = url.match(/\/o\/([^?]+)/);
+    if (m && m[1] && this.mode === 'admin' && this.admin) {
+      try {
+        const filePath = decodeURIComponent(m[1]);
+        const [buf] = await this.admin.storage().bucket().file(filePath).download();
+        return buf;
+      } catch (_) {}
+    }
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const arr = await res.arrayBuffer();
+      return Buffer.from(arr);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async trainProfilesFromLedger(onProgress) {
+    if (this.mode !== 'admin' || !this.db) {
+      throw new Error('Training hanya didukung pada mode Admin SDK');
+    }
+    await this.ensureAuthenticated();
+
+    const collectUrls = (val, out) => {
+      if (!val) return;
+      if (typeof val === 'string' && (val.includes('firebasestorage.googleapis.com') || val.includes('payment_receipts/') || val.includes('receipts/'))) {
+        out.add(val);
+      } else if (Array.isArray(val)) {
+        val.forEach(v => collectUrls(v, out));
+      } else if (typeof val === 'object') {
+        Object.values(val).forEach(v => collectUrls(v, out));
+      }
+    };
+
+    const jobs = [];
+    const trSnap = await this.db.collection('transactions').get();
+    trSnap.forEach(doc => {
+      const d = doc.data();
+      const urls = new Set();
+      collectUrls(d.proofImageUrl, urls);
+      collectUrls(d.proofImages, urls);
+      collectUrls(d.payments, urls);
+      collectUrls(d.paymentHistory, urls);
+      const custName = (d.aliasName || d.customerName || '').trim();
+      const custId = (d.customerId || '').trim();
+      if (custName && urls.size > 0) {
+        urls.forEach(url => jobs.push({ customerId: custId, customerName: custName, url }));
+      }
+    });
+
+    const recSnap = await this.db.collection('receivables').get();
+    recSnap.forEach(doc => {
+      const d = doc.data();
+      const urls = new Set();
+      collectUrls(d.proofImageUrl, urls);
+      collectUrls(d.proofImages, urls);
+      collectUrls(d.payments, urls);
+      const custName = (d.toko || d.customerName || '').trim();
+      const custId = (d.customerId || '').trim();
+      if (custName && urls.size > 0) {
+        urls.forEach(url => {
+          if (!jobs.some(j => j.url === url)) {
+            jobs.push({ customerId: custId, customerName: custName, url });
+          }
+        });
+      }
+    });
+
+    let done = 0;
+    let learned = 0;
+    const total = jobs.length;
+    if (onProgress) await onProgress({ status: 'running', done: 0, total, learned: 0 });
+
+    // Reset in-memory & start clean aggregation per customer
+    const grouped = new Map();
+    for (const job of jobs) {
+      done++;
+      try {
+        const buf = await this._downloadStorageImageBuffer(job.url);
+        if (buf) {
+          const { embedding } = await onnxMatcher.extractVisualFeatures(buf);
+          const docKey = String(job.customerId || job.customerName).replace(/[^\w\-]/g, '_').toUpperCase();
+          const prev = grouped.get(docKey) || {
+            customerId: job.customerId || '',
+            customerName: job.customerName.toUpperCase(),
+            totalPhotosLearned: 0,
+            prototypes: [],
+          };
+          prev.prototypes = onnxMatcher.mergePrototype(prev.prototypes, embedding, {});
+          prev.totalPhotosLearned++;
+          grouped.set(docKey, prev);
+          learned++;
+        }
+      } catch (e) {
+        console.warn(`[ONNX TRAIN WARN] ${job.customerName}: ${e.message}`);
+      }
+      if (onProgress && (done % 3 === 0 || done === total)) {
+        await onProgress({ status: 'running', done, total, learned });
+      }
+    }
+
+    for (const [docKey, payload] of grouped.entries()) {
+      await this.db.collection('customer_transfer_profiles').doc(docKey).set({
+        ...payload,
+        updatedAt: new Date(),
+      }, { merge: true });
+      this.customerProfiles.set(docKey, { id: docKey, ...payload });
+      this.customerProfiles.set(payload.customerName, { id: docKey, ...payload });
+    }
+
+    if (onProgress) await onProgress({ status: 'done', done, total, learned, customers: grouped.size });
+    return { total, learned, customers: grouped.size };
   }
 }
 

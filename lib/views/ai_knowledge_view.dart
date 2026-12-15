@@ -26,6 +26,7 @@ class _AiKnowledgeViewState extends State<AiKnowledgeView> {
   bool _isLoadingInstructions = true;
   bool _isSavingInstructions = false;
   bool _isSyncingMemory = false;
+  bool _isTrainingOnnx = false;
 
   static const _bankTermsBlacklist = [
     'CREDIT BANK', 'DEBIT ACCOUNT', 'ADMIN FEE', 'TOTAL AMOUNT',
@@ -34,7 +35,8 @@ class _AiKnowledgeViewState extends State<AiKnowledgeView> {
     'SALDO', 'BIAYA', 'BUKTI', 'KLIKBCA', 'LIVIN', 'BRIMO', 'WONDR',
     'TRANSACTION', 'FUND', 'TYPE', 'DATE', 'NOW', 'PLEASE', 'KEEP',
     'THANK', 'INTERNET', 'BANKING', 'CONTACT', 'CREDIT', 'DEBIT',
-    'ACCOUNT', 'REKENING', 'CENTRAL', 'ASIA'
+    'ACCOUNT', 'REKENING', 'CENTRAL', 'ASIA',
+    'SUBTOTAL', 'SUBT', 'DISKON', 'PPN', 'INVOICE', 'FAKTUR', 'ON SUBT', 'PT ON'
   ];
 
   bool _isBankBlacklistedTerm(String kw) {
@@ -228,6 +230,66 @@ class _AiKnowledgeViewState extends State<AiKnowledgeView> {
                     ),
                     const SizedBox(height: 14),
 
+            if (_selectedFilter == 'bank_transfer_profile')
+              StreamBuilder<QuerySnapshot>(
+                stream: FirebaseFirestore.instance.collection('customer_transfer_profiles').snapshots(),
+                builder: (context, profSnap) {
+                  final docs = profSnap.data?.docs ?? [];
+                  return Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0F172A),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFA78BFA).withOpacity(0.4)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.auto_awesome_rounded, color: Color(0xFFA78BFA), size: 16),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Profil Visual ONNX Kartu Piutang (${docs.length} Customer Terlatih)',
+                              style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        if (docs.isEmpty)
+                          const Text(
+                            'Belum ada profil visual ONNX. Klik "🧠 Latih ONNX Piutang" di atas saat WA Gateway aktif untuk melatih dari foto Kartu Piutang.',
+                            style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                          )
+                        else
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: docs.map((d) {
+                              final data = d.data() as Map<String, dynamic>;
+                              final cName = (data['customerName'] ?? d.id).toString();
+                              final totalPhotos = data['totalPhotosLearned'] ?? 0;
+                              final protoCount = (data['prototypes'] is List) ? (data['prototypes'] as List).length : 0;
+                              return Chip(
+                                backgroundColor: const Color(0xFF1E293B),
+                                side: BorderSide(color: const Color(0xFFA78BFA).withOpacity(0.4)),
+                                label: Text(
+                                  '$cName • $protoCount gaya ($totalPhotos foto)',
+                                  style: const TextStyle(color: Colors.white, fontSize: 11),
+                                ),
+                                deleteIcon: const Icon(Icons.close_rounded, size: 14, color: Colors.redAccent),
+                                onDeleted: () => d.reference.delete(),
+                              );
+                            }).toList(),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+
                     // Keyword field
                     Text(
                       ruleType == 'bonus_rule'
@@ -261,6 +323,66 @@ class _AiKnowledgeViewState extends State<AiKnowledgeView> {
                       ),
                     ),
                     const SizedBox(height: 14),
+
+            if (_selectedFilter == 'bank_transfer_profile')
+              StreamBuilder<QuerySnapshot>(
+                stream: FirebaseFirestore.instance.collection('customer_transfer_profiles').snapshots(),
+                builder: (context, profSnap) {
+                  final docs = profSnap.data?.docs ?? [];
+                  return Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0F172A),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFA78BFA).withOpacity(0.4)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.auto_awesome_rounded, color: Color(0xFFA78BFA), size: 16),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Profil Visual ONNX Kartu Piutang (${docs.length} Customer Terlatih)',
+                              style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        if (docs.isEmpty)
+                          const Text(
+                            'Belum ada profil visual ONNX. Klik "🧠 Latih ONNX Piutang" di atas saat WA Gateway aktif untuk melatih dari foto Kartu Piutang.',
+                            style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                          )
+                        else
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: docs.map((d) {
+                              final data = d.data() as Map<String, dynamic>;
+                              final cName = (data['customerName'] ?? d.id).toString();
+                              final totalPhotos = data['totalPhotosLearned'] ?? 0;
+                              final protoCount = (data['prototypes'] is List) ? (data['prototypes'] as List).length : 0;
+                              return Chip(
+                                backgroundColor: const Color(0xFF1E293B),
+                                side: BorderSide(color: const Color(0xFFA78BFA).withOpacity(0.4)),
+                                label: Text(
+                                  '$cName • $protoCount gaya ($totalPhotos foto)',
+                                  style: const TextStyle(color: Colors.white, fontSize: 11),
+                                ),
+                                deleteIcon: const Icon(Icons.close_rounded, size: 14, color: Colors.redAccent),
+                                onDeleted: () => d.reference.delete(),
+                              );
+                            }).toList(),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
 
                     // Mapped Target Selection (Searchable & Typable Autocomplete)
                     if (ruleType == 'product_alias') ...[
@@ -474,6 +596,66 @@ class _AiKnowledgeViewState extends State<AiKnowledgeView> {
                       ),
                       if (ruleType == 'bank_transfer_profile') ...[
                         const SizedBox(height: 14),
+
+            if (_selectedFilter == 'bank_transfer_profile')
+              StreamBuilder<QuerySnapshot>(
+                stream: FirebaseFirestore.instance.collection('customer_transfer_profiles').snapshots(),
+                builder: (context, profSnap) {
+                  final docs = profSnap.data?.docs ?? [];
+                  return Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0F172A),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFA78BFA).withOpacity(0.4)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.auto_awesome_rounded, color: Color(0xFFA78BFA), size: 16),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Profil Visual ONNX Kartu Piutang (${docs.length} Customer Terlatih)',
+                              style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        if (docs.isEmpty)
+                          const Text(
+                            'Belum ada profil visual ONNX. Klik "🧠 Latih ONNX Piutang" di atas saat WA Gateway aktif untuk melatih dari foto Kartu Piutang.',
+                            style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                          )
+                        else
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: docs.map((d) {
+                              final data = d.data() as Map<String, dynamic>;
+                              final cName = (data['customerName'] ?? d.id).toString();
+                              final totalPhotos = data['totalPhotosLearned'] ?? 0;
+                              final protoCount = (data['prototypes'] is List) ? (data['prototypes'] as List).length : 0;
+                              return Chip(
+                                backgroundColor: const Color(0xFF1E293B),
+                                side: BorderSide(color: const Color(0xFFA78BFA).withOpacity(0.4)),
+                                label: Text(
+                                  '$cName • $protoCount gaya ($totalPhotos foto)',
+                                  style: const TextStyle(color: Colors.white, fontSize: 11),
+                                ),
+                                deleteIcon: const Icon(Icons.close_rounded, size: 14, color: Colors.redAccent),
+                                onDeleted: () => d.reference.delete(),
+                              );
+                            }).toList(),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
                         Row(
                           children: [
                             Expanded(
@@ -714,6 +896,31 @@ class _AiKnowledgeViewState extends State<AiKnowledgeView> {
     );
   }
 
+  Future<void> _trainOnnxTransferProfiles() async {
+    setState(() => _isTrainingOnnx = true);
+    try {
+      await FirebaseFirestore.instance.collection('wa_gateway_commands').add({
+        'command': 'TRAIN_TRANSFER_PROFILES',
+        'createdAt': FieldValue.serverTimestamp(),
+        'source': 'ai_knowledge_view',
+      });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('🧠 Perintah Latih ONNX Piutang dikirim ke WA Gateway! Cek progresnya di tab Profil Bukti Transfer.'),
+          backgroundColor: Color(0xFF0284C7),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal mengirim perintah latih ONNX: $e'), backgroundColor: Colors.redAccent),
+      );
+    } finally {
+      if (mounted) setState(() => _isTrainingOnnx = false);
+    }
+  }
+
   Future<void> _cleanGarbageBankRules() async {
     final snap = await FirebaseFirestore.instance.collection('ai_knowledge_rules').get();
     final trashDocs = snap.docs.where((d) {
@@ -934,6 +1141,20 @@ class _AiKnowledgeViewState extends State<AiKnowledgeView> {
                       const SizedBox(width: 10),
                       OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFFA78BFA),
+                          side: const BorderSide(color: Color(0xFFA78BFA)),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                        onPressed: _isTrainingOnnx ? null : _trainOnnxTransferProfiles,
+                        icon: _isTrainingOnnx
+                            ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFA78BFA)))
+                            : const Icon(Icons.auto_awesome_rounded, size: 16),
+                        label: Text(_isTrainingOnnx ? 'Mengirim...' : '🧠 Latih ONNX Piutang', style: const TextStyle(fontWeight: FontWeight.bold)),
+                      ),
+                      const SizedBox(width: 10),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
                           foregroundColor: Colors.tealAccent,
                           side: const BorderSide(color: Colors.teal),
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -971,6 +1192,66 @@ class _AiKnowledgeViewState extends State<AiKnowledgeView> {
                 ],
               ),
             const SizedBox(height: 14),
+
+            if (_selectedFilter == 'bank_transfer_profile')
+              StreamBuilder<QuerySnapshot>(
+                stream: FirebaseFirestore.instance.collection('customer_transfer_profiles').snapshots(),
+                builder: (context, profSnap) {
+                  final docs = profSnap.data?.docs ?? [];
+                  return Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0F172A),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFA78BFA).withOpacity(0.4)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.auto_awesome_rounded, color: Color(0xFFA78BFA), size: 16),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Profil Visual ONNX Kartu Piutang (${docs.length} Customer Terlatih)',
+                              style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        if (docs.isEmpty)
+                          const Text(
+                            'Belum ada profil visual ONNX. Klik "🧠 Latih ONNX Piutang" di atas saat WA Gateway aktif untuk melatih dari foto Kartu Piutang.',
+                            style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                          )
+                        else
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: docs.map((d) {
+                              final data = d.data() as Map<String, dynamic>;
+                              final cName = (data['customerName'] ?? d.id).toString();
+                              final totalPhotos = data['totalPhotosLearned'] ?? 0;
+                              final protoCount = (data['prototypes'] is List) ? (data['prototypes'] as List).length : 0;
+                              return Chip(
+                                backgroundColor: const Color(0xFF1E293B),
+                                side: BorderSide(color: const Color(0xFFA78BFA).withOpacity(0.4)),
+                                label: Text(
+                                  '$cName • $protoCount gaya ($totalPhotos foto)',
+                                  style: const TextStyle(color: Colors.white, fontSize: 11),
+                                ),
+                                deleteIcon: const Icon(Icons.close_rounded, size: 14, color: Colors.redAccent),
+                                onDeleted: () => d.reference.delete(),
+                              );
+                            }).toList(),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
 
             // Top Quick Filter & Search Bar
             if (isMobile)
@@ -1052,6 +1333,66 @@ class _AiKnowledgeViewState extends State<AiKnowledgeView> {
                 ],
               ),
             const SizedBox(height: 14),
+
+            if (_selectedFilter == 'bank_transfer_profile')
+              StreamBuilder<QuerySnapshot>(
+                stream: FirebaseFirestore.instance.collection('customer_transfer_profiles').snapshots(),
+                builder: (context, profSnap) {
+                  final docs = profSnap.data?.docs ?? [];
+                  return Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0F172A),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFA78BFA).withOpacity(0.4)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.auto_awesome_rounded, color: Color(0xFFA78BFA), size: 16),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Profil Visual ONNX Kartu Piutang (${docs.length} Customer Terlatih)',
+                              style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        if (docs.isEmpty)
+                          const Text(
+                            'Belum ada profil visual ONNX. Klik "🧠 Latih ONNX Piutang" di atas saat WA Gateway aktif untuk melatih dari foto Kartu Piutang.',
+                            style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                          )
+                        else
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: docs.map((d) {
+                              final data = d.data() as Map<String, dynamic>;
+                              final cName = (data['customerName'] ?? d.id).toString();
+                              final totalPhotos = data['totalPhotosLearned'] ?? 0;
+                              final protoCount = (data['prototypes'] is List) ? (data['prototypes'] as List).length : 0;
+                              return Chip(
+                                backgroundColor: const Color(0xFF1E293B),
+                                side: BorderSide(color: const Color(0xFFA78BFA).withOpacity(0.4)),
+                                label: Text(
+                                  '$cName • $protoCount gaya ($totalPhotos foto)',
+                                  style: const TextStyle(color: Colors.white, fontSize: 11),
+                                ),
+                                deleteIcon: const Icon(Icons.close_rounded, size: 14, color: Colors.redAccent),
+                                onDeleted: () => d.reference.delete(),
+                              );
+                            }).toList(),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
 
             // Main Content: Desktop Row or Mobile TabBar
             Expanded(
@@ -1210,6 +1551,66 @@ class _AiKnowledgeViewState extends State<AiKnowledgeView> {
                   const SizedBox(height: 6),
                   const Text('Klik tombol "Tambah Ilmu Baru" atau muat kamus standar di atas.', style: TextStyle(color: Color(0xFF64748B), fontSize: 12)),
                   const SizedBox(height: 14),
+
+            if (_selectedFilter == 'bank_transfer_profile')
+              StreamBuilder<QuerySnapshot>(
+                stream: FirebaseFirestore.instance.collection('customer_transfer_profiles').snapshots(),
+                builder: (context, profSnap) {
+                  final docs = profSnap.data?.docs ?? [];
+                  return Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0F172A),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFA78BFA).withOpacity(0.4)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.auto_awesome_rounded, color: Color(0xFFA78BFA), size: 16),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Profil Visual ONNX Kartu Piutang (${docs.length} Customer Terlatih)',
+                              style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        if (docs.isEmpty)
+                          const Text(
+                            'Belum ada profil visual ONNX. Klik "🧠 Latih ONNX Piutang" di atas saat WA Gateway aktif untuk melatih dari foto Kartu Piutang.',
+                            style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                          )
+                        else
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: docs.map((d) {
+                              final data = d.data() as Map<String, dynamic>;
+                              final cName = (data['customerName'] ?? d.id).toString();
+                              final totalPhotos = data['totalPhotosLearned'] ?? 0;
+                              final protoCount = (data['prototypes'] is List) ? (data['prototypes'] as List).length : 0;
+                              return Chip(
+                                backgroundColor: const Color(0xFF1E293B),
+                                side: BorderSide(color: const Color(0xFFA78BFA).withOpacity(0.4)),
+                                label: Text(
+                                  '$cName • $protoCount gaya ($totalPhotos foto)',
+                                  style: const TextStyle(color: Colors.white, fontSize: 11),
+                                ),
+                                deleteIcon: const Icon(Icons.close_rounded, size: 14, color: Colors.redAccent),
+                                onDeleted: () => d.reference.delete(),
+                              );
+                            }).toList(),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
                   ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.teal,

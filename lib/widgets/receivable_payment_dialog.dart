@@ -97,6 +97,7 @@ Future<void> showReceivablePaymentDialog(
     if (fileBytes == null) return;
 
     setDlgState(() => isUploadingReceipt = true);
+    final String? oldReceiptUrl = p.receiptUrl;
     try {
       final receiptUrl = await FirebaseService().uploadPaymentReceiptImage(
         invoiceNo: currentItem.noInvoice,
@@ -112,6 +113,9 @@ Future<void> showReceivablePaymentDialog(
       );
 
       if (ok) {
+        if (oldReceiptUrl != null && oldReceiptUrl.isNotEmpty && oldReceiptUrl != receiptUrl) {
+          await FirebaseService().deleteStorageUrlIfUnused(oldReceiptUrl);
+        }
         final updatedList = currentItem.payments.map((existing) {
           if (existing.id == p.id) {
             return PaymentRecord(

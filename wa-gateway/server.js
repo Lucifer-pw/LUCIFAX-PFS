@@ -52,6 +52,7 @@ const {
 
 const ocrEngine = require('./ocr-engine');
 const bankSlipParser = require('./bank-slip-parser');
+const onnxVisualMatcher = require('./onnx-visual-matcher');
 
 const firebaseAdapter = require('./firebase-adapter');
 const { NotificationDispatcher, NOTIF_VERSION } = require('./notification-dispatcher');
@@ -1769,22 +1770,44 @@ async function startBaileys() {
                   }
                 }
 
+                let visualFeatures = null;
+                try {
+                  visualFeatures = await onnxVisualMatcher.extractVisualFeatures(imageBuffer);
+                  if (visualFeatures) {
+                    visualFeatures.bankHint = bankResult.bank || '';
+                  }
+                } catch (onnxErr) {
+                  console.warn('[ONNX VISUAL NOTICE]:', onnxErr.message);
+                }
+
                 // JIKA BELUM ADA NOMOR FAKTUR DI BERITA: COCOKKAN KE KARTU PIUTANG SECARA OTOMATIS
                 if (!bankResult.invoiceNo && bankResult.amount > 0) {
                   try {
                     const combinedHint = [bankResult.customerHint, bankResult.senderNameFromSlip, bankResult.senderAccount, bankResult.berita, senderName].filter(Boolean).join(' ');
-                    const matchRec = await firebaseAdapter.findMatchingReceivable(combinedHint, bankResult.amount, ocrText);
-                    if (matchRec) {
+                    const matchRec = await firebaseAdapter.findMatchingReceivable(combinedHint, bankResult.amount, ocrText, visualFeatures, bankResult.refNo);
+                    if (matchRec?.isDuplicateProof) {
+                      bankResult.isDuplicateProof = true;
+                      bankResult.duplicateInvoiceNo = matchRec.duplicateInvoiceNo;
+                      console.log(`[ANTI-DOUBLE-PAY] ⛔ Bukti transfer terdeteksi duplikat dari Faktur #${matchRec.duplicateInvoiceNo}. Auto-settle dibatalkan!`);
+                    } else if (matchRec?.ambiguous) {
+                      bankResult.suggestedCandidates = matchRec.candidates || [];
+                      console.log(`[AUTO-MATCH AMBIGUOUS] ⚠️ Ada beberapa kandidat skor mirip, ditahan untuk konfirmasi manual.`);
+                    } else if (matchRec) {
                       bankResult.invoiceNo = matchRec.noInvoice;
                       bankResult.isAutoMatched = true;
                       bankResult.matchedToko = matchRec.toko;
+                      bankResult.matchedCustomerId = matchRec.customerId || '';
                       bankResult.alreadyPaid = matchRec.isLunas;
-                      console.log(`[AUTO-MATCH PIUTANG] 🎯 Berhasil dicocokkan ke Faktur #${matchRec.noInvoice} (${matchRec.toko}) - Nominal: Rp ${bankResult.amount.toLocaleString('id-ID')} (Lunas: ${matchRec.isLunas})`);
+                      bankResult.confidenceScore = matchRec.confidenceScore || 0;
+                      bankResult.matchReasons = matchRec.matchReasons || [];
+                      bankResult.suggestedCandidates = matchRec.topCandidates || [];
+                      console.log(`[AUTO-MATCH PIUTANG] 🎯 Berhasil dicocokkan ke Faktur #${matchRec.noInvoice} (${matchRec.toko}) - Nominal: Rp ${bankResult.amount.toLocaleString('id-ID')} (Skor: ${bankResult.confidenceScore})`);
                     }
                   } catch (recErr) {
                     console.warn('[MATCH PIUTANG NOTICE]:', recErr.message);
                   }
                 }
+                bankResult._visualFeatures = visualFeatures;
 
                 // Upload foto struk ke Firebase Storage
                 try {
@@ -1836,8 +1859,8 @@ async function startBaileys() {
         let isAutoSettled = false;
         let isPartial = false;
         let remainingAmount = 0;
-        // OPSI B: Jika autoSettle aktif dan nomor faktur teridentifikasi -> LUNASI / CICIL SEKETIKA!
-        if (autoSettleTransferSlips && bankResult.invoiceNo) {
+        // OPSI B: Jika autoSettle aktif dan nomor faktur teridentifikasi (bukan duplikat) -> LUNASI / CICIL SEKETIKA!
+        if (autoSettleTransferSlips && bankResult.invoiceNo && !bankResult.isDuplicateProof) {
           try {
             const settleRes = await firebaseAdapter.settleInvoicePayment(bankResult.invoiceNo, {
               amount: bankResult.amount,
@@ -1848,12 +1871,22 @@ async function startBaileys() {
               rawDate: bankResult.rawDate,
               rawOcrText: ocrText,
               receivedAt: new Date(msgTimeMs),
-              senderName: bankResult.matchedToko || senderName
+              senderName: bankResult.matchedToko || senderName,
+              proofDHash: bankResult._visualFeatures?.dHash || ''
             });
             if (settleRes) {
               isAutoSettled = (settleRes.success === true || settleRes === true);
               isPartial = (settleRes.isLunas === false);
               remainingAmount = settleRes.remaining || 0;
+              if (isAutoSettled && bankResult._visualFeatures?.embedding) {
+                firebaseAdapter.learnCustomerTransferProof({
+                  customerId: bankResult.matchedCustomerId || '',
+                  customerName: bankResult.matchedToko || senderName,
+                  embedding: bankResult._visualFeatures.embedding,
+                  bankHint: bankResult.bank || '',
+                  keywords: [bankResult.berita].filter(Boolean),
+                }).catch(() => {});
+              }
             }
           } catch (setErr) {
             console.warn('[AUTO-SETTLE CALL ERROR]', setErr.message);
@@ -1944,13 +1977,7 @@ async function startBaileys() {
         (upperOcr.includes('PUTRA FIVA') || upperOcr.includes('FIVA SEJAHTERA') || upperOcr.includes('JOKO SETIAWAN'));
 
       if (isBarangDatang) {
-        console.log(`[BARANG DATANG] 📦 Terdeteksi Dokumen Penerimaan Barang Datang / Surat Jalan Pabrik ke Fiva! (Bukan PO Penjualan)`);
-        if (imageBuffer && !imageUrl) {
-          try {
-            const filename = `surat_jalan_${Date.now()}_${msgId || 'img'}.jpg`;
-            imageUrl = await firebaseAdapter.uploadReceiptImage(imageBuffer, filename);
-          } catch (_) {}
-        }
+        console.log(`[BARANG DATANG] 📦 Terdeteksi Dokumen Penerimaan Barang Datang / Surat Jalan Pabrik ke Fiva! (Tidak diunggah ke Storage agar hemat memori)`);
 
         const bdPayload = {
           senderJid: remoteJid,
@@ -2004,13 +2031,7 @@ async function startBaileys() {
       );
 
       if (isFivaSalesInvoiceDoc || isErpInstructionDoc) {
-        console.log(`[LAPORAN ERP] 📄 Terdeteksi Dokumen Faktur Fisik Fiva / Instruksi Masuk ERP dari ${senderName}! (Bukan PO Penjualan Baru)`);
-        if (imageBuffer && !imageUrl) {
-          try {
-            const filename = `faktur_erp_${Date.now()}_${msgId || 'img'}.jpg`;
-            imageUrl = await firebaseAdapter.uploadReceiptImage(imageBuffer, filename);
-          } catch (_) {}
-        }
+        console.log(`[LAPORAN ERP] 📄 Terdeteksi Dokumen Faktur Fisik Fiva / Instruksi Masuk ERP dari ${senderName}! (Tidak diunggah ke Storage agar hemat memori)`);
 
         const erpPayload = {
           senderJid: remoteJid,
@@ -2762,6 +2783,23 @@ firebaseAdapter.listenToCommands(async (cmd, data) => {
     });
     isConnecting = false;
     setTimeout(startBaileys, 2000);
+  } else if (cmd === 'TRAIN_TRANSFER_PROFILES') {
+    if (isStandby) {
+      console.log('[COMMAND TRAIN_TRANSFER_PROFILES] Perangkat ini STANDBY, dilewati.');
+      return;
+    }
+    console.log('[ONNX TRAIN] 🧠 Memulai pelatihan profil bukti transfer dari riwayat Kartu Piutang...');
+    try {
+      const summary = await firebaseAdapter.trainProfilesFromLedger(async (prog) => {
+        await firebaseAdapter.updateGatewayStatus({ onnxTrainProgress: prog }).catch(() => {});
+      });
+      console.log(`[ONNX TRAIN DONE] ✅ Selesai: ${summary.learned}/${summary.total} foto dipelajari untuk ${summary.customers} customer.`);
+    } catch (trainErr) {
+      console.error('[ONNX TRAIN ERROR]', trainErr.message);
+      await firebaseAdapter.updateGatewayStatus({
+        onnxTrainProgress: { status: 'error', error: trainErr.message }
+      }).catch(() => {});
+    }
   } else if (cmd === 'SEND_ERP_WA_LIST') {
     if (isStandby || gatewayStatus !== 'CONNECTED' || !currentSock) {
       console.warn('[COMMAND SEND_ERP_WA_LIST] ⚠️ Gateway sedang STANDBY / tidak terhubung. Perintah dilewati.');

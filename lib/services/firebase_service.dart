@@ -4084,17 +4084,108 @@ class FirebaseService {
     });
   }
 
+  /// Safely delete a Firebase Storage file from `payment_receipts/` or `receipts/`
+  /// ONLY if it is no longer referenced by any transaction, receivable, or active inbox chat.
+  Future<void> deleteStorageUrlIfUnused(String? url, {String? excludeInboxDocId}) async {
+    if (url == null || url.trim().isEmpty) return;
+    if (!url.contains('firebasestorage.googleapis.com') &&
+        !url.contains('payment_receipts/') &&
+        !url.contains('receipts/')) {
+      return;
+    }
+
+    String? storagePath;
+    final match = RegExp(r'/o/([^?]+)').firstMatch(url);
+    if (match != null && match.group(1) != null) {
+      storagePath = Uri.decodeComponent(match.group(1)!);
+    }
+    if (storagePath == null ||
+        (!storagePath.startsWith('payment_receipts/') && !storagePath.startsWith('receipts/'))) {
+      return; // Safety: never touch customers/ktp/ or other folders
+    }
+
+    try {
+      // 1. Check transactions
+      final trSnap = await _db
+          .collection('transactions')
+          .where('transferReceiptUrl', isEqualTo: url)
+          .limit(1)
+          .get();
+      if (trSnap.docs.isNotEmpty) return;
+
+      // 2. Check receivables
+      final recSnap1 = await _db
+          .collection('receivables')
+          .where('latestReceiptUrl', isEqualTo: url)
+          .limit(1)
+          .get();
+      if (recSnap1.docs.isNotEmpty) return;
+
+      final recSnap2 = await _db
+          .collection('receivables')
+          .where('transferReceiptUrl', isEqualTo: url)
+          .limit(1)
+          .get();
+      if (recSnap2.docs.isNotEmpty) return;
+
+      // 3. Check active (non-dismissed) incoming_po_chats
+      final inboxSnap = await _db
+          .collection('incoming_po_chats')
+          .where('imageUrl', isEqualTo: url)
+          .get();
+      for (final d in inboxSnap.docs) {
+        if (d.id == excludeInboxDocId) continue;
+        final st = (d.data()['status'] ?? '').toString().toLowerCase();
+        if (st != 'dismissed') return;
+      }
+
+      await _storage.ref(storagePath).delete();
+      debugPrint('[STORAGE CLEANUP] 🗑️ Deleted unused Storage file: $storagePath');
+    } catch (e) {
+      debugPrint('[STORAGE CLEANUP NOTICE] $e');
+    }
+  }
+
   /// Update status of incoming chat ('pending', 'processed', 'dismissed')
   Future<void> updateIncomingPoChatStatus(String id, String status) async {
+    String? imgUrl;
+    String? quotedUrl;
+    if (status == 'dismissed') {
+      try {
+        final doc = await _db.collection('incoming_po_chats').doc(id).get();
+        if (doc.exists) {
+          imgUrl = doc.data()?['imageUrl']?.toString();
+          quotedUrl = doc.data()?['quotedImageUrl']?.toString();
+        }
+      } catch (_) {}
+    }
+
     await _db.collection('incoming_po_chats').doc(id).update({
       'status': status,
       'processedAt': FieldValue.serverTimestamp(),
     });
+
+    if (status == 'dismissed') {
+      await deleteStorageUrlIfUnused(imgUrl, excludeInboxDocId: id);
+      await deleteStorageUrlIfUnused(quotedUrl, excludeInboxDocId: id);
+    }
   }
 
   /// Delete an incoming chat document
   Future<void> deleteIncomingPoChat(String id) async {
+    String? imgUrl;
+    String? quotedUrl;
+    try {
+      final doc = await _db.collection('incoming_po_chats').doc(id).get();
+      if (doc.exists) {
+        imgUrl = doc.data()?['imageUrl']?.toString();
+        quotedUrl = doc.data()?['quotedImageUrl']?.toString();
+      }
+    } catch (_) {}
+
     await _db.collection('incoming_po_chats').doc(id).delete();
+    await deleteStorageUrlIfUnused(imgUrl, excludeInboxDocId: id);
+    await deleteStorageUrlIfUnused(quotedUrl, excludeInboxDocId: id);
   }
 
   /// Add incoming chat (for simulation or gateway injection)

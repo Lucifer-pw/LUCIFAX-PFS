@@ -14,7 +14,8 @@ const BANK_TERMS_BLACKLIST = [
   'BRI', 'MANDIRI', 'BNI', 'SEABANK', 'SWITCHING', 'SUCCESS', 'RECEIPT',
   'TELLER', 'PENYETOR', 'SALDO', 'BIAYA', 'BUKTI', 'KLIKBCA', 'LIVIN',
   'BRIMO', 'WONDR', 'TRANSACTION', 'FUND', 'TYPE', 'DATE', 'NOW', 'PLEASE',
-  'KEEP', 'THANK', 'INTERNET', 'BANKING', 'CONTACT'
+  'KEEP', 'THANK', 'INTERNET', 'BANKING', 'CONTACT',
+  'SUBTOTAL', 'SUBT', 'DISKON', 'PPN', 'INVOICE', 'FAKTUR', 'ON SUBT', 'PT ON'
 ];
 
 function isBankBlacklisted(term) {
@@ -505,6 +506,10 @@ function parseBankReceipt(rawText) {
     for (const m of coPrefixMatches) {
       const rawCo = m[0].trim();
       const upCo = rawCo.toUpperCase();
+      const beforeMatch = clean.slice(Math.max(0, (m.index || 0) - 35), m.index || 0).toUpperCase();
+      if (beforeMatch.includes('SEJAHTERA') || beforeMatch.includes('FIVA') || beforeMatch.includes('PUTRA')) {
+        continue; // Abaikan "PT ..." yang merupakan kelanjutan dari "PUTRA FIVA SEJAHTERA PT"
+      }
       if (!upCo.includes('FIVA') && !upCo.includes('SEJAHTERA') && !upCo.includes('PUTRA') && !isBankBlacklisted(rawCo)) {
         customerHint = rawCo;
         senderNameFromSlip = rawCo;

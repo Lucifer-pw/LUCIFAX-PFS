@@ -289,6 +289,7 @@ class ReceivableProvider with ChangeNotifier {
 
       final updatedPayments = List<PaymentRecord>.from(current.payments);
       final target = updatedPayments[pIdx];
+      final removedUrl = target.receiptUrl;
       updatedPayments[pIdx] = PaymentRecord(
         id: target.id,
         amount: target.amount,
@@ -319,6 +320,7 @@ class ReceivableProvider with ChangeNotifier {
         directReceiptUrl: remainingLatest,
       );
       notifyListeners();
+      await FirebaseService().deleteStorageUrlIfUnused(removedUrl);
       return true;
     } catch (e) {
       _error = e.toString();
@@ -338,13 +340,27 @@ class ReceivableProvider with ChangeNotifier {
       if (index == -1) return false;
       final current = _receivables[index];
 
+      final deletedUrls = current.payments
+          .where((p) => p.id == paymentId && p.receiptUrl != null && p.receiptUrl!.isNotEmpty)
+          .map((p) => p.receiptUrl!)
+          .toList();
       final updatedPayments = current.payments.where((p) => p.id != paymentId).toList();
       final newPaidAmount = updatedPayments.fold(0.0, (acc, p) => acc + p.amount);
       final bool willBeLunas = newPaidAmount >= (current.effectiveNominal - 1.0) && newPaidAmount > 0;
 
+      String? remainingLatest;
+      for (final p in updatedPayments.reversed) {
+        if (p.receiptUrl != null && p.receiptUrl!.isNotEmpty) {
+          remainingLatest = p.receiptUrl;
+          break;
+        }
+      }
+
       await _db.collection('receivables').doc(receivableId).update({
         'paidAmount': newPaidAmount,
         'isLunas': willBeLunas,
+        'latestReceiptUrl': remainingLatest,
+        'transferReceiptUrl': remainingLatest,
         'payments': updatedPayments.map((p) => p.toMap()).toList(),
         'updatedAt': FieldValue.serverTimestamp(),
       });
@@ -353,6 +369,7 @@ class ReceivableProvider with ChangeNotifier {
         paidAmount: newPaidAmount,
         isLunas: willBeLunas,
         payments: updatedPayments,
+        directReceiptUrl: remainingLatest,
       );
       notifyListeners();
 
@@ -363,7 +380,12 @@ class ReceivableProvider with ChangeNotifier {
         await trDoc.reference.update({
           'statusTransfer': trStatus,
           'transferDate': willBeLunas ? Timestamp.fromDate(DateTime.now()) : null,
+          if (!willBeLunas) 'transferReceiptUrl': remainingLatest,
         });
+      }
+
+      for (final url in deletedUrls) {
+        await FirebaseService().deleteStorageUrlIfUnused(url);
       }
 
       return true;
@@ -381,8 +403,19 @@ class ReceivableProvider with ChangeNotifier {
       double newPaid = 0.0;
       List<PaymentRecord> newPayments = [];
 
+      final List<String> urlsToCleanup = [];
       if (index != -1) {
         final current = _receivables[index];
+        if (!isLunas) {
+          for (final p in current.payments) {
+            if (p.receiptUrl != null && p.receiptUrl!.isNotEmpty) {
+              urlsToCleanup.add(p.receiptUrl!);
+            }
+          }
+          if (current.directReceiptUrl != null && current.directReceiptUrl!.isNotEmpty) {
+            urlsToCleanup.add(current.directReceiptUrl!);
+          }
+        }
         if (isLunas) {
           newPaid = current.effectiveNominal;
           newPayments = List<PaymentRecord>.from(current.payments);
@@ -407,6 +440,8 @@ class ReceivableProvider with ChangeNotifier {
         'isLunas': isLunas,
         'paidAmount': newPaid,
         'payments': newPayments.map((p) => p.toMap()).toList(),
+        if (!isLunas) 'latestReceiptUrl': null,
+        if (!isLunas) 'transferReceiptUrl': null,
       });
 
       // 2. Update local state
@@ -415,6 +450,7 @@ class ReceivableProvider with ChangeNotifier {
           isLunas: isLunas,
           paidAmount: newPaid,
           payments: newPayments,
+          directReceiptUrl: isLunas ? _receivables[index].directReceiptUrl : null,
         );
         notifyListeners();
       }
@@ -424,17 +460,33 @@ class ReceivableProvider with ChangeNotifier {
       final trStatus = isLunas ? 'PAID' : 'UNPAID';
       final trDoc = await _db.collection('transactions').doc(invClean).get();
       if (trDoc.exists) {
+        if (!isLunas) {
+          final trUrl = trDoc.data()?['transferReceiptUrl']?.toString();
+          if (trUrl != null && trUrl.isNotEmpty) urlsToCleanup.add(trUrl);
+        }
         await trDoc.reference.update({
           'statusTransfer': trStatus,
           'transferDate': isLunas ? Timestamp.fromDate(transferDate ?? DateTime.now()) : null,
+          if (!isLunas) 'transferReceiptUrl': null,
         });
       } else {
         final trSnap = await _db.collection('transactions').where('invoiceNo', isEqualTo: invClean).limit(1).get();
         if (trSnap.docs.isNotEmpty) {
+          if (!isLunas) {
+            final trUrl = trSnap.docs.first.data()['transferReceiptUrl']?.toString();
+            if (trUrl != null && trUrl.isNotEmpty) urlsToCleanup.add(trUrl);
+          }
           await trSnap.docs.first.reference.update({
             'statusTransfer': trStatus,
             'transferDate': isLunas ? Timestamp.fromDate(transferDate ?? DateTime.now()) : null,
+            if (!isLunas) 'transferReceiptUrl': null,
           });
+        }
+      }
+
+      if (!isLunas && urlsToCleanup.isNotEmpty) {
+        for (final url in urlsToCleanup.toSet()) {
+          await FirebaseService().deleteStorageUrlIfUnused(url);
         }
       }
 
