@@ -1,8 +1,15 @@
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
-const ort = require('onnxruntime-web');
-const { Jimp } = require('jimp');
+
+let ort = null;
+let Jimp = null;
+try {
+  ort = require('onnxruntime-web');
+  ({ Jimp } = require('jimp'));
+} catch (_) {
+  console.warn('[ONNX] ⚠️ Paket onnxruntime-web / jimp belum terpasang. Jalankan "npm install" di folder wa-gateway untuk mengaktifkan ONNX visual.');
+}
 
 const MODEL_DIR = path.join(__dirname, 'models');
 const MODEL_PATH = path.join(MODEL_DIR, 'mobilenetv2-12.onnx');
@@ -115,6 +122,9 @@ async function computeDHash(image) {
  * @returns {Promise<{ embedding: number[], dHash: string }>}
  */
 async function extractVisualFeatures(imageBuffer) {
+  if (!ort || !Jimp) {
+    return null;
+  }
   const image = await Jimp.read(imageBuffer);
   const dHash = await computeDHash(image);
 

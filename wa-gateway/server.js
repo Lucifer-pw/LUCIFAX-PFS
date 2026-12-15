@@ -3176,6 +3176,8 @@ async function performSelfUpdate(remote) {
     'notification-dispatcher.js',
     'ocr-engine.js',
     'bank-slip-parser.js',
+    'onnx-visual-matcher.js',
+    'package.json',
     'test-wavis-engine.js',
     'update.sh',
     'update.bat',
