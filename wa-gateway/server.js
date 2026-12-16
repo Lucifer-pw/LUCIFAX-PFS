@@ -47,7 +47,8 @@ const {
   useMultiFileAuthState,
   DisconnectReason,
   fetchLatestBaileysVersion,
-  downloadMediaMessage
+  downloadMediaMessage,
+  makeCacheableSignalKeyStore
 } = require('@whiskeysockets/baileys');
 
 const ocrEngine = require('./ocr-engine');
@@ -1229,9 +1230,15 @@ async function startBaileys() {
 
     const sock = makeWASocket({
       version,
-      auth: state,
+      auth: {
+        creds: state.creds,
+        keys: typeof makeCacheableSignalKeyStore === 'function'
+          ? makeCacheableSignalKeyStore(state.keys, pino({ level: 'silent' }))
+          : state.keys,
+      },
       logger: pino({ level: 'silent' }),
       browser: ['Lucifax-PFS AI Scanner', 'Chrome', '1.0.0'],
+      syncFullHistory: false,
       connectTimeoutMs: 60000,
       defaultQueryTimeoutMs: 0,
       keepAliveIntervalMs: 25000,

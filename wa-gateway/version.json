@@ -1,7 +1,7 @@
 {
-  "gateway": "3.3.401",
+  "gateway": "3.3.402",
   "files": {
-    "server.js": "3.3.401",
+    "server.js": "3.3.402",
     "autonomous-po-processor.js": "3.3.387",
     "wavis-interactive-engine.js": "3.3.394",
     "wavis-pdf-generator.js": "3.3.362",
@@ -15,5 +15,5 @@
     "update.bat": "3.3.398"
   },
   "updatedAt": "2026-12-16",
-  "changelog": "v3.3.401: Tambahkan graceful shutdown (SIGINT/SIGTERM) agar Ctrl+C/pkill menutup WebSocket WhatsApp & buffer dengan rapi dan mencegah 503 saat restart."
+  "changelog": "v3.3.402: Upgrade @whiskeysockets/baileys ke v7.2.3 + makeCacheableSignalKeyStore untuk dukungan penuh sesi @lid WhatsApp Web terbaru."
 }
