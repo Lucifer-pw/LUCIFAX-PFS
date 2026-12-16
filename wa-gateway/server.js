@@ -3361,3 +3361,40 @@ async function checkForUpdates() {
     console.log(`[UPDATE CHECK] ⚠️ Gagal cek update: ${e.message}`);
   }
 }
+
+let isShuttingDown = false;
+async function gracefulShutdown(signal) {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  console.log(`\n[SHUTDOWN] 🛑 Menerima sinyal ${signal}. Menutup sesi WhatsApp & buffer dengan rapi...`);
+  const forceExitTimer = setTimeout(() => process.exit(0), 2500);
+  forceExitTimer.unref?.();
+
+  try {
+    await Promise.race([
+      flushAllBuffers().catch(() => {}),
+      new Promise(r => setTimeout(r, 1200)),
+    ]);
+  } catch (_) {}
+
+  try {
+    cleanupSocket();
+  } catch (_) {}
+
+  try {
+    await Promise.race([
+      firebaseAdapter.updateGatewayStatus({
+        status: 'DISCONNECTED',
+        lastDisconnectReason: `GRACEFUL_SHUTDOWN_${signal}`,
+      }).catch(() => {}),
+      new Promise(r => setTimeout(r, 800)),
+    ]);
+  } catch (_) {}
+
+  console.log('[SHUTDOWN] ✅ Sesi WhatsApp ditutup bersih. Sampai jumpa!');
+  clearTimeout(forceExitTimer);
+  process.exit(0);
+}
+
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
