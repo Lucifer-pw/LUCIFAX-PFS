@@ -4764,6 +4764,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
         children: [
           // ── Filter Bar & Deficit Alert ──
           Container(
+            width: double.infinity,
             padding: EdgeInsets.symmetric(
               horizontal: isMobile ? 8 : 12,
               vertical: isMobile ? 6 : 8,
@@ -4772,91 +4773,99 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
               color: Color(0xFF1E293B),
               border: Border(bottom: BorderSide(color: Color(0xFF334155))),
             ),
-            child: Row(
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                // Filter chip: Semua SKU
-                InkWell(
-                  onTap: () => onToggleDeficitFilter(false),
-                  borderRadius: BorderRadius.circular(6),
-                  child: Container(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: isMobile ? 8 : 10,
-                      vertical: isMobile ? 4 : 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: !showOnlyDeficit
-                          ? const Color(0xFF38BDF8).withOpacity(0.2)
-                          : Colors.transparent,
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    // Filter chip: Semua SKU
+                    InkWell(
+                      onTap: () => onToggleDeficitFilter(false),
                       borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: !showOnlyDeficit
-                            ? const Color(0xFF38BDF8)
-                            : const Color(0xFF475569),
-                      ),
-                    ),
-                    child: Text(
-                      'Semua SKU (${summary.items.length})',
-                      style: TextStyle(
-                        color: !showOnlyDeficit ? const Color(0xFF38BDF8) : const Color(0xFF94A3B8),
-                        fontWeight: FontWeight.bold,
-                        fontSize: isMobile ? 10 : 11,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-
-                // Filter chip: Butuh Restock (Order Pabrik)
-                InkWell(
-                  onTap: () => onToggleDeficitFilter(true),
-                  borderRadius: BorderRadius.circular(6),
-                  child: Container(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: isMobile ? 8 : 10,
-                      vertical: isMobile ? 4 : 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: showOnlyDeficit
-                          ? const Color(0xFFEF4444).withOpacity(0.25)
-                          : (summary.totalDeficitSkuCount > 0
-                              ? const Color(0xFFEF4444).withOpacity(0.12)
-                              : Colors.transparent),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: showOnlyDeficit
-                            ? const Color(0xFFEF4444)
-                            : (summary.totalDeficitSkuCount > 0
-                                ? const Color(0xFFEF4444).withOpacity(0.6)
-                                : const Color(0xFF475569)),
-                        width: showOnlyDeficit ? 1.5 : 1,
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          summary.totalDeficitSkuCount > 0 ? '🚨' : '📦',
-                          style: TextStyle(fontSize: isMobile ? 11 : 12),
+                      child: Container(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isMobile ? 8 : 10,
+                          vertical: isMobile ? 4 : 5,
                         ),
-                        const SizedBox(width: 4),
-                        Text(
-                          'Butuh Restock (${summary.totalDeficitSkuCount})',
+                        decoration: BoxDecoration(
+                          color: !showOnlyDeficit
+                              ? const Color(0xFF38BDF8).withOpacity(0.2)
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: !showOnlyDeficit
+                                ? const Color(0xFF38BDF8)
+                                : const Color(0xFF475569),
+                          ),
+                        ),
+                        child: Text(
+                          'Semua SKU (${summary.items.length})',
                           style: TextStyle(
-                            color: summary.totalDeficitSkuCount > 0
-                                ? const Color(0xFFEF4444)
-                                : const Color(0xFF94A3B8),
+                            color: !showOnlyDeficit ? const Color(0xFF38BDF8) : const Color(0xFF94A3B8),
                             fontWeight: FontWeight.bold,
                             fontSize: isMobile ? 10 : 11,
                           ),
                         ),
-                      ],
+                      ),
                     ),
-                  ),
+
+                    // Filter chip: Butuh Restock (Order Pabrik)
+                    InkWell(
+                      onTap: () => onToggleDeficitFilter(true),
+                      borderRadius: BorderRadius.circular(6),
+                      child: Container(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isMobile ? 8 : 10,
+                          vertical: isMobile ? 4 : 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: showOnlyDeficit
+                              ? const Color(0xFFEF4444).withOpacity(0.25)
+                              : (summary.totalDeficitSkuCount > 0
+                                  ? const Color(0xFFEF4444).withOpacity(0.12)
+                                  : Colors.transparent),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: showOnlyDeficit
+                                ? const Color(0xFFEF4444)
+                                : (summary.totalDeficitSkuCount > 0
+                                    ? const Color(0xFFEF4444).withOpacity(0.6)
+                                    : const Color(0xFF475569)),
+                            width: showOnlyDeficit ? 1.5 : 1,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              summary.totalDeficitSkuCount > 0 ? '🚨' : '📦',
+                              style: TextStyle(fontSize: isMobile ? 11 : 12),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              'Butuh Restock (${summary.totalDeficitSkuCount})',
+                              style: TextStyle(
+                                color: summary.totalDeficitSkuCount > 0
+                                    ? const Color(0xFFEF4444)
+                                    : const Color(0xFF94A3B8),
+                                fontWeight: FontWeight.bold,
+                                fontSize: isMobile ? 10 : 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
 
-                const Spacer(),
-
-                // Deficit Alert Summary on the right
+                // Deficit Alert Summary
                 if (summary.totalDeficitSkuCount > 0)
                   Container(
                     padding: EdgeInsets.symmetric(
@@ -4873,12 +4882,14 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                       children: [
                         const Icon(Icons.factory_rounded, size: 13, color: Color(0xFFEF4444)),
                         const SizedBox(width: 4),
-                        Text(
-                          'Defisit Muatan: ${summary.totalDeficitKartonStr} (${NumberFormat('#,##0', 'id_ID').format(summary.totalDeficitQty.toInt())} Pcs)',
-                          style: TextStyle(
-                            color: const Color(0xFFEF4444),
-                            fontWeight: FontWeight.bold,
-                            fontSize: isMobile ? 9.5 : 10.5,
+                        Flexible(
+                          child: Text(
+                            'Defisit Muatan: ${summary.totalDeficitKartonStr} (${NumberFormat('#,##0', 'id_ID').format(summary.totalDeficitQty.toInt())} Pcs)',
+                            style: TextStyle(
+                              color: const Color(0xFFEF4444),
+                              fontWeight: FontWeight.bold,
+                              fontSize: isMobile ? 9.5 : 10.5,
+                            ),
                           ),
                         ),
                       ],
@@ -4951,7 +4962,142 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                       ),
                     ),
                   )
-                : Scrollbar(
+                : isMobile
+                    ? ListView.builder(
+                        padding: const EdgeInsets.all(8),
+                        itemCount: displayedItems.length,
+                        itemBuilder: (context, idx) {
+                          final item = displayedItems[idx];
+                          final accentColor = item.isDeficit ? const Color(0xFFEF4444) : const Color(0xFF10B981);
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: item.isDeficit
+                                  ? const Color(0xFFEF4444).withOpacity(0.09)
+                                  : const Color(0xFF1E293B).withOpacity(0.65),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: item.isDeficit
+                                    ? const Color(0xFFEF4444).withOpacity(0.45)
+                                    : const Color(0xFF334155),
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Text('${idx + 1}.', style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11, fontWeight: FontWeight.bold)),
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: accentColor.withOpacity(0.16),
+                                        borderRadius: BorderRadius.circular(4),
+                                        border: Border.all(color: accentColor.withOpacity(0.45)),
+                                      ),
+                                      child: Text(
+                                        item.kodeInduk,
+                                        style: TextStyle(color: accentColor, fontWeight: FontWeight.bold, fontSize: 10),
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    if (item.isDeficit)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFEF4444).withOpacity(0.2),
+                                          borderRadius: BorderRadius.circular(4),
+                                          border: Border.all(color: const Color(0xFFEF4444).withOpacity(0.6)),
+                                        ),
+                                        child: Text(
+                                          'ORDER: ${item.deficitKtnFormatted} (${NumberFormat('#,##0', 'id_ID').format(item.deficitPcs.toInt())} pcs)',
+                                          style: const TextStyle(color: Color(0xFFEF4444), fontWeight: FontWeight.bold, fontSize: 9.5),
+                                        ),
+                                      )
+                                    else if (item.remainingStockPcs == 0)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFF59E0B).withOpacity(0.15),
+                                          borderRadius: BorderRadius.circular(4),
+                                          border: Border.all(color: const Color(0xFFF59E0B).withOpacity(0.4)),
+                                        ),
+                                        child: const Text('⚠️ Pas 0 Ktn', style: TextStyle(color: Color(0xFFF59E0B), fontSize: 9.5, fontWeight: FontWeight.w600)),
+                                      )
+                                    else
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFF10B981).withOpacity(0.12),
+                                          borderRadius: BorderRadius.circular(4),
+                                          border: Border.all(color: const Color(0xFF10B981).withOpacity(0.35)),
+                                        ),
+                                        child: Text(
+                                          '✅ Sisa ${item.remainingStockKtnFormatted}',
+                                          style: const TextStyle(color: Color(0xFF10B981), fontSize: 9.5, fontWeight: FontWeight.w600),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  item.canonicalProductName,
+                                  style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                                ),
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 10,
+                                  runSpacing: 4,
+                                  children: [
+                                    Text(
+                                      'Muat: ${item.totalKartonFormatted} (${NumberFormat('#,##0', 'id_ID').format(item.totalQty)} pcs)',
+                                      style: const TextStyle(color: Color(0xFF10B981), fontSize: 10.5, fontWeight: FontWeight.w600),
+                                    ),
+                                    Text(
+                                      'Stok: ${item.currentStockKtnFormatted}',
+                                      style: const TextStyle(color: Color(0xFFE2E8F0), fontSize: 10.5),
+                                    ),
+                                    Text(
+                                      'Sisa: ${item.remainingStockKtnFormatted}',
+                                      style: TextStyle(
+                                        color: item.isDeficit ? const Color(0xFFEF4444) : const Color(0xFF94A3B8),
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    Text(
+                                      'Berat: ${item.totalWeightKg.toStringAsFixed(1)} kg',
+                                      style: const TextStyle(color: Color(0xFFFBBF24), fontSize: 10.5),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 7),
+                                Wrap(
+                                  spacing: 5,
+                                  runSpacing: 5,
+                                  children: item.allocations.map((alloc) {
+                                    return Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF38BDF8).withOpacity(0.12),
+                                        borderRadius: BorderRadius.circular(4),
+                                        border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.35)),
+                                      ),
+                                      child: Text(
+                                        '#${alloc.invoiceNo} ${alloc.customerName}: ${alloc.kartonFormatted}',
+                                        style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 9.5, fontWeight: FontWeight.w600),
+                                      ),
+                                    );
+                                  }).toList(),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      )
+                    : Scrollbar(
                     thumbVisibility: true,
                     child: SingleChildScrollView(
                       scrollDirection: Axis.vertical,
@@ -4959,11 +5105,11 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                       child: SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
                         child: DataTable(
-                          columnSpacing: isMobile ? 10 : 14,
-                          horizontalMargin: isMobile ? 8 : 10,
+                          columnSpacing: 14,
+                          horizontalMargin: 10,
                           headingRowHeight: 34,
-                          dataRowMinHeight: 36,
-                          dataRowMaxHeight: 50,
+                          dataRowMinHeight: 40,
+                          dataRowMaxHeight: double.infinity,
                           headingRowColor: MaterialStateProperty.all(const Color(0xFF10B981).withOpacity(0.15)),
                           headingTextStyle: const TextStyle(color: Color(0xFF10B981), fontWeight: FontWeight.bold, fontSize: 10.5),
                           columns: const [
@@ -5152,25 +5298,28 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                 ),
                                 DataCell(Text('${item.totalWeightKg.toStringAsFixed(1)} kg', style: const TextStyle(color: Color(0xFFFBBF24), fontSize: 10.5))),
                                 DataCell(
-                                  ConstrainedBox(
-                                    constraints: BoxConstraints(maxWidth: isMobile ? 260 : 480),
-                                    child: Wrap(
-                                      spacing: 4,
-                                      runSpacing: 2,
-                                      children: item.allocations.map((alloc) {
-                                        return Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFF38BDF8).withOpacity(0.12),
-                                            borderRadius: BorderRadius.circular(4),
-                                            border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.3)),
-                                          ),
-                                          child: Text(
-                                            '#${alloc.invoiceNo} ${alloc.customerName}: ${alloc.kartonFormatted}',
-                                            style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 9.5, fontWeight: FontWeight.w600),
-                                          ),
-                                        );
-                                      }).toList(),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 6),
+                                    child: ConstrainedBox(
+                                      constraints: BoxConstraints(maxWidth: isMobile ? 260 : 480),
+                                      child: Wrap(
+                                        spacing: 4,
+                                        runSpacing: 4,
+                                        children: item.allocations.map((alloc) {
+                                          return Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFF38BDF8).withOpacity(0.12),
+                                              borderRadius: BorderRadius.circular(4),
+                                              border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.3)),
+                                            ),
+                                            child: Text(
+                                              '#${alloc.invoiceNo} ${alloc.customerName}: ${alloc.kartonFormatted}',
+                                              style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 9.5, fontWeight: FontWeight.w600),
+                                            ),
+                                          );
+                                        }).toList(),
+                                      ),
                                     ),
                                   ),
                                 ),
