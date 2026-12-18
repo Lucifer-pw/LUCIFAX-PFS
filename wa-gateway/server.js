@@ -463,10 +463,10 @@ if (firebaseAdapter && typeof firebaseAdapter.listenToRecentMessageIds === 'func
 }
 
 // Dynamic Message Buffering / Debounce per Sender (Tahap 1: Gabung Chat Otomatis)
-// Combines separate bubble messages from the same sender within 20 seconds into 1 full order
+// Combines separate bubble messages from the same sender within 30s (max 1m) into 1 full order
 const pendingMessageBuffers = new Map();
-const DEBOUNCE_WAIT_MS = 20000; // 20 detik jeda tunggu pesan lanjutan
-const MAX_BUFFER_HOLD_MS = 60000; // 60 detik batas maksimal tunggu
+const DEBOUNCE_WAIT_MS = 30000; // 30 detik jeda tunggu pesan lanjutan
+const MAX_BUFFER_HOLD_MS = 60000; // 60 detik (1 menit) batas maksimal tunggu
 
 // In-memory cache for recent raw messages to support Baileys getMessage / retry requests
 const rawMessageCache = new Map();
@@ -1432,6 +1432,10 @@ async function startBaileys() {
     // Process a single incoming or history sync message
     async function processSingleMessage(m, isHistorySync = false) {
       if (!m || !m.message) return;
+      const preRemoteJid = m.key?.remoteJid || '';
+      if (preRemoteJid.endsWith('@g.us') || preRemoteJid === 'status@broadcast' || preRemoteJid.endsWith('@newsletter') || preRemoteJid.endsWith('@broadcast')) {
+        return; // Abaikan total pesan Grup, Status WA, dan Channel
+      }
       if (m.key?.fromMe) {
         wavisEngine.recordAdminActivity();
         return;
@@ -1575,7 +1579,7 @@ async function startBaileys() {
           }
         }
 
-        if (!isAllowed && matchedContact) {
+        if (!isAllowed && isLid && matchedContact) {
           const mcPhone = cleanPhone(matchedContact.phone);
           if (Array.from(whitelistNumbers).some(wn => cleanPhone(wn) === mcPhone || mcPhone.endsWith(cleanPhone(wn)))) {
             isAllowed = true;
@@ -2105,12 +2109,12 @@ async function startBaileys() {
       }
 
       // =========================================================================
-      // KHUSUS FORWARDED & QUOTED REPLY: BYPASS BUFFER & KIRIM TERPISAH
-      // Forwarded message = 1 PO dari 1 toko (sudah lengkap dalam 1 bubble)
+      // KHUSUS QUOTED REPLY: BYPASS BUFFER & KIRIM TERPISAH
       // Quoted reply = revisi/balasan ke invoice foto (harus jadi dokumen sendiri)
-      // TIDAK BOLEH digabung dengan pesan lain dalam buffer!
+      // Catatan: Pesan FORWARDED biasa (teks/list order) TETAP masuk Debounce Buffer
+      // 30 detik agar chat PO yang di-forward terpisah (misal list + nama toko) tergabung!
       // =========================================================================
-      if (isForwardedMessage || isQuotedReply) {
+      if (isQuotedReply) {
         // =========================================================================
         // KHUSUS BALASAN / QUOTED KE BUKTI TRANSFER (TRANSFER SLIP REPLY):
         // Pengguna membalas struk transfer dengan teks (misal nama toko "mister sosis"
@@ -2616,8 +2620,10 @@ async function startBaileys() {
       if (!Array.isArray(messages)) return;
       const isAppend = (type === 'append');
       for (const m of messages) {
-        if (!m?.message && m?.key && !m.key.fromMe) {
-          console.log(`[UPSERT STUB] ⚠️ Pesan masuk dari ${m.key.remoteJid || '?'} tanpa payload (stubType=${m.messageStubType ?? '-'}).`);
+        const jid = m?.key?.remoteJid || '';
+        const isNonPrivate = jid.endsWith('@g.us') || jid === 'status@broadcast' || jid.endsWith('@newsletter') || jid.endsWith('@broadcast');
+        if (!m?.message && m?.key && !m.key.fromMe && !isNonPrivate) {
+          console.log(`[UPSERT STUB] ⚠️ Pesan masuk dari ${jid || '?'} tanpa payload (stubType=${m.messageStubType ?? '-'}).`);
         }
         if (m.key && m.message) {
           storeRawMessage(m.key.remoteJid, m.key.id, m.message);

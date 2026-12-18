@@ -163,19 +163,25 @@ class AutonomousPoProcessor {
       .replace(/[^a-zA-Z0-9\s]/g, ' ')
       .trim()
       .toLowerCase()
-      .replace(/^(?:(?:pak|bu|mas|mbak|kak|bos)\s+)?(?:(?:mau|tolong|mohon|minta)\s+)?(?:(?:order|pesan|po|pesen|buat|bikin|input)\s+)?(?:(?:dari|untuk|ke|toko|a\/n|an|atas\s+nama)\s+)+/i, '')
+      .replace(/^(?:assalam\s*u?\s*alaikum|waalaikum\s*salam|salam|permisi|punten|selamat\s+(?:pagi|siang|sore|malam)|halo|hai|pagi|siang|sore|malam)\s*/i, '')
+      .replace(/^(?:(?:pak|bu|mas|mbak|kak|bos)\s+)?(?:(?:mau|tolong|mohon|minta)\s+)?(?:(?:order|pesan|po|pesen|buat|bikin|input)\s+)?(?:(?:nggih|njih|ya|yah|pak|bu|mas|mbak|kak|bos|dari|untuk|ke|toko|a\/n|an|atas\s+nama)\s+)*/i, '')
       .replace(/\s+/g, ' ')
       .trim();
 
+    const greetingOnlyRegex = /^(?:assalam[a-z\s]*|waalaikum[a-z\s]*|permisi|punten|halo|hai|pagi|siang|sore|malam|order|pesan|nggih|njih|pak|bu|mas|mbak|kak|bos|terima\s*kasih|makasih|ok|oke|siap|\s)+$/i;
+    const genericWords = new Set(['pak', 'bu', 'mas', 'mbak', 'kak', 'bos', 'order', 'pesan', 'kirim', 'tolong', 'minta', 'nggih', 'njih', 'assalam', 'alaikum', 'assalamualaikum', 'toko', 'dari', 'untuk']);
+
     let hasExplicitStoreLine = false;
 
-    // 1. PRIORITAS UTAMA: Cek baris pesan untuk nama toko / alias / akronim
-    for (let i = 0; i < Math.min(lines.length, 3); i++) {
+    // 1. PRIORITAS UTAMA: Cek seluruh baris non-item untuk nama toko / alias / akronim
+    for (let i = 0; i < lines.length; i++) {
       const rawLine = lines[i].trim();
       if (!rawLine || qtyUnitRegex.test(rawLine) || scheduleRegex.test(rawLine)) continue;
+      if (greetingOnlyRegex.test(rawLine.replace(/[^a-zA-Z\s]/g, ' ').trim())) continue;
 
       const lineClean = stripOrderIntro(rawLine);
       if (!lineClean || lineClean.length < 2) continue;
+      if (greetingOnlyRegex.test(lineClean) || genericWords.has(lineClean)) continue;
       if (/^(fax|tel|telp|phone|hp|wa|alamat|kepada|no\s*invoice|tgl|tanggal|subtotal|grand\s*total)/i.test(lineClean)) continue;
       const validLetters = lineClean.replace(/[^a-zA-Z]/g, '');
       if (validLetters.length < 2) continue;
@@ -200,15 +206,17 @@ class AutonomousPoProcessor {
         if (found) return found;
       }
 
-      // Cek nama customer / alias langsung dengan proteksi kata pendek
+      // Cek nama customer / alias langsung dengan proteksi kata utuh (word boundary)
       const isSafeCustomerMatch = (targetName, queryLine) => {
-        if (!targetName || !queryLine || queryLine.length < 3) return false;
+        if (!targetName || !queryLine || targetName.length < 3 || queryLine.length < 3) return false;
+        if (genericWords.has(targetName) || genericWords.has(queryLine)) return false;
         const validQueryLetters = queryLine.replace(/[^a-zA-Z]/g, '');
         if (validQueryLetters.length < 3) return false;
         if (targetName === queryLine) return true;
-        if (queryLine.includes(targetName)) return true;
+        const escapedTarget = targetName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        if (new RegExp(`(?:^|\\s)${escapedTarget}(?:\\s|$)`, 'i').test(queryLine)) return true;
         if (queryLine.length >= 4) {
-          const words = targetName.split(/\s+/);
+          const words = targetName.split(/\s+/).filter(w => w.length >= 3 && !genericWords.has(w));
           if (words.some(w => w === queryLine || (queryLine.length >= 5 && w.includes(queryLine)))) {
             return true;
           }

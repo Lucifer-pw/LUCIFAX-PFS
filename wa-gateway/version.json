@@ -1,8 +1,8 @@
 {
-  "gateway": "3.3.402",
+  "gateway": "3.3.403",
   "files": {
-    "server.js": "3.3.402",
-    "autonomous-po-processor.js": "3.3.387",
+    "server.js": "3.3.403",
+    "autonomous-po-processor.js": "3.3.403",
     "wavis-interactive-engine.js": "3.3.394",
     "wavis-pdf-generator.js": "3.3.362",
     "firebase-adapter.js": "3.3.399",
@@ -14,6 +14,6 @@
     "update.sh": "3.3.398",
     "update.bat": "3.3.398"
   },
-  "updatedAt": "2026-12-16",
-  "changelog": "v3.3.402: Upgrade @whiskeysockets/baileys ke v7.2.3 + makeCacheableSignalKeyStore untuk dukungan penuh sesi @lid WhatsApp Web terbaru."
+  "updatedAt": "2026-12-18",
+  "changelog": "v3.3.403: Buffer 30s/1m & gabung forwarded PO terpisah, blokir total grup @g.us & status@broadcast, serta cegah salam pembuka dianggap nama customer."
 }
