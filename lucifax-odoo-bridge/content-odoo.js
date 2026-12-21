@@ -42,7 +42,7 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
           <span style="font-size: 18px; line-height: 1;">⚡</span>
           <div style="display: flex; flex-direction: column; line-height: 1.2;">
             <strong style="color: #38BDF8; font-size: 13.5px; font-weight: 800; letter-spacing: 0.5px;">L.O.R.A</strong>
-            <span style="color: #94A3B8; font-size: 9.5px; font-weight: normal; margin-top: 1px;">(Lucifax Odoo Robotic Assistant) v.1.2.11</span>
+            <span style="color: #94A3B8; font-size: 9.5px; font-weight: normal; margin-top: 1px;">(Lucifax Odoo Robotic Assistant) v.1.2.12</span>
           </div>
         </div>
         <div style="display: flex; gap: 6px;">
@@ -1019,7 +1019,11 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
     await waitForOdooRpcSettled(300);
 
     const container = document.querySelector('div[name="picking_type_id"], [data-name="picking_type_id"], .o_field_widget[name="picking_type_id"]');
-    let input = (container && container.querySelector('input')) || findFieldInput('picking_type_id', ['deliver to', 'kirim ke']);
+    const findDeliverInput = () =>
+      (container && container.querySelector('input')) ||
+      findFieldInput('picking_type_id', ['deliver to', 'kirim ke']);
+
+    let input = findDeliverInput();
     if (!input) {
       logMessage('⚠️ Field Deliver To (picking_type_id) tidak ditemukan.');
       clickTab('Products');
@@ -1028,15 +1032,19 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
 
     dismissOdooModals();
 
+    const isAlreadyJateng = (val) => {
+      const t = (val || '').toLowerCase();
+      return (t.includes('jawa') && t.includes('tengah')) || t.includes('jateng');
+    };
+
     // 1. Check if ALREADY set to Jawa Tengah
-    if (input.value && input.value.toLowerCase().includes('jawa tengah')) {
+    if (isAlreadyJateng(input.value)) {
       logMessage(`✓ Deliver To sudah Jawa Tengah: "${input.value.trim()}"`);
       clickTab('Products');
       await sleep(300);
       return true;
     }
 
-    // Helper to get clean dropdown options
     function getCleanDropdownOptions() {
       const visibleMenus = Array.from(document.querySelectorAll('ul.ui-autocomplete, .o-autocomplete--dropdown-menu, .dropdown-menu'))
         .filter(m => {
@@ -1045,9 +1053,9 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
         });
       let menuOptions = [];
       if (visibleMenus.length > 0) {
-        menuOptions = visibleMenus.flatMap(m => Array.from(m.querySelectorAll('.ui-menu-item, .dropdown-item, li.ui-menu-item')));
+        menuOptions = visibleMenus.flatMap(m => Array.from(m.querySelectorAll('.ui-menu-item:not(.o_m2o_dropdown_option), .dropdown-item, li.ui-menu-item')));
       } else {
-        menuOptions = Array.from(document.querySelectorAll('.ui-autocomplete .ui-menu-item, .o-autocomplete--dropdown-menu .dropdown-item, li.ui-menu-item'))
+        menuOptions = Array.from(document.querySelectorAll('.ui-autocomplete .ui-menu-item:not(.o_m2o_dropdown_option), .o-autocomplete--dropdown-menu .dropdown-item, li.ui-menu-item'))
           .filter(el => {
             const rect = el.getBoundingClientRect();
             return rect.width > 0 && rect.height > 0;
@@ -1061,83 +1069,140 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
       });
     }
 
-    // 2. Open dropdown by clicking caret button or input
-    const dropBtn = container?.querySelector('.o_dropdown_button, button, .fa-caret-down');
-    if (dropBtn) {
-      dropBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-      dropBtn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-      dropBtn.click();
-    } else {
+    function findJatengOption(options) {
+      return options.find(opt => {
+        const t = opt.innerText.toLowerCase();
+        return (t.includes('jawa') && t.includes('tengah')) || t.includes('jateng');
+      }) || null;
+    }
+
+    async function selectDropdownOption(matched, liveInput) {
+      logMessage(`✓ Memilih Deliver To: "${matched.innerText.trim()}"`);
+      const link = matched.querySelector('a') || matched;
+      link.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true, view: window }));
+      link.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+      link.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+      link.click();
+      matched.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+      matched.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+      matched.click();
+
+      await sleep(300);
+      await waitForOdooRpcSettled(400);
+
+      const curInput = findDeliverInput() || liveInput;
+      if (!isAlreadyJateng(curInput?.value)) {
+        try {
+          if (window.jQuery && curInput) {
+            const itemData = window.jQuery(matched).data('ui-autocomplete-item')
+                          || window.jQuery(matched).data('item.autocomplete');
+            if (itemData) {
+              window.jQuery(curInput).trigger('autocompleteselect', { item: itemData });
+              await sleep(300);
+              await waitForOdooRpcSettled(400);
+            }
+          }
+        } catch (_) {}
+      }
+      return isAlreadyJateng((findDeliverInput() || liveInput)?.value);
+    }
+
+    // 2. Strategy A: Clear existing default ("Surabaya: Receipts") and search "Jawa Tengah" directly
+    const searchKeywords = ['Jawa Tengah', 'Jawa Tengah: Receipts'];
+    for (const kw of searchKeywords) {
+      input = findDeliverInput();
+      if (!input) break;
+      dismissOdooModals();
+
       input.focus();
       input.click();
-    }
-    await sleep(250);
+      await sleep(100);
+      input.select();
+      document.execCommand('selectAll', false, null);
+      document.execCommand('delete', false, null);
+      document.execCommand('insertText', false, kw);
+      input.value = kw;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent('keyup', { key: 'h', bubbles: true }));
 
-    let cleanOptions = [];
-    for (let wait = 0; wait < 10; wait++) {
-      await sleep(200);
-      cleanOptions = getCleanDropdownOptions();
-      if (cleanOptions.length > 0) break;
+      try {
+        if (window.jQuery) {
+          window.jQuery(input).autocomplete('search', kw);
+        }
+      } catch (_) {}
+
+      let matched = null;
+      for (let wait = 0; wait < 14; wait++) {
+        await sleep(200);
+        const opts = getCleanDropdownOptions();
+        matched = findJatengOption(opts);
+        if (matched) break;
+      }
+
+      if (matched) {
+        const ok = await selectDropdownOption(matched, input);
+        if (ok) {
+          clickTab('Products');
+          await sleep(350);
+          await waitForOdooRpcSettled(300);
+          return true;
+        }
+      }
     }
 
-    // 3. If options didn't appear by clicking caret, type 'Jawa Tengah' directly
-    if (cleanOptions.length === 0) {
+    // 3. Strategy B: Clear input & open full dropdown via empty search / caret button (NEVER fallback to Surabaya)
+    input = findDeliverInput();
+    if (input) {
       input.focus();
       input.select();
       document.execCommand('selectAll', false, null);
       document.execCommand('delete', false, null);
-      document.execCommand('insertText', false, 'Jawa Tengah');
-      input.value = 'Jawa Tengah';
+      input.value = '';
       input.dispatchEvent(new Event('input', { bubbles: true }));
-      input.dispatchEvent(new KeyboardEvent('keyup', { key: 'h', bubbles: true }));
 
+      const dropBtn = container?.querySelector('.o_dropdown_button, button, .fa-caret-down');
+      if (dropBtn) {
+        dropBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        dropBtn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+        dropBtn.click();
+      }
+      try {
+        if (window.jQuery) {
+          window.jQuery(input).autocomplete('search', '');
+        }
+      } catch (_) {}
+
+      let matched = null;
       for (let wait = 0; wait < 12; wait++) {
         await sleep(200);
-        cleanOptions = getCleanDropdownOptions();
-        if (cleanOptions.length > 0) break;
-      }
-    }
-
-    if (cleanOptions.length > 0) {
-      const optionTexts = cleanOptions.map(opt => opt.innerText.trim());
-      logMessage(`ℹ️ Pilihan Deliver To: [${optionTexts.join(' | ')}]`);
-
-      // Priority 1: Contains "jawa" and "tengah" (or "jateng")
-      let matched = cleanOptions.find(opt => {
-        const t = opt.innerText.toLowerCase();
-        return (t.includes('jawa') && t.includes('tengah')) || t.includes('jateng');
-      });
-
-      // Priority 2: Contains "receipt" or "penerimaan"
-      if (!matched) {
-        matched = cleanOptions.find(opt => {
-          const t = opt.innerText.toLowerCase();
-          return t.includes('receipt') || t.includes('penerimaan');
-        });
+        const opts = getCleanDropdownOptions();
+        if (wait === 4 && opts.length > 0) {
+          logMessage(`ℹ️ Pilihan Deliver To: [${opts.map(o => o.innerText.trim()).join(' | ')}]`);
+        }
+        matched = findJatengOption(opts);
+        if (matched) break;
       }
 
       if (matched) {
-        logMessage(`✓ Memilih Deliver To: "${matched.innerText.trim()}"`);
-        const link = matched.querySelector('a') || matched;
-        link.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true, view: window }));
-        link.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
-        link.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
-        link.click();
-        matched.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
-        matched.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
-        matched.click();
-
-        await sleep(350);
-        await waitForOdooRpcSettled(400);
-
-        clickTab('Products');
-        await sleep(350);
-        await waitForOdooRpcSettled(300);
-        return true;
+        const ok = await selectDropdownOption(matched, input);
+        if (ok) {
+          clickTab('Products');
+          await sleep(350);
+          await waitForOdooRpcSettled(300);
+          return true;
+        }
       }
+
+      // Prevent unwanted Odoo create modal on blur
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+      if (document.activeElement && typeof document.activeElement.blur === 'function') {
+        document.activeElement.blur();
+      }
+      await sleep(150);
+      dismissOdooModals();
     }
 
-    logMessage('⚠️ Tidak dapat menemukan pilihan yang cocok untuk Deliver To.');
+    logMessage('⚠️ Pilihan "Jawa Tengah: Receipts" tidak ditemukan di Deliver To.');
     clickTab('Products');
     await sleep(350);
     return false;
