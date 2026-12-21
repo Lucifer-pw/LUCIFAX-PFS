@@ -1717,4 +1717,35 @@ Hormat Kami: Setiawan
     );
     expect(draftsC.isEmpty, isTrue, reason: 'Daftar nama toko masuk ERP bukan PO!');
   });
+
+  test('Logistics truck-loading chat ("mobil box", "AW FF...20 K kecil") produces 0 drafts and does not false-match BRS COKLAT 13S 2', () async {
+    final parser = AiChatParserService();
+    final products = [
+      Product(id: 'BRS-13', name: 'BRS COKLAT 13S 2 500G', price: 27962, stock: 100, isiKarton: 15, sizeGrams: 500),
+      Product(id: 'RA-1000', name: 'ROLLADE AYAM 1000 G ( MBG )', price: 47000, stock: 100, isiKarton: 10, sizeGrams: 1000),
+    ];
+    final customers = [
+      Customer(id: 'H002', customerName: 'AW FROZEN FOOD', aliasName: 'AW FF', address: '', city: 'SEMARANG', province: 'JAWA TENGAH', country: 'INDONESIA', phone: '', ktpNumber: ''),
+      Customer(id: 'AD004', customerName: 'AHYAR', aliasName: 'AFM', address: '', city: 'BATANG', province: 'JAWA TENGAH', country: 'INDONESIA', phone: '', ktpNumber: ''),
+    ];
+
+    const loadingChat = '''
+Jadi nanti adu pantat...mobil box sdh sy taruh d rmh pak Ratna...
+Urutan pengiriman barang masuk duluan ke mobil box
+1. AW FF...20 K kecil dan 2 k besar
+2. AFM....70 k
+3. GRIYA....20 K
+4. MMM...19 K
+Total karton  kecil 131
+Total karton besar 2
+PLUS HADIAH PROGRAM DAN ALATNYA
+''';
+    final drafts = await parser.parseChatOrders(
+      rawChat: loadingChat,
+      products: products,
+      customers: customers,
+      rules: [],
+    );
+    expect(drafts.isEmpty, isTrue, reason: 'Info urutan muatan mobil box tidak boleh menjadi PO!');
+  });
 }

@@ -1309,5 +1309,90 @@ FS N. Refara MLT9772846`;
   console.log(`  ✓ 24B PASSED: Struk Teller BCA Rp ${resTeller.amount.toLocaleString('id-ID')} berhasil diekstrak!`);
   console.log('✅ Test 24 PASSED: Ekstraksi SeaBank & Teller BCA Terverifikasi 100%!');
 
+  // --- Test 25: Filter Pernyataan Cetak Invoice, Abaikan Faktur DIPINDAH, & Fitur "List PO AW FF" ---
+  console.log('\n--- Test 25: Statement Invoice Guard, DIPINDAH Skip & List PO Open ---');
+  assert.strictEqual(engine.classifyIntent('Untuk aw blm sy cetak invoice nya', []), 'UNKNOWN', 'Pernyataan belum cetak invoice BUKAN QUERY_INVOICE');
+  assert.strictEqual(engine.classifyIntent('List PO AW FF', []), 'LIST_OPEN_POS', 'List PO AW FF harus masuk LIST_OPEN_POS');
+  assert.strictEqual(engine.classifyIntent('daftar po afm', []), 'LIST_OPEN_POS', 'daftar po afm harus masuk LIST_OPEN_POS');
+  assert.strictEqual(engine.classifyIntent('list faktur mmm bulan november', []), 'LIST_MONTHLY_INVOICES', 'list faktur bulanan tetap LIST_MONTHLY_INVOICES');
+  assert.strictEqual(engine.classifyIntent('cek PO 697', []), 'QUERY_INVOICE', 'cek PO 697 tetap QUERY_INVOICE');
+
+  engine.mockInvoices = {
+    '714': {
+      invoiceNo: '714',
+      customerId: 'H002',
+      customerName: 'AW FROZEN FOOD',
+      aliasName: 'AW FF',
+      status: 'DIKIRIM',
+      statusTransfer: 'PAID',
+      erpSyncDate: new Date('2026-12-12T10:00:00Z'),
+      grandTotal: 15000000,
+      createdAt: new Date('2026-12-12T10:00:00Z'),
+      items: [{ productName: 'BRS MERAH', qty: 150, subtotal: 15000000 }]
+    },
+    '715': {
+      invoiceNo: '715',
+      customerId: 'H002',
+      customerName: 'AW FROZEN FOOD',
+      aliasName: 'AW FF',
+      status: 'PARSIAL',
+      statusTransfer: 'UNPAID',
+      erpSyncDate: null,
+      grandTotal: 32598390,
+      createdAt: new Date('2026-12-14T10:00:00Z'),
+      items: [{ productName: 'BRS MERAH', qty: 600, subtotal: 32598390 }]
+    },
+    '717': {
+      invoiceNo: '717',
+      customerId: 'H002',
+      customerName: 'AW FROZEN FOOD',
+      aliasName: 'AW FF',
+      status: 'DIPINDAH',
+      statusTransfer: 'PAID',
+      erpSyncDate: null,
+      grandTotal: 0,
+      note: 'DIPINDAH KE INVOICE #715',
+      movedToInvoice: '715',
+      createdAt: new Date('2026-12-21T10:00:00Z'),
+      items: []
+    },
+    '718': {
+      invoiceNo: '718',
+      customerId: 'H002',
+      customerName: 'AW FROZEN FOOD',
+      aliasName: 'AW FF',
+      status: 'DIKIRIM',
+      statusTransfer: 'PAID',
+      erpSyncDate: null,
+      grandTotal: 11007300,
+      createdAt: new Date('2026-12-18T10:00:00Z'),
+      items: [{ productName: 'BRS MERAH', qty: 300, subtotal: 11007300 }]
+    }
+  };
+  engine.autoPoProcessor = {
+    refreshCacheIfNeeded: async () => {},
+    cachedCustomers: [
+      { id: 'H002', customerName: 'AW FROZEN FOOD', aliasName: 'AW FF', city: 'SEMARANG', province: 'JAWA TENGAH' }
+    ],
+    cachedProducts: [],
+    cachedRules: []
+  };
+
+  // resolveInvoiceData harus melewati #717 (DIPINDAH) dan memilih #718 (aktif terakhir)
+  const resolvedAw = await engine.resolveInvoiceData('faktur AW FF', 'Rogue');
+  assert.strictEqual(String(resolvedAw.invNo), '718', 'Faktur terakhir AW FF harus #718, bukan #717 DIPINDAH');
+  console.log(`  ✓ 25A PASSED: resolveInvoiceData melewatkan #717 DIPINDAH dan mengambil #${resolvedAw.invNo}!`);
+
+  // handleOpenPoListQuery hanya menampilkan #715 dan #718, TIDAK menampilkan #714 (sudah DIKIRIM+PAID+ERP) dan #717 (DIPINDAH)
+  const openPoReply = await engine.handleOpenPoListQuery('List PO AW FF', 'Rogue');
+  assert(openPoReply.includes('#715'), '#715 (PARSIAL/UNPAID/Belum ERP) harus tampil');
+  assert(openPoReply.includes('#718'), '#718 (DIKIRIM/PAID/Belum ERP) harus tampil');
+  assert(!openPoReply.includes('#714'), '#714 (sudah DIKIRIM + PAID + Sudah ERP) TIDAK boleh tampil');
+  assert(!openPoReply.includes('#717'), '#717 (DIPINDAH) TIDAK boleh tampil');
+  assert(openPoReply.includes('PARSIAL | UNPAID | Belum ERP'), 'Detail status #715 harus lengkap');
+  assert(openPoReply.includes('DIKIRIM | PAID | Belum ERP'), 'Detail status #718 harus lengkap');
+  console.log('  ✓ 25B PASSED: "List PO AW FF" memfilter ketat 3 syarat (Kirim, Paid, ERP) + mengabaikan DIPINDAH!');
+  console.log('✅ Test 25 PASSED!');
+
   console.log('\n🎉 SEMUA PENGUJIAN UNIT WavisInteractiveEngine LULUS 100%! 🚀');
 })();

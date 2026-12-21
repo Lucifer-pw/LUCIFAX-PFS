@@ -443,14 +443,30 @@ class WavisInteractiveEngine {
       return 'REVISE_PO';
     }
 
-    // 4. Cek Pola Rekap / Daftar Faktur Bulanan & Query Faktur Satuan
+    // 4. Cek Pola Rekap / Daftar Faktur Bulanan, List PO Aktif & Query Faktur Satuan
     const hasMonth = Boolean(extractMonthYear(clean));
     const isListOrRekap = /\b(list|daftar|rekap|semua|histori|riwayat)\b/i.test(clean);
+    const hasExplicitInvNumber = /(?:faktur|invoice|nota|po|#)\s*(?:no|nomor|nomer|#)?\s*\d{2,6}\b/i.test(clean);
+    const isListOpenPoPattern = /\b(?:list|daftar)\s+po\b/i.test(clean) && !hasMonth && !isPdfRequest && !hasExplicitInvNumber;
     const invoicePattern = /\b(faktur|invoice|nota)\b|\b(?:data|cek|tampilkan|lihat|info|kirimkan)\s+po\b|\bpo\s*(?:no|nomor|nomer|#)?\s*\d{2,6}\b/i;
+
+    if (isListOpenPoPattern) {
+      return 'LIST_OPEN_POS';
+    }
 
     if (invoicePattern.test(clean) || isPdfRequest || (isListOrRekap && hasMonth)) {
       if (/\b(revisi|ubah|ganti|tambah|tambahkan|kurang|batal|edit|tukar|hapus|dihapus|di\s*hapus|buang|dibuang|cancel|coret|cuman|cuma|hanya|saja|sj|sja|harusnya)\b/i.test(clean)) {
         return 'REVISE_PO';
+      }
+
+      // Deteksi pernyataan operasional internal bukan pertanyaan faktur (misal: "Untuk aw blm sy cetak invoice nya")
+      const isStatusStatementAboutInvoice = !hasExplicitInvNumber && !isPdfRequest && !clean.includes('?') && (
+        /\b(?:blm|belum|sdh|sudah|udah|lg|lagi|mau|akan|sedang|ntar|nanti)\s+(?:sy|saya|aku|ku|kami|kita)\b/i.test(clean) ||
+        /\b(?:blm|belum|sdh|sudah|udah)\s+(?:di\s*)?(?:cetak|print|ttd|tandatangan|stempel|kasih|kirim|bawa|input|simpan|taruh)\b/i.test(clean)
+      ) && !/\b(?:cek|lihat|tampilkan|info|detail|data|mana|berapa|list|daftar|rekap)\b/i.test(clean);
+
+      if (isStatusStatementAboutInvoice) {
+        return 'UNKNOWN';
       }
 
       // Deteksi permintaan rekap / daftar faktur bulanan:
@@ -1170,15 +1186,24 @@ class WavisInteractiveEngine {
       };
     }
 
+    // Abaikan faktur DIPINDAH / Rp 0 pada pencarian tingkat pelanggan (kecuali semua faktur memang DIPINDAH)
+    const activeCustomerTransactions = allCustomerTransactions.filter(inv => {
+      const st = String(inv.status || '').toUpperCase();
+      const note = String(inv.note || '').toUpperCase();
+      const isMoved = st === 'DIPINDAH' || note.startsWith('DIPINDAH') || Boolean(inv.movedToInvoice) || (Number(inv.grandTotal) || 0) <= 0;
+      return !isMoved;
+    });
+    const searchableTransactions = activeCustomerTransactions.length > 0 ? activeCustomerTransactions : allCustomerTransactions;
+
     // LEVEL 2: Pencarian Berdasarkan Rentang Nominal ("14jt an")
     if (nominalRange) {
-      const matches = allCustomerTransactions.filter(inv => {
+      const matches = searchableTransactions.filter(inv => {
         const total = Number(inv.grandTotal) || 0;
         return total >= nominalRange.min && total <= nominalRange.max;
       });
 
       if (matches.length === 0) {
-        const latest = allCustomerTransactions[0];
+        const latest = searchableTransactions[0];
         const latestNominal = Math.round(latest.grandTotal || 0).toLocaleString('id-ID');
         return {
           notFoundMessage: `🤖 *[L-W.A.V.I.S]*\n` +
@@ -1197,10 +1222,141 @@ class WavisInteractiveEngine {
     }
 
     // LEVEL 3: Ambil Faktur Paling Terakhir Toko Tersebut (misal 'pdf shafa ff')
-    const latest = allCustomerTransactions[0];
+    const latest = searchableTransactions[0];
     const invNo = latest.invoiceNo || latest.id;
     if (!latest.invoiceNo) latest.invoiceNo = invNo;
     return { invData: latest, invNo, nominalRange: null, matchedCustomer, isLatestForCustomer: true };
+  }
+
+  /**
+   * Menangani Permintaan "List PO [Nama Toko]"
+   * Menampilkan seluruh PO yang BELUM memenuhi semua 3 syarat (Kirim: DIKIRIM, Bayar: PAID, ERP: Sudah ERP).
+   * Faktur yang sudah memenuhi semua 3 syarat (dan faktur DIPINDAH) otomatis tidak ditampilkan.
+   */
+  async handleOpenPoListQuery(text, senderName = 'Kak') {
+    try {
+      const clean = normalizeText(text);
+
+      await this.autoPoProcessor?.refreshCacheIfNeeded?.();
+      const customers = this.autoPoProcessor?.cachedCustomers || [];
+      const matchedCustomer = this.matchCustomerFromQuery(clean, customers);
+
+      if (!matchedCustomer) {
+        return `🤖 *[LIST PO AKTIF: L-W.A.V.I.S]*\n` +
+          `_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n` +
+          `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+          `Halo ${senderName}! Untuk melihat daftar PO yang masih berjalan (belum dikirim / belum lunas / belum ERP), mohon sebutkan nama tokonya ya. 😊\n\n` +
+          `💡 *Contoh:* \`List PO AW FF\` atau \`List PO AFM\`.`;
+      }
+
+      const db = this.firebaseAdapter?.db || this.firebaseAdapter?.clientDb;
+      let allCustomerTransactions = [];
+
+      if (!db && this.mockInvoices) {
+        const cNameNorm = normalizeText(matchedCustomer.customerName || matchedCustomer.name || '');
+        const cAliasNorm = normalizeText(matchedCustomer.aliasName || matchedCustomer.alias || '');
+        allCustomerTransactions = Object.values(this.mockInvoices).filter(inv => {
+          const invCust = normalizeText(inv.customerName || '');
+          const invAlias = normalizeText(inv.aliasName || '');
+          return (cNameNorm && (invCust.includes(cNameNorm) || cNameNorm.includes(invCust))) ||
+                 (cAliasNorm && (invAlias.includes(cAliasNorm) || cAliasNorm.includes(invAlias) || invCust.includes(cAliasNorm)));
+        });
+      }
+
+      if (db) {
+        const queryCol = async (field, val) => {
+          if (!val) return [];
+          if (this.firebaseAdapter.mode === 'admin') {
+            const snap = await db.collection('transactions').where(field, '==', val).get();
+            return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+          } else if (this.firebaseAdapter.clientSdk) {
+            const { collection, query, where, getDocs } = this.firebaseAdapter.clientSdk;
+            const snap = await getDocs(query(collection(db, 'transactions'), where(field, '==', val)));
+            return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+          }
+          return [];
+        };
+
+        if (matchedCustomer.id) {
+          allCustomerTransactions = await queryCol('customerId', matchedCustomer.id);
+        }
+        if (allCustomerTransactions.length === 0 && matchedCustomer.customerName) {
+          allCustomerTransactions = await queryCol('customerName', matchedCustomer.customerName);
+        }
+        if (allCustomerTransactions.length === 0 && matchedCustomer.aliasName) {
+          allCustomerTransactions = await queryCol('aliasName', matchedCustomer.aliasName);
+        }
+      }
+
+      const custDisplayName = matchedCustomer.aliasName
+        ? `${matchedCustomer.aliasName} (${matchedCustomer.customerName})`
+        : (matchedCustomer.customerName || 'Pelanggan');
+      const custShortName = matchedCustomer.aliasName || matchedCustomer.customerName || 'Pelanggan';
+
+      const openInvoices = [];
+      for (const inv of allCustomerTransactions) {
+        if (inv.isLocked === true) continue;
+        const shipStatus = String(inv.status || 'PENDING').toUpperCase();
+        const note = String(inv.note || '').toUpperCase();
+        const grandTotal = Number(inv.grandTotal) || 0;
+        const isMoved = shipStatus === 'DIPINDAH' || note.startsWith('DIPINDAH') || Boolean(inv.movedToInvoice) || grandTotal <= 0;
+        if (isMoved) continue;
+
+        const paidStatus = String(inv.statusTransfer || 'UNPAID').toUpperCase();
+        const hasErp = Boolean(inv.erpSyncDate);
+
+        const isAllDone = (shipStatus === 'DIKIRIM') && (paidStatus === 'PAID') && hasErp;
+        if (isAllDone) continue;
+
+        openInvoices.push({
+          invoiceNo: String(inv.invoiceNo || inv.id || '').replace(/^#/, ''),
+          grandTotal,
+          shipStatus,
+          paidStatus,
+          erpStatus: hasErp ? 'Sudah ERP' : 'Belum ERP',
+        });
+      }
+
+      openInvoices.sort((a, b) => {
+        const na = parseInt(a.invoiceNo.replace(/\D/g, ''), 10) || 0;
+        const nb = parseInt(b.invoiceNo.replace(/\D/g, ''), 10) || 0;
+        if (na !== nb) return na - nb;
+        return a.invoiceNo.localeCompare(b.invoiceNo);
+      });
+
+      if (openInvoices.length === 0) {
+        return `🤖 *[LIST PO AKTIF: L-W.A.V.I.S]*\n` +
+          `_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n` +
+          `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+          `🏢 *${custDisplayName}*\n\n` +
+          `✅ Semua PO untuk *${custShortName}* sudah berstatus lengkap (*DIKIRIM*, *PAID*, dan *Sudah ERP*)!\n` +
+          `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+          `ℹ️ _Faktur yang sudah memenuhi ke-3 syarat tersebut otomatis tidak ditampilkan di sini._`;
+      }
+
+      const fmtRp = (v) => `Rp ${Math.round(Number(v) || 0).toLocaleString('id-ID')}`;
+      let totalOpenNominal = 0;
+
+      let res = `🤖 *[LIST PO AKTIF: L-W.A.V.I.S]*\n`;
+      res += `_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n`;
+      res += `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
+      res += `🏢 *${custDisplayName}*\n`;
+      res += `Ditemukan *${openInvoices.length} PO* yang belum tuntas penuh:\n\n`;
+
+      openInvoices.forEach((po, idx) => {
+        totalOpenNominal += po.grandTotal;
+        res += `${idx + 1}. *#${po.invoiceNo}* | ${fmtRp(po.grandTotal)}\n`;
+        res += `   ↳ ${po.shipStatus} | ${po.paidStatus} | ${po.erpStatus}\n`;
+      });
+
+      res += `────────────────────\n`;
+      res += `💰 *Total Nominal PO Aktif:* ${fmtRp(totalOpenNominal)}\n`;
+      res += `ℹ️ _Faktur yang sudah DIKIRIM + PAID + Sudah ERP otomatis tidak ditampilkan._`;
+      return res;
+    } catch (err) {
+      console.error('[L-W.A.V.I.S OPEN PO LIST ERROR]', err.message);
+      return `⚠️ Maaf ${senderName}, terjadi kendala saat mengambil daftar PO aktif: ${err.message}`;
+    }
   }
 
   /**

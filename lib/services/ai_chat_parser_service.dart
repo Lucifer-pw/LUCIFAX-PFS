@@ -45,6 +45,20 @@ class AiChatParserService {
       }
     }
 
+    // Guard 3: Deteksi info muatan armada / urutan mobil box tanpa produk frozen food (misal: "adu pantat", "mobil box", "karton kecil", "total karton")
+    final isLogisticsLoadingInfo = RegExp(
+      r'\b(mobil\s*box|adu\s*pantat|urutan\s*pengiriman|masuk\s*duluan|karton\s*kecil|karton\s*besar|total\s*karton|muat\s*duluan)\b',
+      caseSensitive: false,
+    ).hasMatch(lowerChat);
+    final hasAnyFrozenProductWord = RegExp(
+      r'\b(rolade|rollade|kornet|sosis|baso|bakso|beres|beras|brs|nugget|tempura|siomay|otak|kaki\s*naga|scallop|miniku|bratwurst|bratwust|cocktail|burger|patty|dimsum)\b',
+      caseSensitive: false,
+    ).hasMatch(lowerChat);
+    if (isLogisticsLoadingInfo && !hasAnyFrozenProductWord) {
+      debugPrint('[AI PARSER] 🚚 Terdeteksi informasi muatan armada/mobil box tanpa nama produk frozen food. Skip pembuatan draft PO.');
+      return drafts;
+    }
+
     // 1. Separate rules by type
     final customerRules = rules.where((r) => r.type == 'customer_alias').toList();
     final productRules = rules.where((r) => r.type == 'product_alias').toList();
@@ -1930,11 +1944,14 @@ class AiChatParserService {
       final pName = p.name.toLowerCase();
       final pWords = pName.replaceAll(RegExp(r'[^a-z0-9\s]'), ' ').split(RegExp(r'\s+')).toSet();
       int score = 0;
+      bool matchedAlphaProductWord = false;
 
       for (var qw in qWords) {
+        final bool isAlphaToken = RegExp(r'[a-z]{3,}').hasMatch(qw);
         // Whole-word match
         if (pWords.contains(qw)) {
           score += 10;
+          if (isAlphaToken) matchedAlphaProductWord = true;
         } else {
           // Normalize spelling (e.g. rolade == rollade, bratwust == bratwurst, coctail == cocktail)
           bool normMatched = false;
@@ -1942,6 +1959,7 @@ class AiChatParserService {
             if (_isFuzzyWordMatch(qw, pw)) {
               score += 8;
               normMatched = true;
+              if (isAlphaToken) matchedAlphaProductWord = true;
               break;
             }
           }
@@ -1970,6 +1988,7 @@ class AiChatParserService {
       // A. "Beres" / "Beras" matches "BRS"
       if (queryHasBeres && (pWords.contains('brs') || pName.contains('brs'))) {
         score += 20;
+        matchedAlphaProductWord = true;
       }
 
       // B. "Merah" vs "Coklat" vs "Sapi" vs "Ayam"
@@ -1998,6 +2017,7 @@ class AiChatParserService {
         } else if (pWords.contains('coklat') || pName.contains('coklat')) {
           // In Fiva Beres, "sapi" is "BRS COKLAT"
           score += 40;
+          matchedAlphaProductWord = true;
         } else if (pWords.contains('merah') || pName.contains('merah')) {
           // "sapi" must never match BRS MERAH
           score -= 40;
@@ -2009,6 +2029,7 @@ class AiChatParserService {
       if (queryHasAyam) {
         if (pWords.contains('ayam') || pName.contains('ayam')) {
           score += 35;
+          matchedAlphaProductWord = true;
         }
         if (pWords.contains('sapi') || pName.contains('sapi')) {
           score -= 30;
@@ -2065,7 +2086,7 @@ class AiChatParserService {
       }
 
       // D. "ROLL" variant vs 1000g / Non-Roll
-      // Crucial: check isolated word tokens / boundaries, NEVER pName.contains('roll') because "rollade" contains "roll"!
+      // Crucial: check isolated word tokens / boundaries, NEVER hName.contains('roll') because "rollade" contains "roll"!
       final bool pIsRoll = pWords.contains('roll') ||
           pWords.contains('rol') ||
           RegExp(r'\b(roll|rol)s?\b', caseSensitive: false).hasMatch(pName);
@@ -2124,13 +2145,13 @@ class AiChatParserService {
         score -= 20;
       }
 
-      if (score > maxScore) {
+      if (matchedAlphaProductWord && score > maxScore) {
         maxScore = score;
         bestProduct = p;
       }
     }
 
-    return maxScore >= 4 ? bestProduct : null;
+    return maxScore >= 8 ? bestProduct : null;
   }
 
   /// Apply Bonus/Promo rules: auto-append bonus items based on customer & qty thresholds

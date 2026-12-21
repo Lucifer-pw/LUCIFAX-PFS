@@ -794,6 +794,14 @@ class AutonomousPoProcessor {
       }
     }
 
+    // Guard 3: Deteksi informasi muatan armada / mobil box tanpa nama produk frozen food
+    const hasLogisticsLoadingCue = /\b(mobil\s*box|adu\s*pantat|urutan\s*pengiriman|masuk\s*duluan|karton\s*kecil|karton\s*besar|total\s*karton|muat\s*duluan)\b/i.test(lowerChat);
+    const hasFrozenProductCue = /\b(rolade|rollade|kornet|sosis|baso|bakso|beres|beras|brs|nugget|tempura|siomay|otak|kaki\s*naga|scallop|miniku|bratwurst|bratwust|cocktail|burger|patty|dimsum)\b/i.test(lowerChat);
+    if (hasLogisticsLoadingCue && !hasFrozenProductCue) {
+      console.log('[AUTONOMOUS PO] 🚚 Terdeteksi info muatan armada/mobil box tanpa produk frozen food. Skip.');
+      return null;
+    }
+
     const customer = this.resolveCustomer(lines, senderPhone, pushName);
     if (!customer) {
       console.log(`[AUTONOMOUS PO] ⚠️ Customer belum dapat dipastikan dari pengirim (+${senderPhone}). Menunggu konfirmasi kasir.`);

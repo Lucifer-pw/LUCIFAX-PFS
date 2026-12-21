@@ -565,6 +565,13 @@ function _looksLikeNonPoReportOrCalc(t) {
     console.log('[NON-PO FILTER] 🛡️ Terdeteksi rumus perhitungan diskon/penjumlahan (=). Diabaikan sebagai bukan PO.');
     return true;
   }
+  // Abaikan chat operasional urutan muatan armada / rekap karton mobil box tanpa produk spesifik
+  const hasLogisticsLoadingCue = /\b(mobil\s*box|adu\s*pantat|urutan\s*pengiriman|masuk\s*duluan|karton\s*kecil|karton\s*besar|total\s*karton|muat\s*duluan)\b/i.test(t);
+  const hasFrozenProductCue = /\b(rolade|rollade|kornet|sosis|baso|bakso|beres|beras|brs|nugget|tempura|siomay|otak|kaki\s*naga|scallop|miniku|bratwurst|bratwust|cocktail|burger|patty|dimsum)\b/i.test(t);
+  if (hasLogisticsLoadingCue && !hasFrozenProductCue) {
+    console.log('[NON-PO FILTER] 🚚 Terdeteksi info muatan armada / total karton tanpa nama produk frozen food. Diabaikan sebagai bukan PO.');
+    return true;
+  }
   return false;
 }
 
@@ -773,8 +780,8 @@ async function flushMessageBuffer(bufferKey) {
 
     // 1. FILTER PRIVASI & KEAMANAN: JIKA KONTAK BERPERAN UMUM / ORANG LUAR (NON-KANTOR)
     if (!isOffice) {
-      // a) Jika mencoba tanya data perusahaan (Piutang, Stok Gudang, Faktur, Dokumen PDF, Revisi & Hapus PO) -> TOLAK SECARA SOPAN!
-      if (['QUERY_RECEIVABLES', 'QUERY_STOCK', 'QUERY_INVOICE', 'LIST_MONTHLY_INVOICES', 'SEND_PDF_INVOICE', 'SEND_PDF_RECEIVABLES', 'SEND_PDF_STOCK', 'REVISE_PO'].includes(interactiveIntent)) {
+      // a) Jika mencoba tanya data perusahaan (Piutang, Stok Gudang, Faktur, List PO, Dokumen PDF, Revisi & Hapus PO) -> TOLAK SECARA SOPAN!
+      if (['QUERY_RECEIVABLES', 'QUERY_STOCK', 'QUERY_INVOICE', 'LIST_MONTHLY_INVOICES', 'LIST_OPEN_POS', 'SEND_PDF_INVOICE', 'SEND_PDF_RECEIVABLES', 'SEND_PDF_STOCK', 'REVISE_PO'].includes(interactiveIntent)) {
         setTimeout(async () => {
           try {
             const res = `🤖 *[L-W.A.V.I.S]*\n_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -844,6 +851,15 @@ async function flushMessageBuffer(bufferKey) {
           await wavisEngine.sendReply(buf.senderJid, res, null, buf.senderPhone);
         } catch (err) {
           console.warn('[L-W.A.V.I.S MONTHLY INVOICE ERROR]', err.message);
+        }
+      }, 1000);
+    } else if (interactiveIntent === 'LIST_OPEN_POS') {
+      setTimeout(async () => {
+        try {
+          const res = await wavisEngine.handleOpenPoListQuery(combinedText, buf.senderName);
+          await wavisEngine.sendReply(buf.senderJid, res, null, buf.senderPhone);
+        } catch (err) {
+          console.warn('[L-W.A.V.I.S OPEN PO LIST ERROR]', err.message);
         }
       }, 1000);
     } else if (interactiveIntent === 'SEND_PDF_INVOICE') {
