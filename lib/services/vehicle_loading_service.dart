@@ -284,6 +284,10 @@ class VehicleLoadingService {
       double invWeight = 0.0;
 
       for (var item in tr.items) {
+        // For PARSIAL invoices, only count remaining unshipped qty!
+        final double effectiveQty = (tr.status == 'PARSIAL') ? item.remainingQty : item.qty;
+        if (effectiveQty <= 0.001) continue;
+
         final Product? matched = resolveProduct(item);
 
         // Determine effective kodeInduk
@@ -302,25 +306,25 @@ class VehicleLoadingService {
             ? matched.isiKarton
             : (isiKartonByKodeInduk[kLookup] ?? _inferIsiKartonFromName(canonicalName));
 
-        final double itemKarton = (isiKarton > 0 && item.qty > 0) ? (item.qty / isiKarton) : 0.0;
-        final double itemWeight = item.weightKg > 0 ? item.weightKg : (item.qty * item.sizeGrams / 1000.0);
+        final double itemKarton = (isiKarton > 0 && effectiveQty > 0) ? (effectiveQty / isiKarton) : 0.0;
+        final double itemWeight = (effectiveQty * item.sizeGrams) / 1000.0;
 
         final double stockPcs = stockByKodeInduk[kLookup] ?? (matched?.stock ?? 0.0);
         final double stockKtn = (isiKarton > 0 && stockPcs > 0) ? (stockPcs / isiKarton) : 0.0;
 
         invKarton += itemKarton;
-        invQty += item.qty;
+        invQty += effectiveQty;
         invWeight += itemWeight;
 
         grandTotalKarton += itemKarton;
-        grandTotalQty += item.qty;
+        grandTotalQty += effectiveQty;
         grandTotalWeightKg += itemWeight;
 
         final allocation = VehicleLoadingAllocation(
           invoiceNo: tr.invoiceNo.toString().replaceAll('#', ''),
           customerName: custName,
           city: tr.city,
-          qty: item.qty,
+          qty: effectiveQty,
           karton: itemKarton,
           weightKg: itemWeight,
           originalItemName: item.displayNameWithBonus,
@@ -334,7 +338,7 @@ class VehicleLoadingService {
             canonicalProductName: canonicalName,
             isiKarton: isiKarton,
             sizeGrams: matched?.sizeGrams ?? item.sizeGrams,
-            totalQty: item.qty,
+            totalQty: effectiveQty,
             totalKarton: itemKarton,
             totalWeightKg: itemWeight,
             currentStockPcs: stockPcs,
@@ -343,7 +347,7 @@ class VehicleLoadingService {
           );
         } else {
           final existing = groupedItems[effectiveKodeInduk]!;
-          existing.totalQty += item.qty;
+          existing.totalQty += effectiveQty;
           existing.totalKarton += itemKarton;
           existing.totalWeightKg += itemWeight;
           existing.allocations.add(allocation);

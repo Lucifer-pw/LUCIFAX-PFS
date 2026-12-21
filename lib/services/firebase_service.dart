@@ -1623,12 +1623,13 @@ class FirebaseService {
     return list;
   }
 
-  // Update delivery status (DIKIRIM / PENDING) and deliveryDate with automatic stock deduction/restoration
+  // Update delivery status (DIKIRIM / PARSIAL / PENDING) and deliveryDate with automatic stock deduction/restoration
   Future<void> updateTransactionDeliveryStatus(
     dynamic invoiceNo,
     String newStatus,
     DateTime? newDeliveryDate, {
     bool bypassStock = false,
+    Map<int, double>? shipQtyPerItemIndex,
   }) async {
     final invClean = invoiceNo.toString().replaceAll('#', '').trim();
     final docRef = _db.collection('transactions').doc(invClean);
@@ -1641,27 +1642,82 @@ class FirebaseService {
     final initTr = model_tr.Transaction.fromMap(initSnap.data()!, initSnap.id);
     final String oldStatus = initTr.status;
 
+    final isLa = initTr.isLampiran ||
+        invClean.toUpperCase().startsWith('LA') ||
+        getResolvedSourceInvoices(initTr).isNotEmpty;
+
+    // Build updated items & delivery batches for non-LA partial/full shipments
+    List<model_tr.TransactionItem> nextItems = List<model_tr.TransactionItem>.from(initTr.items);
+    List<model_tr.DeliveryBatch> nextBatches = List<model_tr.DeliveryBatch>.from(initTr.deliveryBatches);
+    String effectiveStatus = newStatus;
+    final DateTime shipDate = newDeliveryDate ?? DateTime.now();
+    final Map<int, double> currentShipmentByIdx = {};
+
+    if (!isLa && initTr.items.isNotEmpty) {
+      if (newStatus == 'PENDING') {
+        nextItems = initTr.items.map((it) => it.copyWith(deliveredQty: 0.0)).toList();
+        nextBatches = [];
+        effectiveStatus = 'PENDING';
+      } else if (newStatus == 'DIKIRIM') {
+        final List<model_tr.DeliveryBatchItem> batchItems = [];
+        for (int i = 0; i < initTr.items.length; i++) {
+          final item = initTr.items[i];
+          final double maxShippable = item.remainingQty;
+          final double shipNow = shipQtyPerItemIndex != null
+              ? (shipQtyPerItemIndex[i] ?? 0.0).clamp(0.0, maxShippable)
+              : maxShippable;
+
+          if (shipNow > 0.001) {
+            currentShipmentByIdx[i] = shipNow;
+            final double nextDeliv = (item.deliveredQty + shipNow).clamp(0.0, item.qty);
+            nextItems[i] = item.copyWith(deliveredQty: nextDeliv);
+            final double shipSubtotal = item.qty > 0 ? (item.subtotal * (shipNow / item.qty)) : 0.0;
+            batchItems.add(model_tr.DeliveryBatchItem(
+              productId: item.productId,
+              productName: item.productName,
+              qty: shipNow,
+              subtotal: shipSubtotal.roundToDouble(),
+              isBonus: item.isBonus,
+            ));
+          }
+        }
+
+        if (batchItems.isNotEmpty) {
+          nextBatches.add(model_tr.DeliveryBatch(
+            batchNumber: nextBatches.length + 1,
+            deliveryDate: shipDate,
+            items: batchItems,
+          ));
+        }
+
+        final bool allDone = nextItems.every((it) => it.isDeliveredDone);
+        final bool anyDelivered = nextItems.any((it) => it.deliveredQty > 0.001);
+        effectiveStatus = allDone ? 'DIKIRIM' : (anyDelivered ? 'PARSIAL' : 'PENDING');
+      }
+    }
+
     // DEVELOPER ADMINISTRATIVE BYPASS (DAB):
     // Pure delivery status & delivery date change WITHOUT mutating physical warehouse stock!
     if (bypassStock) {
-      final effectiveTglKirim = (newStatus == 'PENDING')
+      final effectiveTglKirim = (effectiveStatus == 'PENDING')
           ? null
-          : (newDeliveryDate != null ? Timestamp.fromDate(newDeliveryDate) : Timestamp.fromDate(DateTime.now()));
+          : Timestamp.fromDate(shipDate);
 
-      await docRef.update({
-        'status': newStatus,
+      final Map<String, dynamic> dabUpdate = {
+        'status': effectiveStatus,
         'deliveryDate': effectiveTglKirim,
-      });
-
-      final isLa = initTr.isLampiran ||
-          invClean.toUpperCase().startsWith('LA') ||
-          getResolvedSourceInvoices(initTr).isNotEmpty;
+      };
+      if (!isLa && initTr.items.isNotEmpty) {
+        dabUpdate['items'] = nextItems.map((e) => e.toMap()).toList();
+        dabUpdate['deliveryBatches'] = nextBatches.map((e) => e.toMap()).toList();
+      }
+      await docRef.update(dabUpdate);
 
       if (isLa) {
         final sourceIds = getResolvedSourceInvoices(initTr);
         for (var srcId in sourceIds) {
           await _db.collection('transactions').doc(srcId).update({
-            'status': newStatus,
+            'status': effectiveStatus,
             'deliveryDate': effectiveTglKirim,
           });
           final cRecSnap = await _db.collection('receivables').where('noInvoice', isEqualTo: srcId).get();
@@ -1682,10 +1738,6 @@ class FirebaseService {
       }
       return;
     }
-
-    final isLa = initTr.isLampiran ||
-        invClean.toUpperCase().startsWith('LA') ||
-        getResolvedSourceInvoices(initTr).isNotEmpty;
 
     if (isLa) {
       // =========================================================================
@@ -1995,22 +2047,27 @@ class FirebaseService {
       return;
     }
 
-    bool stockShouldDecrease = (oldStatus != 'DIKIRIM' && newStatus == 'DIKIRIM');
-    bool stockShouldIncrease = (oldStatus == 'DIKIRIM' && newStatus != 'DIKIRIM');
+    bool stockShouldDecrease = (newStatus == 'DIKIRIM' && currentShipmentByIdx.isNotEmpty);
+    bool stockShouldIncrease = (newStatus == 'PENDING' && (oldStatus == 'DIKIRIM' || oldStatus == 'PARSIAL'));
 
     final resolver = await _KodeIndukResolver.create(_db);
 
-    // Aggregate delta per kodeInduk
+    // Aggregate delta per kodeInduk (only by shipped delta or deliveredQty restored)
     final Map<String, double> deltaPerKodeInduk = {};
     if (stockShouldDecrease) {
-      for (var item in initTr.items) {
+      for (final entry in currentShipmentByIdx.entries) {
+        final item = initTr.items[entry.key];
+        final double shipQty = entry.value;
+        if (shipQty <= 0) continue;
         final kInduk = resolver.resolveKodeInduk(item.productId, item.productName);
-        deltaPerKodeInduk[kInduk] = (deltaPerKodeInduk[kInduk] ?? 0.0) - item.qty;
+        deltaPerKodeInduk[kInduk] = (deltaPerKodeInduk[kInduk] ?? 0.0) - shipQty;
       }
     } else if (stockShouldIncrease) {
       for (var item in initTr.items) {
+        final double restoreQty = item.deliveredQty > 0 ? item.deliveredQty : (oldStatus == 'DIKIRIM' ? item.qty : 0.0);
+        if (restoreQty <= 0) continue;
         final kInduk = resolver.resolveKodeInduk(item.productId, item.productName);
-        deltaPerKodeInduk[kInduk] = (deltaPerKodeInduk[kInduk] ?? 0.0) + item.qty;
+        deltaPerKodeInduk[kInduk] = (deltaPerKodeInduk[kInduk] ?? 0.0) + restoreQty;
       }
     }
 
@@ -2073,8 +2130,10 @@ class FirebaseService {
       }
 
       transaction.update(docRef, {
-        'status': newStatus,
-        'deliveryDate': newStatus == 'PENDING' ? null : (newDeliveryDate != null ? Timestamp.fromDate(newDeliveryDate) : null),
+        'status': effectiveStatus,
+        'deliveryDate': effectiveStatus == 'PENDING' ? null : Timestamp.fromDate(shipDate),
+        'items': nextItems.map((e) => e.toMap()).toList(),
+        'deliveryBatches': nextBatches.map((e) => e.toMap()).toList(),
       });
     });
 
@@ -2123,9 +2182,9 @@ class FirebaseService {
     // Auto-sync tglKirim to receivables collection
     try {
       final recSnap = await _db.collection('receivables').where('noInvoice', isEqualTo: invClean).get();
-      final effectiveTglKirim = (newStatus == 'PENDING')
+      final effectiveTglKirim = (effectiveStatus == 'PENDING')
           ? null
-          : (newDeliveryDate != null ? Timestamp.fromDate(newDeliveryDate) : null);
+          : Timestamp.fromDate(shipDate);
       for (var doc in recSnap.docs) {
         await doc.reference.update({
           'tglKirim': effectiveTglKirim,
@@ -2159,7 +2218,7 @@ class FirebaseService {
           bool allDelivered = true;
           for (var sibId in siblingIds) {
             if (sibId == invClean) {
-              if (newStatus != 'DIKIRIM') allDelivered = false;
+              if (effectiveStatus != 'DIKIRIM') allDelivered = false;
             } else {
               final sibSnap = await _db.collection('transactions').doc(sibId).get();
               if (sibSnap.exists) {
@@ -2466,16 +2525,64 @@ class FirebaseService {
     }
   }
 
-  // Move items between two invoices without affecting stock (status DIKIRIM)
+  // Move items between two invoices with stock safety for PENDING -> DIKIRIM/PARSIAL moves
   Future<void> moveInvoiceItems({
     required model_tr.Transaction sourceTr,
     required model_tr.Transaction targetTr,
+    List<model_tr.TransactionItem> newlyShippedItems = const [],
   }) async {
     final sourceRef = _db.collection('transactions').doc(sourceTr.invoiceNo.toString());
     final targetRef = _db.collection('transactions').doc(targetTr.invoiceNo.toString());
 
-    await sourceRef.set(sourceTr.toMap(), SetOptions(merge: true));
-    await targetRef.set(targetTr.toMap(), SetOptions(merge: true));
+    if (newlyShippedItems.isNotEmpty) {
+      final resolver = await _KodeIndukResolver.create(_db);
+      final Map<String, double> deltaPerKodeInduk = {};
+      for (final item in newlyShippedItems) {
+        if (item.qty <= 0) continue;
+        final kInduk = resolver.resolveKodeInduk(item.productId, item.productName);
+        deltaPerKodeInduk[kInduk] = (deltaPerKodeInduk[kInduk] ?? 0.0) - item.qty;
+      }
+
+      for (final entry in deltaPerKodeInduk.entries) {
+        final req = entry.value.abs();
+        final refs = resolver.getRefsForKodeInduk(entry.key);
+        for (final ref in refs) {
+          final pSnap = await ref.get();
+          if (pSnap.exists) {
+            final cur = (pSnap.data()?['stock'] ?? 0.0).toDouble();
+            if (cur < req) {
+              final pName = pSnap.data()?['name'] ?? entry.key;
+              throw Exception('STOK_TIDAK_CUKUP:\n• $pName (Stok Ada: ${cur.toInt()} pcs, Dibutuhkan: ${req.toInt()} pcs)');
+            }
+          }
+        }
+      }
+
+      await _db.runTransaction((tx) async {
+        final Map<String, DocumentSnapshot> pSnaps = {};
+        for (final entry in deltaPerKodeInduk.entries) {
+          for (final ref in resolver.getRefsForKodeInduk(entry.key)) {
+            final pSnap = await tx.get(ref);
+            if (pSnap.exists) pSnaps[ref.path] = pSnap;
+          }
+        }
+        for (final entry in deltaPerKodeInduk.entries) {
+          for (final ref in resolver.getRefsForKodeInduk(entry.key)) {
+            final pSnap = pSnaps[ref.path];
+            if (pSnap != null && pSnap.exists) {
+              final data = pSnap.data() as Map<String, dynamic>?;
+              final cur = (data?['stock'] ?? 0.0).toDouble();
+              tx.update(ref, {'stock': cur + entry.value});
+            }
+          }
+        }
+        tx.set(sourceRef, sourceTr.toMap(), SetOptions(merge: true));
+        tx.set(targetRef, targetTr.toMap(), SetOptions(merge: true));
+      });
+    } else {
+      await sourceRef.set(sourceTr.toMap(), SetOptions(merge: true));
+      await targetRef.set(targetTr.toMap(), SetOptions(merge: true));
+    }
 
     // Auto-sync to receivables collection
     try {
@@ -2516,8 +2623,8 @@ class FirebaseService {
     }
     final oldTr = model_tr.Transaction.fromMap(oldSnapInit.data()!, oldSnapInit.id);
 
-    final bool oldWasDelivered = (oldTr.status == 'DIKIRIM');
-    final bool newIsDelivered = (updatedTr.status == 'DIKIRIM');
+    final bool oldWasDelivered = (oldTr.status == 'DIKIRIM' || oldTr.status == 'PARSIAL');
+    final bool newIsDelivered = (updatedTr.status == 'DIKIRIM' || updatedTr.status == 'PARSIAL');
 
     // 2. RESOLVE KODE INDUK & CALCULATE NET STOCK DELTA PER KODE INDUK
     final resolver = await _KodeIndukResolver.create(_db);
@@ -2525,15 +2632,19 @@ class FirebaseService {
 
     if (oldWasDelivered) {
       for (var item in oldTr.items) {
+        final double oldDeliv = item.deliveredQty > 0 ? item.deliveredQty : (oldTr.status == 'DIKIRIM' ? item.qty : 0.0);
+        if (oldDeliv <= 0) continue;
         final kInduk = resolver.resolveKodeInduk(item.productId, item.productName);
-        netStockDeltaPerKodeInduk[kInduk] = (netStockDeltaPerKodeInduk[kInduk] ?? 0.0) + item.qty;
+        netStockDeltaPerKodeInduk[kInduk] = (netStockDeltaPerKodeInduk[kInduk] ?? 0.0) + oldDeliv;
       }
     }
 
     if (newIsDelivered) {
       for (var item in updatedTr.items) {
+        final double newDeliv = updatedTr.status == 'DIKIRIM' ? item.qty : item.deliveredQty;
+        if (newDeliv <= 0) continue;
         final kInduk = resolver.resolveKodeInduk(item.productId, item.productName);
-        netStockDeltaPerKodeInduk[kInduk] = (netStockDeltaPerKodeInduk[kInduk] ?? 0.0) - item.qty;
+        netStockDeltaPerKodeInduk[kInduk] = (netStockDeltaPerKodeInduk[kInduk] ?? 0.0) - newDeliv;
       }
     }
 
@@ -2706,7 +2817,7 @@ class FirebaseService {
         getResolvedSourceInvoices(initTr).isNotEmpty;
 
     // Single-cut stock rule: LA never deducted stock directly, so deleting LA should NEVER restore physical stock!
-    final bool wasDelivered = (initTr.status == 'DIKIRIM') && !isLa;
+    final bool wasDelivered = (initTr.status == 'DIKIRIM' || initTr.status == 'PARSIAL') && !isLa;
 
     final resolver = await _KodeIndukResolver.create(_db);
 
@@ -2714,8 +2825,10 @@ class FirebaseService {
     final Map<String, double> totalQtyPerKodeInduk = {};
     if (wasDelivered) {
       for (var item in initTr.items) {
+        final double deliv = item.deliveredQty > 0 ? item.deliveredQty : (initTr.status == 'DIKIRIM' ? item.qty : 0.0);
+        if (deliv <= 0) continue;
         final kInduk = resolver.resolveKodeInduk(item.productId, item.productName);
-        totalQtyPerKodeInduk[kInduk] = (totalQtyPerKodeInduk[kInduk] ?? 0.0) + item.qty;
+        totalQtyPerKodeInduk[kInduk] = (totalQtyPerKodeInduk[kInduk] ?? 0.0) + deliv;
       }
     }
 

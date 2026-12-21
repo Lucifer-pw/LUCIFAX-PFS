@@ -321,9 +321,21 @@ class TransactionProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> updateDeliveryStatus(dynamic invoiceNo, String status, DateTime? deliveryDate, {bool? bypassStock}) async {
+  Future<void> updateDeliveryStatus(
+    dynamic invoiceNo,
+    String status,
+    DateTime? deliveryDate, {
+    bool? bypassStock,
+    Map<int, double>? shipQtyPerItemIndex,
+  }) async {
     final bool bypass = bypassStock ?? _isDabModeActive;
-    await _dbService.updateTransactionDeliveryStatus(invoiceNo, status, deliveryDate, bypassStock: bypass);
+    await _dbService.updateTransactionDeliveryStatus(
+      invoiceNo,
+      status,
+      deliveryDate,
+      bypassStock: bypass,
+      shipQtyPerItemIndex: shipQtyPerItemIndex,
+    );
     notifyListeners();
   }
 

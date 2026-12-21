@@ -5,6 +5,7 @@ class TransactionItem {
   final String productName;
   final double price;
   final double qty; // in pieces
+  final double deliveredQty; // in pieces (physical qty shipped so far)
   final double discountPercent; // e.g. 17.5 for 17.5%
   final double subtotal;
   final double sizeGrams;
@@ -16,11 +17,17 @@ class TransactionItem {
     required this.productName,
     required this.price,
     required this.qty,
+    double? deliveredQty,
     required this.discountPercent,
     required this.subtotal,
     required this.sizeGrams,
     this.isBonus = false,
-  }) : weightKg = (qty * sizeGrams) / 1000.0;
+  })  : deliveredQty = (deliveredQty ?? 0.0).clamp(0.0, qty),
+        weightKg = (qty * sizeGrams) / 1000.0;
+
+  double get remainingQty => (qty - deliveredQty).clamp(0.0, qty);
+  bool get isDeliveredDone => remainingQty <= 0.001;
+  double get deliveredSubtotal => qty > 0 ? (subtotal * (deliveredQty / qty)) : 0.0;
 
   /// Returns the product name cleaned of any redundant '(BONUS)' text
   String get cleanProductName {
@@ -33,12 +40,43 @@ class TransactionItem {
     return isBonus ? '$clean (BONUS)' : clean;
   }
 
-  factory TransactionItem.fromMap(Map<String, dynamic> map) {
+  TransactionItem copyWith({
+    String? productId,
+    String? productName,
+    double? price,
+    double? qty,
+    double? deliveredQty,
+    double? discountPercent,
+    double? subtotal,
+    double? sizeGrams,
+    bool? isBonus,
+  }) {
+    return TransactionItem(
+      productId: productId ?? this.productId,
+      productName: productName ?? this.productName,
+      price: price ?? this.price,
+      qty: qty ?? this.qty,
+      deliveredQty: deliveredQty ?? this.deliveredQty,
+      discountPercent: discountPercent ?? this.discountPercent,
+      subtotal: subtotal ?? this.subtotal,
+      sizeGrams: sizeGrams ?? this.sizeGrams,
+      isBonus: isBonus ?? this.isBonus,
+    );
+  }
+
+  factory TransactionItem.fromMap(Map<String, dynamic> map, {String? parentStatus}) {
+    final double qtyVal = (map['qty'] ?? 0.0).toDouble();
+    final bool hasDeliveredField = map.containsKey('deliveredQty') && map['deliveredQty'] != null;
+    final double deliveredVal = hasDeliveredField
+        ? (map['deliveredQty'] as num).toDouble()
+        : ((parentStatus == 'DIKIRIM') ? qtyVal : 0.0);
+
     return TransactionItem(
       productId: map['productId'] ?? '',
       productName: map['productName'] ?? '',
       price: (map['price'] ?? 0.0).toDouble(),
-      qty: (map['qty'] ?? 0.0).toDouble(),
+      qty: qtyVal,
+      deliveredQty: deliveredVal,
       discountPercent: (map['discountPercent'] ?? 0.0).toDouble(),
       subtotal: (map['subtotal'] ?? 0.0).toDouble(),
       sizeGrams: (map['sizeGrams'] ?? 0.0).toDouble(),
@@ -52,11 +90,89 @@ class TransactionItem {
       'productName': productName,
       'price': price,
       'qty': qty,
+      'deliveredQty': deliveredQty,
       'discountPercent': discountPercent,
       'subtotal': subtotal,
       'sizeGrams': sizeGrams,
       'weightKg': weightKg,
       'isBonus': isBonus,
+    };
+  }
+}
+
+class DeliveryBatchItem {
+  final String productId;
+  final String productName;
+  final double qty;
+  final double subtotal;
+  final bool isBonus;
+
+  DeliveryBatchItem({
+    required this.productId,
+    required this.productName,
+    required this.qty,
+    required this.subtotal,
+    this.isBonus = false,
+  });
+
+  factory DeliveryBatchItem.fromMap(Map<String, dynamic> map) {
+    return DeliveryBatchItem(
+      productId: map['productId'] ?? '',
+      productName: map['productName'] ?? '',
+      qty: (map['qty'] ?? 0.0).toDouble(),
+      subtotal: (map['subtotal'] ?? 0.0).toDouble(),
+      isBonus: map['isBonus'] ?? false,
+    );
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'productId': productId,
+      'productName': productName,
+      'qty': qty,
+      'subtotal': subtotal,
+      'isBonus': isBonus,
+    };
+  }
+}
+
+class DeliveryBatch {
+  final int batchNumber;
+  final DateTime deliveryDate;
+  final List<DeliveryBatchItem> items;
+
+  DeliveryBatch({
+    required this.batchNumber,
+    required this.deliveryDate,
+    required this.items,
+  });
+
+  double get totalSubtotal => items.fold(0.0, (s, i) => s + (i.isBonus ? 0.0 : i.subtotal));
+  double get totalQty => items.fold(0.0, (s, i) => s + i.qty);
+
+  factory DeliveryBatch.fromMap(Map<String, dynamic> map) {
+    DateTime dt = DateTime.now();
+    final rawDt = map['deliveryDate'];
+    if (rawDt is Timestamp) {
+      dt = rawDt.toDate();
+    } else if (rawDt is String) {
+      dt = DateTime.tryParse(rawDt) ?? DateTime.now();
+    }
+    return DeliveryBatch(
+      batchNumber: (map['batchNumber'] ?? 1) as int,
+      deliveryDate: dt,
+      items: (map['items'] as List<dynamic>?)
+              ?.map((e) => DeliveryBatchItem.fromMap(e as Map<String, dynamic>))
+              .toList() ??
+          [],
+    );
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'batchNumber': batchNumber,
+      'deliveryDate': Timestamp.fromDate(deliveryDate),
+      'items': items.map((e) => e.toMap()).toList(),
     };
   }
 }
@@ -89,6 +205,7 @@ class Transaction {
   final String lampiranInvoiceNo; // Target LA invoice number if this invoice is merged into an LA (e.g. 'LA2')
   final bool isLampiran; // true if this invoice is an LA / Lampiran invoice
   final String? transferReceiptUrl;
+  final List<DeliveryBatch> deliveryBatches;
 
   Transaction({
     required this.invoiceNo,
@@ -118,22 +235,26 @@ class Transaction {
     this.lampiranInvoiceNo = '',
     this.isLampiran = false,
     this.transferReceiptUrl,
+    this.deliveryBatches = const [],
   });
 
   double get netGrandTotal => (grandTotal - returnAmount).clamp(0.0, double.infinity);
+  double get deliveredTotal => items.fold(0.0, (sum, it) => sum + (it.isBonus ? 0.0 : it.deliveredSubtotal)).roundToDouble();
+  double get remainingTotal => (grandTotal - deliveredTotal).clamp(0.0, double.infinity);
+  bool get hasRemainingDelivery => items.any((it) => !it.isDeliveredDone);
 
   factory Transaction.fromMap(Map<String, dynamic> map, String docId) {
+    final status = map['status'] ?? 'PENDING';
     final itemsList = (map['items'] as List<dynamic>?)
-            ?.map((item) => TransactionItem.fromMap(item as Map<String, dynamic>))
+            ?.map((item) => TransactionItem.fromMap(item as Map<String, dynamic>, parentStatus: status))
             .toList() ??
         [];
 
     final calculatedTotal = itemsList.fold(0.0, (sum, item) => sum + (item.isBonus ? 0.0 : item.subtotal)).roundToDouble();
     final finalGrandTotal = calculatedTotal > 0 ? calculatedTotal : ((map['grandTotal'] ?? 0.0) as num).toDouble().roundToDouble();
 
-    final status = map['status'] ?? 'PENDING';
     final rawDeliveryDate = map['deliveryDate'] != null ? (map['deliveryDate'] as Timestamp).toDate() : null;
-    final deliveryDate = status == 'DIKIRIM' ? rawDeliveryDate : null;
+    final deliveryDate = (status == 'DIKIRIM' || status == 'PARSIAL') ? rawDeliveryDate : null;
 
     final String finalInvoiceNo = map['invoiceNo']?.toString().isNotEmpty == true 
         ? map['invoiceNo'].toString() 
@@ -143,7 +264,7 @@ class Transaction {
     final hasRet = (map['hasReturn'] ?? false) || retAmt > 0;
 
     final movedItemsList = (map['movedItems'] as List<dynamic>?)
-            ?.map((item) => TransactionItem.fromMap(item as Map<String, dynamic>))
+            ?.map((item) => TransactionItem.fromMap(item as Map<String, dynamic>, parentStatus: status))
             .toList() ??
         [];
 
@@ -154,6 +275,11 @@ class Transaction {
     final lampiranInvNo = (map['lampiranInvoiceNo'] ?? '').toString();
     final bool isLampiran = (map['isLampiran'] == true) ||
         finalInvoiceNo.toString().toUpperCase().replaceAll('#', '').trim().startsWith('LA');
+
+    final batchesList = (map['deliveryBatches'] as List<dynamic>?)
+            ?.map((b) => DeliveryBatch.fromMap(b as Map<String, dynamic>))
+            .toList() ??
+        [];
 
     return Transaction(
       invoiceNo: finalInvoiceNo,
@@ -183,6 +309,7 @@ class Transaction {
       lampiranInvoiceNo: lampiranInvNo,
       isLampiran: isLampiran,
       transferReceiptUrl: map['transferReceiptUrl'] ?? map['receiptUrl'],
+      deliveryBatches: batchesList,
     );
   }
 
@@ -215,6 +342,7 @@ class Transaction {
       'lampiranInvoiceNo': lampiranInvoiceNo,
       'isLampiran': isLampiran,
       if (transferReceiptUrl != null && transferReceiptUrl!.isNotEmpty) 'transferReceiptUrl': transferReceiptUrl,
+      'deliveryBatches': deliveryBatches.map((b) => b.toMap()).toList(),
     };
   }
 }

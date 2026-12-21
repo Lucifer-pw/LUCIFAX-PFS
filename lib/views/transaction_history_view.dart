@@ -1778,6 +1778,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
     final prodIdMap = {for (var p in productProvider.products) p.id: p};
 
     double grandTotalKarton = 0.0;
+    double deliveredTotalKarton = 0.0;
     for (var item in tr.items) {
       Product? product = prodMap[item.productName.toLowerCase().trim()] ??
           prodCodeMap[item.productId.toLowerCase().trim()] ??
@@ -1785,12 +1786,14 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
       final isiKarton = product?.isiKarton ?? 0;
       if (isiKarton > 0 && item.qty > 0) {
         grandTotalKarton += (item.qty / isiKarton);
+        deliveredTotalKarton += (item.deliveredQty / isiKarton);
       }
     }
-    final grandTotalKartonStr = (grandTotalKarton % 1 == 0
-            ? grandTotalKarton.toInt().toString()
-            : grandTotalKarton.toStringAsFixed(1)) +
-        ' Ktn';
+    final remainingTotalKarton = (grandTotalKarton - deliveredTotalKarton).clamp(0.0, grandTotalKarton);
+    final String Function(double) fmtKtn = (val) =>
+        '${val % 1 == 0 ? val.toInt().toString() : val.toStringAsFixed(1)} Ktn';
+    final grandTotalKartonStr = fmtKtn(grandTotalKarton);
+    final bool hasPartialOrBatches = tr.status == 'PARSIAL' || tr.hasRemainingDelivery || tr.deliveryBatches.isNotEmpty;
 
     showDialog(
       context: context,
@@ -1944,7 +1947,12 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                         const SizedBox(height: 6),
                         _buildDetailRow('Tgl Invoice:', DateFormat('dd-MM-yyyy').format(tr.date)),
                         const SizedBox(height: 6),
-                        _buildDetailRow('Tgl Kirim:', (tr.status == 'DIKIRIM' && tr.deliveryDate != null) ? DateFormat('dd-MM-yyyy').format(tr.deliveryDate!) : '-'),
+                        _buildDetailRow(
+                          'Tgl Kirim:',
+                          ((tr.status == 'DIKIRIM' || tr.status == 'PARSIAL') && tr.deliveryDate != null)
+                              ? DateFormat('dd-MM-yyyy').format(tr.deliveryDate!)
+                              : '-',
+                        ),
                         if (tr.statusTransfer == 'PAID' && tr.transferDate != null) ...[
                           const SizedBox(height: 6),
                           _buildDetailRow('Tgl PAID:', DateFormat('dd-MM-yyyy').format(tr.transferDate!)),
@@ -1976,7 +1984,14 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                           children: [
                             Expanded(child: _buildDetailRow('Tgl Invoice:', DateFormat('dd-MM-yyyy').format(tr.date))),
                             const SizedBox(width: 16),
-                            Expanded(child: _buildDetailRow('Tgl Kirim:', (tr.status == 'DIKIRIM' && tr.deliveryDate != null) ? DateFormat('dd-MM-yyyy').format(tr.deliveryDate!) : '-')),
+                            Expanded(
+                              child: _buildDetailRow(
+                                'Tgl Kirim:',
+                                ((tr.status == 'DIKIRIM' || tr.status == 'PARSIAL') && tr.deliveryDate != null)
+                                    ? DateFormat('dd-MM-yyyy').format(tr.deliveryDate!)
+                                    : '-',
+                              ),
+                            ),
                           ],
                         ),
                         if ((tr.statusTransfer == 'PAID' && tr.transferDate != null) || tr.erpSyncDate != null) ...[
@@ -2167,7 +2182,55 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                         ),
                                         children: [
                                           _buildTableCell('${index + 1}', align: TextAlign.center),
-                                          _buildTableCell('${item.displayNameWithBonus}\n(${item.weightKg.toStringAsFixed(2)} kg)'),
+                                          Padding(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Text(
+                                                  '${item.displayNameWithBonus}\n(${item.weightKg.toStringAsFixed(2)} kg)',
+                                                  style: const TextStyle(color: Colors.white, fontSize: 12),
+                                                ),
+                                                if (tr.status == 'PARSIAL' || (tr.status != 'PENDING' && item.remainingQty > 0.001) || tr.deliveryBatches.length > 1) ...[
+                                                  const SizedBox(height: 4),
+                                                  Builder(builder: (_) {
+                                                    final bool isDone = item.isDeliveredDone;
+                                                    final bool isPart = !isDone && item.deliveredQty > 0.001;
+                                                    final Color badgeClr = isDone
+                                                        ? Colors.greenAccent
+                                                        : (isPart ? Colors.amberAccent : Colors.orangeAccent);
+                                                    String labelText;
+                                                    if (isDone) {
+                                                      labelText = '✓ Done';
+                                                    } else if (isPart) {
+                                                      if (isiKarton > 0) {
+                                                        final dKtn = fmtKtn(item.deliveredQty / isiKarton);
+                                                        final rKtn = fmtKtn(item.remainingQty / isiKarton);
+                                                        labelText = 'Terkirim: $dKtn • Sisa: $rKtn';
+                                                      } else {
+                                                        labelText = 'Terkirim: ${item.deliveredQty.toInt()} • Sisa: ${item.remainingQty.toInt()} pcs';
+                                                      }
+                                                    } else {
+                                                      labelText = 'Belum Dikirim';
+                                                    }
+                                                    return Container(
+                                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                      decoration: BoxDecoration(
+                                                        color: badgeClr.withOpacity(0.14),
+                                                        borderRadius: BorderRadius.circular(4),
+                                                        border: Border.all(color: badgeClr.withOpacity(0.45)),
+                                                      ),
+                                                      child: Text(
+                                                        labelText,
+                                                        style: TextStyle(color: badgeClr, fontSize: 9.5, fontWeight: FontWeight.bold),
+                                                      ),
+                                                    );
+                                                  }),
+                                                ],
+                                              ],
+                                            ),
+                                          ),
                                           _buildTableCell(item.qty.toStringAsFixed(0), align: TextAlign.center),
                                           _buildTableCell(totalKartonStr, align: TextAlign.center, isBold: totalKarton > 0),
                                           // Tappable Harga Unit cell (Per-row click or toggled by Header)
@@ -2250,6 +2313,91 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                       ),
                     ),
                   ),
+
+                // Delivery Batches History Section (Kloter 1, 2, dst.)
+                if (tr.deliveryBatches.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(Icons.local_shipping_rounded, color: Colors.amberAccent, size: 16),
+                          SizedBox(width: 6),
+                          Text(
+                            'Riwayat Kloter Pengiriman:',
+                            style: TextStyle(color: Colors.amberAccent, fontWeight: FontWeight.bold, fontSize: 13),
+                          ),
+                        ],
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: Colors.amberAccent.withOpacity(0.15),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          '${tr.deliveryBatches.length} Kloter',
+                          style: const TextStyle(color: Colors.amberAccent, fontSize: 11, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0F172A),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.amberAccent.withOpacity(0.3)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: tr.deliveryBatches.map((batch) {
+                        double batchKtn = 0.0;
+                        final itemLabels = batch.items.map((bi) {
+                          final p = prodMap[bi.productName.toLowerCase().trim()] ??
+                              prodCodeMap[bi.productId.toLowerCase().trim()] ??
+                              prodIdMap[bi.productId];
+                          final isi = p?.isiKarton ?? 0;
+                          if (isi > 0) {
+                            final k = bi.qty / isi;
+                            batchKtn += k;
+                            return '${bi.productName} (${fmtKtn(k)})';
+                          }
+                          return '${bi.productName} (${bi.qty.toInt()} pcs)';
+                        }).join(', ');
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Colors.amberAccent.withOpacity(0.15),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  'Kloter ${batch.batchNumber} • ${DateFormat('dd-MM-yyyy').format(batch.deliveryDate)}',
+                                  style: const TextStyle(color: Colors.amberAccent, fontSize: 10.5, fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  '$itemLabels — ${batchKtn > 0 ? '${fmtKtn(batchKtn)} • ' : ''}${_rupiahFormatter.format(batch.totalSubtotal)}',
+                                  style: const TextStyle(color: Color(0xFFE2E8F0), fontSize: 11),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                ],
 
                 // Moved Items History Section (shown only if items were moved)
                 if (tr.movedItems.isNotEmpty) ...[
@@ -2368,7 +2516,55 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                         ),
                                         children: [
                                           _buildTableCell('${index + 1}', align: TextAlign.center),
-                                          _buildTableCell('${item.displayNameWithBonus}\n(${item.weightKg.toStringAsFixed(2)} kg)'),
+                                          Padding(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Text(
+                                                  '${item.displayNameWithBonus}\n(${item.weightKg.toStringAsFixed(2)} kg)',
+                                                  style: const TextStyle(color: Colors.white, fontSize: 12),
+                                                ),
+                                                if (tr.status == 'PARSIAL' || (tr.status != 'PENDING' && item.remainingQty > 0.001) || tr.deliveryBatches.length > 1) ...[
+                                                  const SizedBox(height: 4),
+                                                  Builder(builder: (_) {
+                                                    final bool isDone = item.isDeliveredDone;
+                                                    final bool isPart = !isDone && item.deliveredQty > 0.001;
+                                                    final Color badgeClr = isDone
+                                                        ? Colors.greenAccent
+                                                        : (isPart ? Colors.amberAccent : Colors.orangeAccent);
+                                                    String labelText;
+                                                    if (isDone) {
+                                                      labelText = '✓ Done';
+                                                    } else if (isPart) {
+                                                      if (isiKarton > 0) {
+                                                        final dKtn = fmtKtn(item.deliveredQty / isiKarton);
+                                                        final rKtn = fmtKtn(item.remainingQty / isiKarton);
+                                                        labelText = 'Terkirim: $dKtn • Sisa: $rKtn';
+                                                      } else {
+                                                        labelText = 'Terkirim: ${item.deliveredQty.toInt()} • Sisa: ${item.remainingQty.toInt()} pcs';
+                                                      }
+                                                    } else {
+                                                      labelText = 'Belum Dikirim';
+                                                    }
+                                                    return Container(
+                                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                      decoration: BoxDecoration(
+                                                        color: badgeClr.withOpacity(0.14),
+                                                        borderRadius: BorderRadius.circular(4),
+                                                        border: Border.all(color: badgeClr.withOpacity(0.45)),
+                                                      ),
+                                                      child: Text(
+                                                        labelText,
+                                                        style: TextStyle(color: badgeClr, fontSize: 9.5, fontWeight: FontWeight.bold),
+                                                      ),
+                                                    );
+                                                  }),
+                                                ],
+                                              ],
+                                            ),
+                                          ),
                                           _buildTableCell(item.qty.toStringAsFixed(0), align: TextAlign.center),
                                           _buildTableCell(totalKartonStr, align: TextAlign.center, isBold: totalKarton > 0),
                                           // Tappable Harga Unit cell
@@ -2529,6 +2725,22 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                           ),
                         ],
                       ),
+                      if (tr.status == 'PARSIAL' || (hasPartialOrBatches && remainingTotalKarton > 0.001)) ...[
+                        const SizedBox(height: 6),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'Terkirim: ${fmtKtn(deliveredTotalKarton)} (${_rupiahFormatter.format(tr.deliveredTotal)})',
+                              style: const TextStyle(color: Colors.amberAccent, fontSize: 11, fontWeight: FontWeight.w600),
+                            ),
+                            Text(
+                              'Sisa Belum Dikirim: ${fmtKtn(remainingTotalKarton)}',
+                              style: const TextStyle(color: Colors.orangeAccent, fontSize: 11, fontWeight: FontWeight.bold),
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -2542,6 +2754,25 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (!isKacab && (tr.status == 'PENDING' || tr.status == 'PARSIAL')) ...[
+                  ElevatedButton.icon(
+                    onPressed: () {
+                      Navigator.pop(context);
+                      _showUpdateDeliveryStatusDialog(tr);
+                    },
+                    icon: const Icon(Icons.local_shipping_rounded, color: Colors.white, size: 16),
+                    label: Text(
+                      tr.status == 'PARSIAL' ? 'Kirim Sisa Barang' : 'Update Status Kirim',
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF059669),
+                      padding: const EdgeInsets.symmetric(vertical: 9),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 Row(
                   children: [
                     if (!isKacab) ...[
@@ -2658,6 +2889,25 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                     label: const Text('Kelola / Tambah Asal', style: TextStyle(color: Colors.purpleAccent, fontWeight: FontWeight.bold, fontSize: 13)),
                     style: OutlinedButton.styleFrom(
                       side: const BorderSide(color: Colors.purpleAccent, width: 1.5),
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                  ),
+                ],
+                if (tr.status == 'PENDING' || tr.status == 'PARSIAL') ...[
+                  const SizedBox(width: 8),
+                  ElevatedButton.icon(
+                    onPressed: () {
+                      Navigator.pop(context);
+                      _showUpdateDeliveryStatusDialog(tr);
+                    },
+                    icon: const Icon(Icons.local_shipping_rounded, color: Colors.white, size: 17),
+                    label: Text(
+                      tr.status == 'PARSIAL' ? 'Kirim Sisa Barang' : 'Update Kirim',
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF059669),
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                     ),
@@ -2795,9 +3045,24 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
       );
       return;
     }
-    String currentDeliveryStatus = tr.status; // 'DIKIRIM', 'PENDING'
-    DateTime currentDeliveryDate = tr.deliveryDate ?? DateTime.now();
+    String currentDeliveryStatus = (tr.status == 'DIKIRIM' || tr.status == 'PENDING') ? tr.status : 'DIKIRIM';
+    DateTime currentDeliveryDate = (tr.status == 'PARSIAL') ? DateTime.now() : (tr.deliveryDate ?? DateTime.now());
     bool isSubmitting = false;
+
+    final bool isLampiranTr = tr.isLampiran || tr.invoiceNo.toString().toUpperCase().startsWith('LA');
+    final Map<int, bool> checkedShipItems = {};
+    final Map<int, TextEditingController> shipQtyControllers = {};
+    for (int i = 0; i < tr.items.length; i++) {
+      final item = tr.items[i];
+      final double rem = item.remainingQty;
+      final bool isDone = rem <= 0.001;
+      checkedShipItems[i] = !isDone;
+      shipQtyControllers[i] = TextEditingController(
+        text: isDone ? '0' : (rem % 1 == 0 ? rem.toInt().toString() : rem.toStringAsFixed(2)),
+      );
+    }
+    final productProvider = Provider.of<ProductProvider>(context, listen: false);
+    final bool showPartialChecklist = !isLampiranTr && tr.items.isNotEmpty && tr.status != 'DIKIRIM';
 
     showDialog(
       context: context,
@@ -2831,10 +3096,13 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                   ],
                 ],
               ),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
+              content: SizedBox(
+                width: 540,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                   if (isSubmitting) ...[
                     Container(
                       width: double.infinity,
@@ -2904,11 +3172,15 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                       items: [
                         DropdownMenuItem(
                           value: 'DIKIRIM',
-                          child: Text(isDabActive ? 'DIKIRIM (Bypass Stok - Mode DAB)' : 'DIKIRIM (Stok Berkurang)'),
+                          child: Text(
+                            tr.status == 'PARSIAL'
+                                ? (isDabActive ? 'KIRIM LANJUTAN / SELESAIKAN (Mode DAB)' : 'KIRIM LANJUTAN / SELESAIKAN (Stok Berkurang)')
+                                : (isDabActive ? 'DIKIRIM (Bypass Stok - Mode DAB)' : 'DIKIRIM (Stok Berkurang)'),
+                          ),
                         ),
                         DropdownMenuItem(
                           value: 'PENDING',
-                          child: Text(isDabActive ? 'PENDING (Bypass Stok - Mode DAB)' : 'PENDING (Belum Dikirim)'),
+                          child: Text(isDabActive ? 'PENDING (Bypass Stok - Mode DAB)' : 'PENDING (Batalkan Semua / Belum Dikirim)'),
                         ),
                       ],
                       onChanged: (val) {
@@ -2923,7 +3195,10 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                       const SizedBox(height: 14),
                       ListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('Tanggal Dikirim:', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13)),
+                        title: Text(
+                          tr.status == 'PARSIAL' ? 'Tanggal Dikirim (Kloter Ini):' : 'Tanggal Dikirim:',
+                          style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
+                        ),
                         subtitle: Text(
                           DateFormat('dd MMMM yyyy').format(currentDeliveryDate),
                           style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
@@ -2943,6 +3218,257 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                           }
                         },
                       ),
+                      if (showPartialChecklist) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0F172A),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.white12),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  const Expanded(
+                                    child: Text(
+                                      '📦 Checklist Barang Dikirim (Kloter Ini)',
+                                      style: TextStyle(color: Color(0xFF38BDF8), fontWeight: FontWeight.bold, fontSize: 12),
+                                    ),
+                                  ),
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      TextButton(
+                                        style: TextButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                          minimumSize: Size.zero,
+                                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                        ),
+                                        onPressed: () {
+                                          setDialogState(() {
+                                            for (int i = 0; i < tr.items.length; i++) {
+                                              final rem = tr.items[i].remainingQty;
+                                              if (rem > 0.001) {
+                                                checkedShipItems[i] = true;
+                                                shipQtyControllers[i]?.text = rem % 1 == 0 ? rem.toInt().toString() : rem.toStringAsFixed(2);
+                                              }
+                                            }
+                                          });
+                                        },
+                                        child: const Text('Semua Sisa', style: TextStyle(color: Colors.greenAccent, fontSize: 11, fontWeight: FontWeight.bold)),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      TextButton(
+                                        style: TextButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                          minimumSize: Size.zero,
+                                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                        ),
+                                        onPressed: () {
+                                          setDialogState(() {
+                                            for (int i = 0; i < tr.items.length; i++) {
+                                              checkedShipItems[i] = false;
+                                            }
+                                          });
+                                        },
+                                        child: const Text('Kosongkan', style: TextStyle(color: Colors.orangeAccent, fontSize: 11)),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              const Text(
+                                'Centang & atur Qty yang dikirim sekarang. Barang yang tidak dicentang / sisa kurang tetap PENDING (status menjadi PARSIAL).',
+                                style: TextStyle(color: Color(0xFF94A3B8), fontSize: 10.5),
+                              ),
+                              const SizedBox(height: 8),
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(maxHeight: 260),
+                                child: ListView.separated(
+                                  shrinkWrap: true,
+                                  itemCount: tr.items.length,
+                                  separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 10),
+                                  itemBuilder: (ctx, i) {
+                                    final item = tr.items[i];
+                                    final double rem = item.remainingQty;
+                                    final bool isDone = rem <= 0.001;
+                                    final bool isChecked = checkedShipItems[i] ?? false;
+
+                                    int isiKarton = 0;
+                                    try {
+                                      final pMatch = productProvider.products.firstWhere(
+                                        (p) => p.id.trim().toUpperCase() == item.productId.trim().toUpperCase() ||
+                                            p.name.trim().toUpperCase() == item.productName.trim().toUpperCase(),
+                                      );
+                                      isiKarton = pMatch.isiKarton;
+                                    } catch (_) {}
+
+                                    final double parsedInput = double.tryParse(shipQtyControllers[i]?.text ?? '') ?? 0.0;
+                                    final double clampedInput = parsedInput.clamp(0.0, rem);
+                                    final String ktnHint = isiKarton > 0
+                                        ? ' (${(clampedInput / isiKarton).toStringAsFixed(clampedInput % isiKarton == 0 ? 0 : 1)} Ktn)'
+                                        : '';
+
+                                    return Opacity(
+                                      opacity: isDone ? 0.65 : 1.0,
+                                      child: Row(
+                                        crossAxisAlignment: CrossAxisAlignment.center,
+                                        children: [
+                                          Checkbox(
+                                            value: isDone ? true : isChecked,
+                                            activeColor: isDone ? Colors.green : const Color(0xFF38BDF8),
+                                            onChanged: isDone
+                                                ? null
+                                                : (v) {
+                                                    setDialogState(() {
+                                                      checkedShipItems[i] = v ?? false;
+                                                      if ((v ?? false) && (double.tryParse(shipQtyControllers[i]?.text ?? '') ?? 0) <= 0) {
+                                                        shipQtyControllers[i]?.text = rem % 1 == 0 ? rem.toInt().toString() : rem.toStringAsFixed(2);
+                                                      }
+                                                    });
+                                                  },
+                                          ),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  '${item.productName}${item.isBonus ? ' [BONUS]' : ''}',
+                                                  style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600),
+                                                  maxLines: 2,
+                                                  overflow: TextOverflow.ellipsis,
+                                                ),
+                                                const SizedBox(height: 2),
+                                                Text(
+                                                  isDone
+                                                      ? 'Order: ${item.qty % 1 == 0 ? item.qty.toInt() : item.qty} • Terkirim penuh ✓'
+                                                      : 'Order: ${item.qty % 1 == 0 ? item.qty.toInt() : item.qty} | Sudah: ${item.deliveredQty % 1 == 0 ? item.deliveredQty.toInt() : item.deliveredQty} | Sisa: ${rem % 1 == 0 ? rem.toInt() : rem}${isiKarton > 0 ? ' (${(rem / isiKarton).toStringAsFixed(rem % isiKarton == 0 ? 0 : 1)} Ktn)' : ''}',
+                                                  style: TextStyle(
+                                                    color: isDone ? Colors.greenAccent : const Color(0xFF94A3B8),
+                                                    fontSize: 10,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          if (isDone)
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                              decoration: BoxDecoration(
+                                                color: Colors.green.withOpacity(0.18),
+                                                borderRadius: BorderRadius.circular(6),
+                                                border: Border.all(color: Colors.greenAccent.withOpacity(0.5)),
+                                              ),
+                                              child: const Text('✓ Done', style: TextStyle(color: Colors.greenAccent, fontSize: 10, fontWeight: FontWeight.bold)),
+                                            )
+                                          else
+                                            Column(
+                                              crossAxisAlignment: CrossAxisAlignment.end,
+                                              children: [
+                                                SizedBox(
+                                                  width: 78,
+                                                  height: 32,
+                                                  child: TextField(
+                                                    controller: shipQtyControllers[i],
+                                                    enabled: isChecked,
+                                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                                    textAlign: TextAlign.center,
+                                                    style: TextStyle(
+                                                      color: isChecked ? Colors.white : Colors.white38,
+                                                      fontSize: 12,
+                                                      fontWeight: FontWeight.bold,
+                                                    ),
+                                                    decoration: InputDecoration(
+                                                      isDense: true,
+                                                      contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                                                      filled: true,
+                                                      fillColor: const Color(0xFF1E293B),
+                                                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: const BorderSide(color: Colors.white24)),
+                                                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: const BorderSide(color: Color(0xFF38BDF8))),
+                                                    ),
+                                                    onChanged: (_) => setDialogState(() {}),
+                                                  ),
+                                                ),
+                                                if (ktnHint.isNotEmpty)
+                                                  Padding(
+                                                    padding: const EdgeInsets.only(top: 2),
+                                                    child: Text(
+                                                      ktnHint.trim(),
+                                                      style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 9.5, fontWeight: FontWeight.w600),
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
+                                        ],
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                              Builder(
+                                builder: (_) {
+                                  double totalShipNow = 0.0;
+                                  double totalRemAll = 0.0;
+                                  for (int i = 0; i < tr.items.length; i++) {
+                                    final rem = tr.items[i].remainingQty;
+                                    totalRemAll += rem;
+                                    if (rem > 0.001 && (checkedShipItems[i] ?? false)) {
+                                      final q = (double.tryParse(shipQtyControllers[i]?.text ?? '') ?? 0.0).clamp(0.0, rem);
+                                      totalShipNow += q;
+                                    }
+                                  }
+                                  final bool willBeFull = totalShipNow > 0.001 && (totalRemAll - totalShipNow) <= 0.001;
+                                  return Container(
+                                    margin: const EdgeInsets.only(top: 8),
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: willBeFull
+                                          ? Colors.green.withOpacity(0.12)
+                                          : (totalShipNow > 0.001 ? Colors.amber.withOpacity(0.12) : Colors.red.withOpacity(0.12)),
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(
+                                        color: willBeFull
+                                            ? Colors.greenAccent.withOpacity(0.4)
+                                            : (totalShipNow > 0.001 ? Colors.amberAccent.withOpacity(0.4) : Colors.redAccent.withOpacity(0.4)),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          willBeFull ? Icons.check_circle_outline : Icons.local_shipping_outlined,
+                                          size: 14,
+                                          color: willBeFull ? Colors.greenAccent : (totalShipNow > 0.001 ? Colors.amberAccent : Colors.redAccent),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Expanded(
+                                          child: Text(
+                                            totalShipNow <= 0.001
+                                                ? 'Belum ada item yang dipilih untuk dikirim.'
+                                                : (willBeFull
+                                                    ? 'Total dikirim kloter ini: ${totalShipNow % 1 == 0 ? totalShipNow.toInt() : totalShipNow.toStringAsFixed(1)} unit → Status akhir: DIKIRIM (100% Selesai)'
+                                                    : 'Dikirim kloter ini: ${totalShipNow % 1 == 0 ? totalShipNow.toInt() : totalShipNow.toStringAsFixed(1)} / ${totalRemAll % 1 == 0 ? totalRemAll.toInt() : totalRemAll.toStringAsFixed(1)} sisa → Status akhir: PARSIAL'),
+                                            style: TextStyle(
+                                              color: willBeFull ? Colors.greenAccent : (totalShipNow > 0.001 ? Colors.amberAccent : Colors.redAccent),
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ],
                     const SizedBox(height: 10),
                     Container(
@@ -2996,6 +3522,8 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                   ],
                 ],
               ),
+                ),
+              ),
               actions: [
                 if (!isSubmitting)
                   TextButton(
@@ -3012,6 +3540,28 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                   onPressed: isSubmitting
                       ? null
                       : () async {
+                          Map<int, double>? shipMap;
+                          if (currentDeliveryStatus == 'DIKIRIM' && showPartialChecklist) {
+                            shipMap = {};
+                            for (int i = 0; i < tr.items.length; i++) {
+                              final rem = tr.items[i].remainingQty;
+                              if (rem > 0.001 && (checkedShipItems[i] ?? false)) {
+                                final q = (double.tryParse(shipQtyControllers[i]?.text ?? '') ?? 0.0).clamp(0.0, rem);
+                                if (q > 0.001) {
+                                  shipMap[i] = q;
+                                }
+                              }
+                            }
+                            if (shipMap.isEmpty) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Pilih minimal 1 item dengan Qty > 0 untuk dikirim, atau ubah status menjadi PENDING.'),
+                                  backgroundColor: Colors.orangeAccent,
+                                ),
+                              );
+                              return;
+                            }
+                          }
                           setDialogState(() {
                             isSubmitting = true;
                           });
@@ -3022,6 +3572,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                               currentDeliveryStatus,
                               currentDeliveryDate,
                               bypassStock: isDabActive,
+                              shipQtyPerItemIndex: shipMap,
                             );
                             if (context.mounted) {
                               Navigator.pop(context);
@@ -3763,6 +4314,8 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
     model_tr.Transaction? selectedTargetTr = otherTxs.first;
     String targetSearchQuery = '';
     bool isSaving = false;
+    bool deductStockOnMoveToShipped = false;
+    final bool isDabActive = Provider.of<TransactionProvider>(context, listen: false).isDabModeActive;
 
     showDialog(
       context: context,
@@ -4016,17 +4569,62 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                 ),
                               );
                             }).toList(),
-                            onChanged: (val) {
-                              if (val != null) {
-                                setDialogState(() {
-                                  selectedTargetTr = val;
-                                });
-                              }
-                            },
+                              onChanged: (val) {
+                                if (val != null) {
+                                  setDialogState(() {
+                                    selectedTargetTr = val;
+                                  });
+                                }
+                              },
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                        if ((sourceTr.status == 'PENDING' || sourceTr.status == 'PARSIAL') &&
+                            filteredTargets.isNotEmpty &&
+                            (((selectedTargetTr != null && filteredTargets.contains(selectedTargetTr))
+                                        ? selectedTargetTr!
+                                        : filteredTargets.first)
+                                    .status ==
+                                'DIKIRIM' ||
+                                ((selectedTargetTr != null && filteredTargets.contains(selectedTargetTr))
+                                        ? selectedTargetTr!
+                                        : filteredTargets.first)
+                                    .status ==
+                                'PARSIAL')) ...[
+                          const SizedBox(height: 10),
+                          Container(
+                            decoration: BoxDecoration(
+                              color: Colors.amber.withOpacity(0.1),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: Colors.amberAccent.withOpacity(0.45)),
+                            ),
+                            child: CheckboxListTile(
+                              dense: true,
+                              controlAffinity: ListTileControlAffinity.leading,
+                              activeColor: Colors.amberAccent,
+                              checkColor: Colors.black,
+                              value: deductStockOnMoveToShipped,
+                              onChanged: (val) {
+                                setDialogState(() {
+                                  deductStockOnMoveToShipped = val ?? false;
+                                });
+                              },
+                              title: const Text(
+                                'Item pindahan langsung dikirim & potong stok?',
+                                style: TextStyle(color: Colors.amberAccent, fontSize: 12, fontWeight: FontWeight.bold),
+                              ),
+                              subtitle: Text(
+                                deductStockOnMoveToShipped
+                                    ? (isDabActive
+                                        ? 'Item langsung ditandai Terkirim di invoice tujuan (Mode DAB: stok tidak dipotong).'
+                                        : 'Item langsung ditandai Terkirim di invoice tujuan & memotong stok fisik gudang sekarang.')
+                                    : 'Default Aman: Item masuk sebagai Belum Dikirim (status tujuan menjadi PARSIAL) & tidak memotong stok sebelum dikirim.',
+                                style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 10.5),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                   ),
                 ),
               ),
@@ -4073,6 +4671,10 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                             final List<model_tr.TransactionItem> newSourceItems = List.from(sourceTr.items);
                             final List<model_tr.TransactionItem> newTargetItems = List.from(target.items);
                             final List<model_tr.TransactionItem> movedItemsHistory = List.from(sourceTr.movedItems); // Preserve previous moved items
+                            final List<model_tr.TransactionItem> newlyShippedItems = [];
+                            final bool targetShippedMode = (sourceTr.status == 'PENDING' || sourceTr.status == 'PARSIAL') &&
+                                (target.status == 'DIKIRIM' || target.status == 'PARSIAL') &&
+                                deductStockOnMoveToShipped;
 
                             // Process moving selected items
                             final List<int> sortedIndices = selectedIndices.toList()..sort((a, b) => b.compareTo(a));
@@ -4086,6 +4688,25 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
 
                               final double validMoveQty = moveQty > origItem.qty ? origItem.qty : moveQty;
                               final double remainingQty = origItem.qty - validMoveQty;
+                              final double origDelivered = (sourceTr.status == 'DIKIRIM' && origItem.deliveredQty <= 0)
+                                  ? origItem.qty
+                                  : origItem.deliveredQty;
+                              final double sourceRemainingDelivered = origDelivered.clamp(0.0, remainingQty);
+                              final double movedDelivered = (origDelivered - sourceRemainingDelivered).clamp(0.0, validMoveQty);
+
+                              double effectiveTargetDelivered = movedDelivered;
+                              if (targetShippedMode && effectiveTargetDelivered + 0.001 < validMoveQty) {
+                                final double deltaToShip = validMoveQty - effectiveTargetDelivered;
+                                effectiveTargetDelivered = validMoveQty;
+                                newlyShippedItems.add(
+                                  origItem.copyWith(
+                                    qty: deltaToShip,
+                                    deliveredQty: deltaToShip,
+                                    subtotal: deltaToShip * origItem.price * (1 - customDisc / 100),
+                                    discountPercent: customDisc,
+                                  ),
+                                );
+                              }
 
                               // Save moved item to history
                               final double movedSubtotal = validMoveQty * origItem.price * (1 - origItem.discountPercent / 100);
@@ -4099,6 +4720,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                   subtotal: movedSubtotal,
                                   sizeGrams: origItem.sizeGrams,
                                   isBonus: origItem.isBonus,
+                                  deliveredQty: movedDelivered,
                                 ),
                               );
 
@@ -4113,6 +4735,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                   subtotal: newSubtotal,
                                   sizeGrams: origItem.sizeGrams,
                                   isBonus: origItem.isBonus,
+                                  deliveredQty: sourceRemainingDelivered,
                                 );
                               } else {
                                 newSourceItems.removeAt(idx);
@@ -4126,6 +4749,9 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                               if (existingIdx >= 0) {
                                 // Merge: combine qty, recalculate weighted average discount & subtotal
                                 final existing = newTargetItems[existingIdx];
+                                final double existingDelivered = (target.status == 'DIKIRIM' && existing.deliveredQty <= 0)
+                                    ? existing.qty
+                                    : existing.deliveredQty;
                                 final double mergedQty = existing.qty + validMoveQty;
                                 // Weighted average discount: (existQty * existDisc + moveQty * moveDisc) / totalQty
                                 final double weightedDisc = (existing.qty * existing.discountPercent + validMoveQty * customDisc) / mergedQty;
@@ -4139,6 +4765,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                   subtotal: mergedSubtotal,
                                   sizeGrams: origItem.sizeGrams,
                                   isBonus: origItem.isBonus,
+                                  deliveredQty: existingDelivered + effectiveTargetDelivered,
                                 );
                               } else {
                                 final double targetItemSubtotal = validMoveQty * origItem.price * (1 - customDisc / 100);
@@ -4152,17 +4779,66 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                     subtotal: targetItemSubtotal,
                                     sizeGrams: origItem.sizeGrams,
                                     isBonus: origItem.isBonus,
+                                    deliveredQty: effectiveTargetDelivered,
                                   ),
                                 );
                               }
                             }
 
-                             // Recalculate Grand Totals
+                            // Recalculate Grand Totals
                             final double newSourceTotal = newSourceItems.fold(0.0, (sum, i) => sum + i.subtotal);
                             final double newTargetTotal = newTargetItems.fold(0.0, (sum, i) => sum + i.subtotal);
 
                             final bool allItemsMoved = newSourceItems.isEmpty;
-                            final String newSourceStatus = allItemsMoved ? 'DIPINDAH' : sourceTr.status;
+                            String newSourceStatus;
+                            if (allItemsMoved) {
+                              newSourceStatus = 'DIPINDAH';
+                            } else if (sourceTr.status == 'PARSIAL' || sourceTr.status == 'DIKIRIM') {
+                              final allSrcDone = newSourceItems.every((i) {
+                                final d = (sourceTr.status == 'DIKIRIM' && i.deliveredQty <= 0) ? i.qty : i.deliveredQty;
+                                return d + 0.001 >= i.qty;
+                              });
+                              final anySrcDone = newSourceItems.any((i) {
+                                final d = (sourceTr.status == 'DIKIRIM' && i.deliveredQty <= 0) ? i.qty : i.deliveredQty;
+                                return d > 0.001;
+                              });
+                              newSourceStatus = allSrcDone ? 'DIKIRIM' : (anySrcDone ? 'PARSIAL' : 'PENDING');
+                            } else {
+                              newSourceStatus = sourceTr.status;
+                            }
+
+                            final bool allTargetDone = newTargetItems.isNotEmpty &&
+                                newTargetItems.every((i) {
+                                  final d = (target.status == 'DIKIRIM' && i.deliveredQty <= 0) ? i.qty : i.deliveredQty;
+                                  return d + 0.001 >= i.qty;
+                                });
+                            final bool anyTargetDone = newTargetItems.any((i) {
+                              final d = (target.status == 'DIKIRIM' && i.deliveredQty <= 0) ? i.qty : i.deliveredQty;
+                              return d > 0.001;
+                            });
+                            final String newTargetStatus = allTargetDone
+                                ? (anyTargetDone ? 'DIKIRIM' : 'PENDING')
+                                : (anyTargetDone ? 'PARSIAL' : 'PENDING');
+
+                            final List<model_tr.DeliveryBatch> newTargetBatches = List.from(target.deliveryBatches);
+                            if (newlyShippedItems.isNotEmpty) {
+                              newTargetBatches.add(
+                                model_tr.DeliveryBatch(
+                                  batchNumber: newTargetBatches.length + 1,
+                                  deliveryDate: DateTime.now(),
+                                  items: newlyShippedItems
+                                      .map((si) => model_tr.DeliveryBatchItem(
+                                            productId: si.productId,
+                                            productName: si.productName,
+                                            qty: si.qty,
+                                            subtotal: si.subtotal,
+                                            isBonus: si.isBonus,
+                                          ))
+                                      .toList(),
+                                ),
+                              );
+                            }
+
                             final String newSourceNote = allItemsMoved
                                 ? 'DIPINDAH KE INVOICE #${target.invoiceNo}'
                                 : (sourceTr.note.contains('Sebagian item dipindah')
@@ -4191,6 +4867,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                               createdAt: sourceTr.createdAt,
                               movedItems: movedItemsHistory,
                               movedToInvoice: target.invoiceNo.toString(),
+                              deliveryBatches: sourceTr.deliveryBatches,
                             );
 
                             final updatedTargetTr = model_tr.Transaction(
@@ -4199,25 +4876,29 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                               customerName: target.customerName,
                               aliasName: target.aliasName,
                               date: target.date,
-                              deliveryDate: target.deliveryDate,
+                              deliveryDate: target.deliveryDate ?? (newlyShippedItems.isNotEmpty ? DateTime.now() : null),
                               city: target.city,
                               province: target.province,
                               country: target.country,
                               items: newTargetItems,
                               grandTotal: newTargetTotal,
                               note: target.note,
-                              status: target.status,
+                              status: newTargetStatus,
                               statusTransfer: target.statusTransfer,
                               transferDate: target.transferDate,
                               erpSyncDate: target.erpSyncDate,
                               createdBy: target.createdBy,
                               createdAt: target.createdAt,
+                              movedItems: target.movedItems,
+                              movedToInvoice: target.movedToInvoice,
+                              deliveryBatches: newTargetBatches,
                             );
 
                             final FirebaseService dbService = FirebaseService();
                             await dbService.moveInvoiceItems(
                               sourceTr: updatedSourceTr,
                               targetTr: updatedTargetTr,
+                              newlyShippedItems: isDabActive ? const [] : newlyShippedItems,
                             );
 
                             if (mounted) {
@@ -7523,6 +8204,30 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
 
   // Toggle Lock/Unlock Transaction
   Future<void> _prepareOdooTransfer(model_tr.Transaction tr) async {
+    if (tr.status != 'DIKIRIM') {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('🚫 Invoice #${tr.invoiceNo} masih berstatus ${tr.status}. Barang harus DIKIRIM penuh (100%) sebelum disiapkan ke Odoo L.O.R.A!'),
+            backgroundColor: Colors.orange[800],
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return;
+    }
+    if (tr.erpSyncDate == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('🚫 Invoice #${tr.invoiceNo} belum memiliki status ERP Sync! Sinkronkan/tandai ERP terlebih dahulu sebelum disiapkan ke Odoo L.O.R.A.'),
+            backgroundColor: Colors.redAccent,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return;
+    }
     try {
       final customerProvider = Provider.of<CustomerProvider>(context, listen: false);
       final productProvider = Provider.of<ProductProvider>(context, listen: false);
@@ -7998,7 +8703,7 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
         } else if (_statusFilter == "TYPE_LA") {
           final inv = tr.invoiceNo.toUpperCase().replaceAll('#', '').trim();
           if (!inv.startsWith('LA')) return false;
-        } else if (_statusFilter == "DIKIRIM" || _statusFilter == "PENDING") {
+        } else if (_statusFilter == "DIKIRIM" || _statusFilter == "PARSIAL" || _statusFilter == "PENDING") {
           if (tr.status != _statusFilter) return false;
         } else if (_statusFilter == "DIPINDAH") {
           final isMoved = tr.status == 'DIPINDAH' ||
@@ -8326,6 +9031,7 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
                 DropdownMenuItem(value: "TYPE_SA", child: Text("TIPE: SAMPLE (SA)", overflow: TextOverflow.ellipsis)),
                 DropdownMenuItem(value: "TYPE_LA", child: Text("TIPE: LAMPIRAN (LA)", overflow: TextOverflow.ellipsis)),
                 DropdownMenuItem(value: "DIKIRIM", child: Text("KIRIM: DIKIRIM", overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(value: "PARSIAL", child: Text("KIRIM: PARSIAL (SEBAGIAN)", overflow: TextOverflow.ellipsis)),
                 DropdownMenuItem(value: "PENDING", child: Text("KIRIM: PENDING", overflow: TextOverflow.ellipsis)),
                 DropdownMenuItem(value: "DIPINDAH", child: Text("STATUS: DIPINDAH", overflow: TextOverflow.ellipsis)),
                 DropdownMenuItem(value: "UNPAID", child: Text("BAYAR: UNPAID", overflow: TextOverflow.ellipsis)),
@@ -8878,7 +9584,7 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
                                                                 _selectedInvoiceNos.add(tr.invoiceNo.toString());
                                                               }
                                                             } else if (action == 'select_pending_filtered') {
-                                                              if (tr.status == 'PENDING') {
+                                                              if (tr.status == 'PENDING' || tr.status == 'PARSIAL') {
                                                                 _selectedInvoiceNos.add(tr.invoiceNo.toString());
                                                               }
                                                             }
@@ -9212,7 +9918,7 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
                                                             }
                                                           }
 
-                                                          final bool isPartial = isThisLa && tr.status != 'DIKIRIM' && deliveredCount > 0;
+                                                          final bool isPartial = (isThisLa && tr.status != 'DIKIRIM' && deliveredCount > 0) || tr.status == 'PARSIAL';
                                                           final String displayStatus = isThisLa
                                                               ? (tr.status == 'DIKIRIM'
                                                                   ? 'DIKIRIM'
@@ -10226,6 +10932,8 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
     Color badgeColor = Colors.white;
     if (value == 'PAID' || value == 'DIKIRIM') {
       badgeColor = Colors.greenAccent;
+    } else if (value == 'PARSIAL') {
+      badgeColor = Colors.amberAccent;
     } else if (value == 'PENDING' || value.startsWith('DICICIL')) {
       badgeColor = Colors.orangeAccent;
     } else if (value == 'DIPINDAH') {
