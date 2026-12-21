@@ -638,7 +638,12 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
 
     DateTime deliveryDate = tr.deliveryDate ?? tr.date;
     final noteController = TextEditingController(text: tr.note);
-    List<model_tr.TransactionItem> editedItems = List.from(tr.items);
+    List<model_tr.TransactionItem> editedItems = tr.items.map((item) {
+      final double effectiveDeliv = (tr.status == 'DIKIRIM' && item.deliveredQty <= 0)
+          ? item.qty
+          : item.deliveredQty;
+      return item.copyWith(deliveredQty: effectiveDeliv);
+    }).toList();
 
     Product? selectedProduct;
     final kartonController = TextEditingController();
@@ -650,13 +655,24 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
     bool isSaving = false;
     bool isUpdatingFromKarton = false;
     bool isUpdatingFromQty = false;
+    bool hasItemOrFormChanges = false;
+    bool autoShipAddedQty = false;
 
     showDialog(
       context: context,
+      barrierDismissible: false,
       builder: (context) {
         return StatefulBuilder(
           builder: (context, setDialogState) {
             double grandTotal = editedItems.fold(0.0, (sum, item) => sum + item.subtotal);
+            final bool showDeliveredCol = tr.status == 'DIKIRIM' || tr.status == 'PARSIAL';
+            final bool hasUnshippedItemsInEdit = showDeliveredCol && editedItems.any((i) => (i.qty - i.deliveredQty) > 0.001);
+            final bool hasAnyChanges = hasItemOrFormChanges ||
+                editingItemIndex != null ||
+                selectedProduct != null ||
+                noteController.text.trim() != tr.note.trim() ||
+                (selectedCustomer?.id ?? tr.customerId) != tr.customerId ||
+                deliveryDate != (tr.deliveryDate ?? tr.date);
 
             void onKartonChanged(String value) {
               if (isUpdatingFromQty) return;
@@ -667,17 +683,20 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
               final qty = (karton * isiKarton).round();
               qtyController.text = qty > 0 ? qty.toString() : '';
               isUpdatingFromKarton = false;
+              setDialogState(() {});
             }
 
             void onQtyChanged(String value) {
               if (isUpdatingFromKarton) return;
               final isiKarton = selectedProduct?.isiKarton ?? 0;
-              if (isiKarton <= 0) return;
-              isUpdatingFromQty = true;
-              final qty = double.tryParse(value) ?? 0;
-              final karton = qty / isiKarton;
-              kartonController.text = karton > 0 ? karton.toStringAsFixed(2).replaceAll(RegExp(r'\.?0+$'), '') : '';
-              isUpdatingFromQty = false;
+              if (isiKarton > 0) {
+                isUpdatingFromQty = true;
+                final qty = double.tryParse(value) ?? 0;
+                final karton = qty / isiKarton;
+                kartonController.text = karton > 0 ? karton.toStringAsFixed(2).replaceAll(RegExp(r'\.?0+$'), '') : '';
+                isUpdatingFromQty = false;
+              }
+              setDialogState(() {});
             }
 
             void selectItemForEditing(int index) {
@@ -723,6 +742,59 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
               });
             }
 
+            bool applyPendingEditItem({bool showErrors = true}) {
+              if (editingItemIndex == null || editingItemIndex! >= editedItems.length) {
+                return false;
+              }
+              if (selectedProduct == null) {
+                if (showErrors) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Pilih produk terlebih dahulu!'), backgroundColor: Colors.orange),
+                  );
+                }
+                return false;
+              }
+              final qty = double.tryParse(qtyController.text) ?? 0.0;
+              if (qty <= 0) {
+                if (showErrors) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Qty harus lebih dari 0!'), backgroundColor: Colors.orange),
+                  );
+                }
+                return false;
+              }
+
+              final discount = double.tryParse(discountController.text) ?? 0.0;
+              final customPrice = double.tryParse(priceController.text);
+              final finalPrice = isBonus ? 0.0 : (customPrice ?? selectedProduct!.price);
+              final subtotal = isBonus ? 0.0 : qty * finalPrice * (1 - discount / 100);
+              final double oldDeliv = editedItems[editingItemIndex!].deliveredQty;
+              final double keptDeliv = showDeliveredCol ? oldDeliv.clamp(0.0, qty) : 0.0;
+
+              setDialogState(() {
+                editedItems[editingItemIndex!] = model_tr.TransactionItem(
+                  productId: selectedProduct!.id,
+                  productName: selectedProduct!.name,
+                  price: finalPrice,
+                  qty: qty,
+                  discountPercent: isBonus ? 0 : discount,
+                  subtotal: subtotal,
+                  sizeGrams: selectedProduct!.sizeGrams,
+                  isBonus: isBonus,
+                  deliveredQty: keptDeliv,
+                );
+                hasItemOrFormChanges = true;
+                editingItemIndex = null;
+                selectedProduct = null;
+                kartonController.clear();
+                qtyController.text = '1';
+                discountController.text = '0';
+                priceController.clear();
+                isBonus = false;
+              });
+              return true;
+            }
+
             void addItem() {
               if (selectedProduct == null) {
                 ScaffoldMessenger.of(context).showSnackBar(
@@ -739,40 +811,22 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                 return;
               }
 
+              if (editingItemIndex != null && editingItemIndex! < editedItems.length) {
+                applyPendingEditItem(showErrors: true);
+                return;
+              }
+
               final discount = double.tryParse(discountController.text) ?? 0.0;
               final customPrice = double.tryParse(priceController.text);
               final finalPrice = isBonus ? 0.0 : (customPrice ?? selectedProduct!.price);
               final subtotal = isBonus ? 0.0 : qty * finalPrice * (1 - discount / 100);
 
-              if (editingItemIndex != null && editingItemIndex! < editedItems.length) {
-                // Update existing item
-                setDialogState(() {
-                  editedItems[editingItemIndex!] = model_tr.TransactionItem(
-                    productId: selectedProduct!.id,
-                    productName: selectedProduct!.name,
-                    price: finalPrice,
-                    qty: qty,
-                    discountPercent: isBonus ? 0 : discount,
-                    subtotal: subtotal,
-                    sizeGrams: selectedProduct!.sizeGrams,
-                    isBonus: isBonus,
-                  );
-                  editingItemIndex = null;
-                  selectedProduct = null;
-                  kartonController.clear();
-                  qtyController.text = '1';
-                  discountController.text = '0';
-                  priceController.clear();
-                  isBonus = false;
-                });
-                return;
-              }
-
               final existingIndex = editedItems.indexWhere((item) => item.productId == selectedProduct!.id && item.isBonus == isBonus);
               if (existingIndex != -1) {
-                final currentQty = editedItems[existingIndex].qty;
-                final newQty = currentQty + qty;
+                final existing = editedItems[existingIndex];
+                final newQty = existing.qty + qty;
                 final newSubtotal = isBonus ? 0.0 : newQty * finalPrice * (1 - discount / 100);
+                final double keptDeliv = showDeliveredCol ? existing.deliveredQty.clamp(0.0, newQty) : 0.0;
 
                 setDialogState(() {
                   editedItems[existingIndex] = model_tr.TransactionItem(
@@ -784,7 +838,9 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                     subtotal: newSubtotal,
                     sizeGrams: selectedProduct!.sizeGrams,
                     isBonus: isBonus,
+                    deliveredQty: keptDeliv,
                   );
+                  hasItemOrFormChanges = true;
                 });
               } else {
                 if (editedItems.length >= 14) {
@@ -816,8 +872,10 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                       subtotal: subtotal,
                       sizeGrams: selectedProduct!.sizeGrams,
                       isBonus: isBonus,
+                      deliveredQty: 0.0,
                     ),
                   );
+                  hasItemOrFormChanges = true;
                 });
               }
               // Clear product picker inputs
@@ -826,23 +884,141 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
 
             final isMobile = MediaQuery.of(context).size.width < 768;
 
-            Future<void> submitChanges() async {
+            Future<void> submitChanges({bool skipPendingAddCheck = false}) async {
+              // Auto-apply item yang sedang aktif diedit jika admin lupa klik tombol oren
+              if (editingItemIndex != null && editingItemIndex! < editedItems.length) {
+                final applied = applyPendingEditItem(showErrors: true);
+                if (!applied) return;
+              } else if (!skipPendingAddCheck && selectedProduct != null) {
+                final pendingProdName = selectedProduct!.name;
+                final pendingQty = double.tryParse(qtyController.text) ?? 0.0;
+                final String? choice = await showDialog<String>(
+                  context: context,
+                  builder: (confirmCtx) => AlertDialog(
+                    backgroundColor: const Color(0xFF1E293B),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    title: const Row(
+                      children: [
+                        Icon(Icons.warning_amber_rounded, color: Colors.amberAccent, size: 22),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Produk Belum Ditambahkan',
+                            style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      ],
+                    ),
+                    content: Text(
+                      'Anda memilih "$pendingProdName" (Qty: ${pendingQty.toInt()}) di form kiri, namun belum menekan tombol "+ Tambah ke Invoice".\n\nApakah ingin ikut ditambahkan sebelum menyimpan ke database?',
+                      style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 13),
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(confirmCtx, 'cancel'),
+                        child: const Text('Batal', style: TextStyle(color: Colors.white70)),
+                      ),
+                      TextButton(
+                        onPressed: () => Navigator.pop(confirmCtx, 'ignore'),
+                        child: const Text('Abaikan & Simpan', style: TextStyle(color: Colors.orangeAccent)),
+                      ),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7)),
+                        onPressed: () => Navigator.pop(confirmCtx, 'add'),
+                        child: const Text('Tambahkan & Simpan', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                      ),
+                    ],
+                  ),
+                );
+                if (choice == null || choice == 'cancel') return;
+                if (choice == 'add') {
+                  if (pendingQty <= 0) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Qty produk baru harus lebih dari 0!'), backgroundColor: Colors.orange),
+                      );
+                    }
+                    return;
+                  }
+                  addItem();
+                } else {
+                  cancelItemEditing();
+                }
+              }
+
+              if (editedItems.isEmpty) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Minimal harus ada 1 item produk pada invoice.'), backgroundColor: Colors.orange),
+                  );
+                }
+                return;
+              }
+
               setDialogState(() => isSaving = true);
               try {
+                final List<model_tr.TransactionItem> newlyShippedOnEdit = [];
+                final List<model_tr.TransactionItem> finalItems = editedItems.map((item) {
+                  if (!showDeliveredCol) {
+                    return item.copyWith(deliveredQty: 0.0);
+                  }
+                  final double safeDeliv = item.deliveredQty.clamp(0.0, item.qty);
+                  if (autoShipAddedQty && (item.qty - safeDeliv) > 0.001) {
+                    final double delta = item.qty - safeDeliv;
+                    newlyShippedOnEdit.add(
+                      item.copyWith(
+                        qty: delta,
+                        deliveredQty: delta,
+                        subtotal: item.isBonus ? 0.0 : delta * item.price * (1 - item.discountPercent / 100),
+                      ),
+                    );
+                    return item.copyWith(deliveredQty: item.qty);
+                  }
+                  return item.copyWith(deliveredQty: safeDeliv);
+                }).toList();
+
+                String finalStatus = tr.status;
+                if (showDeliveredCol && tr.status != 'DIPINDAH') {
+                  final bool allDone = finalItems.isNotEmpty && finalItems.every((i) => (i.qty - i.deliveredQty) <= 0.001);
+                  final bool anyDone = finalItems.any((i) => i.deliveredQty > 0.001);
+                  finalStatus = allDone ? 'DIKIRIM' : (anyDone ? 'PARSIAL' : 'PENDING');
+                }
+
+                final List<model_tr.DeliveryBatch> finalBatches = List<model_tr.DeliveryBatch>.from(tr.deliveryBatches);
+                if (newlyShippedOnEdit.isNotEmpty) {
+                  finalBatches.add(
+                    model_tr.DeliveryBatch(
+                      batchNumber: finalBatches.length + 1,
+                      deliveryDate: deliveryDate,
+                      items: newlyShippedOnEdit
+                          .map((si) => model_tr.DeliveryBatchItem(
+                                productId: si.productId,
+                                productName: si.productName,
+                                qty: si.qty,
+                                subtotal: si.subtotal,
+                                isBonus: si.isBonus,
+                              ))
+                          .toList(),
+                    ),
+                  );
+                }
+
+                final double finalGrandTotal = finalItems.fold(0.0, (sum, i) => sum + i.subtotal);
+
                 final updatedTransaction = model_tr.Transaction(
                   invoiceNo: tr.invoiceNo,
                   customerId: selectedCustomer?.id ?? tr.customerId,
                   customerName: selectedCustomer?.customerName ?? tr.customerName,
                   aliasName: selectedCustomer?.aliasName ?? tr.aliasName,
                   date: tr.date,
-                  deliveryDate: deliveryDate,
+                  deliveryDate: finalStatus == 'PENDING' ? null : deliveryDate,
                   city: selectedCustomer?.city ?? tr.city,
                   province: selectedCustomer?.province ?? tr.province,
                   country: selectedCustomer?.country ?? tr.country,
-                  items: editedItems,
-                  grandTotal: grandTotal,
+                  items: finalItems,
+                  grandTotal: finalGrandTotal,
                   note: noteController.text.trim(),
-                  status: tr.status,
+                  status: finalStatus,
                   statusTransfer: tr.statusTransfer,
                   transferDate: tr.transferDate,
                   erpSyncDate: tr.erpSyncDate,
@@ -856,14 +1032,22 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                   sourceInvoices: tr.sourceInvoices,
                   lampiranInvoiceNo: tr.lampiranInvoiceNo,
                   isLampiran: tr.isLampiran,
+                  deliveryBatches: finalBatches,
                 );
 
-                await Provider.of<TransactionProvider>(context, listen: false).updateTransaction(updatedTransaction);
+                await trProvider.updateTransaction(updatedTransaction);
 
                 if (context.mounted) {
                   Navigator.pop(context);
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Transaksi berhasil diperbarui.'), backgroundColor: Colors.teal),
+                    SnackBar(
+                      content: Text(
+                        finalStatus == 'PARSIAL'
+                            ? 'Transaksi diperbarui (Status menjadi PARSIAL — sisa belum dikirim tersimpan aman).'
+                            : 'Transaksi berhasil diperbarui.',
+                      ),
+                      backgroundColor: Colors.teal,
+                    ),
                   );
                 }
               } catch (e) {
@@ -873,6 +1057,59 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                     SnackBar(content: Text('Gagal memperbarui: $e'), backgroundColor: Colors.redAccent),
                   );
                 }
+              }
+            }
+
+            Future<void> handleCloseAttempt() async {
+              if (isSaving) return;
+              if (!hasAnyChanges) {
+                Navigator.pop(context);
+                return;
+              }
+              final String? action = await showDialog<String>(
+                context: context,
+                builder: (confirmCtx) => AlertDialog(
+                  backgroundColor: const Color(0xFF1E293B),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  title: const Row(
+                    children: [
+                      Icon(Icons.warning_amber_rounded, color: Colors.amberAccent, size: 22),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Perubahan Belum Disimpan!',
+                          style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ],
+                  ),
+                  content: Text(
+                    'Perubahan pada Invoice #${tr.invoiceNo} belum disimpan ke database.\n\nApakah Anda ingin menyimpan perubahan sebelum keluar?',
+                    style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 13),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(confirmCtx, 'discard'),
+                      child: const Text('Buang Perubahan', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.pop(confirmCtx, 'stay'),
+                      child: const Text('Lanjut Edit', style: TextStyle(color: Colors.white70)),
+                    ),
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7)),
+                      onPressed: () => Navigator.pop(confirmCtx, 'save'),
+                      icon: const Icon(Icons.save_rounded, size: 16, color: Colors.white),
+                      label: const Text('Simpan & Keluar', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                    ),
+                  ],
+                ),
+              );
+
+              if (action == 'discard' && context.mounted) {
+                Navigator.pop(context);
+              } else if (action == 'save') {
+                await submitChanges();
               }
             }
 
@@ -927,6 +1164,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                     maxLines: 2,
                     style: const TextStyle(color: Colors.white, fontSize: 12),
                     decoration: _buildInputDecoration(hint: 'Catatan / Keterangan...'),
+                    onChanged: (_) => setDialogState(() {}),
                   ),
                 ],
               );
@@ -1081,31 +1319,56 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(color: Colors.amberAccent, width: 1.5),
                       ),
-                      child: Row(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Icon(Icons.edit_rounded, color: Colors.amberAccent, size: 18),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Sedang Mengedit Item #${editingItemIndex! + 1}',
-                              style: const TextStyle(color: Colors.amberAccent, fontSize: 13, fontWeight: FontWeight.w900),
-                            ),
-                          ),
-                          InkWell(
-                            onTap: cancelItemEditing,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: Colors.red[900],
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(color: Colors.redAccent),
+                          Row(
+                            children: [
+                              const Icon(Icons.edit_rounded, color: Colors.amberAccent, size: 18),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'Sedang Mengedit Item #${editingItemIndex! + 1}',
+                                  style: const TextStyle(color: Colors.amberAccent, fontSize: 13, fontWeight: FontWeight.w900),
+                                ),
                               ),
-                              child: const Text(
-                                '✕ Batal Edit',
-                                style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                              InkWell(
+                                onTap: cancelItemEditing,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: Colors.red[900],
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: Border.all(color: Colors.redAccent),
+                                  ),
+                                  child: const Text(
+                                    '✕ Batal Edit',
+                                    style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                                  ),
+                                ),
                               ),
-                            ),
+                            ],
                           ),
+                          if (showDeliveredCol && editingItemIndex! < editedItems.length) ...[
+                            const SizedBox(height: 6),
+                            Builder(
+                              builder: (_) {
+                                final double alreadyDeliv = editedItems[editingItemIndex!].deliveredQty;
+                                final double typedQty = double.tryParse(qtyController.text) ?? 0.0;
+                                final double rem = (typedQty - alreadyDeliv).clamp(0.0, double.infinity);
+                                return Text(
+                                  typedQty < alreadyDeliv
+                                      ? '📦 Sudah terkirim: ${alreadyDeliv.toInt()} pcs • Qty baru (${typedQty.toInt()}) lebih kecil, selisih ${(alreadyDeliv - typedQty).toInt()} pcs kembali ke stok.'
+                                      : '📦 Sudah terkirim: ${alreadyDeliv.toInt()} pcs${rem > 0.001 ? ' • Sisa belum dikirim: ${rem.toInt()} pcs' : ' • Terkirim penuh ✓'}',
+                                  style: TextStyle(
+                                    color: rem > 0.001 ? Colors.redAccent : Colors.greenAccent,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -1134,27 +1397,47 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
             // Widget for Items Table
             Widget buildItemsTable() {
               final tableContent = Table(
-                columnWidths: isMobile
-                    ? const {
-                        0: FixedColumnWidth(170),
-                        1: FixedColumnWidth(50),
-                        2: FixedColumnWidth(85),
-                        3: FixedColumnWidth(95),
-                        4: FixedColumnWidth(75),
-                      }
-                    : const {
-                        0: FlexColumnWidth(2.3),
-                        1: FlexColumnWidth(0.7),
-                        2: FlexColumnWidth(1.2),
-                        3: FlexColumnWidth(1.2),
-                        4: FlexColumnWidth(0.9),
-                      },
+                columnWidths: showDeliveredCol
+                    ? (isMobile
+                        ? const {
+                            0: FixedColumnWidth(160),
+                            1: FixedColumnWidth(48),
+                            2: FixedColumnWidth(54),
+                            3: FixedColumnWidth(82),
+                            4: FixedColumnWidth(92),
+                            5: FixedColumnWidth(65),
+                          }
+                        : const {
+                            0: FlexColumnWidth(2.1),
+                            1: FlexColumnWidth(0.65),
+                            2: FlexColumnWidth(0.75),
+                            3: FlexColumnWidth(1.1),
+                            4: FlexColumnWidth(1.15),
+                            5: FlexColumnWidth(0.8),
+                          })
+                    : (isMobile
+                        ? const {
+                            0: FixedColumnWidth(170),
+                            1: FixedColumnWidth(50),
+                            2: FixedColumnWidth(85),
+                            3: FixedColumnWidth(95),
+                            4: FixedColumnWidth(75),
+                          }
+                        : const {
+                            0: FlexColumnWidth(2.3),
+                            1: FlexColumnWidth(0.7),
+                            2: FlexColumnWidth(1.2),
+                            3: FlexColumnWidth(1.2),
+                            4: FlexColumnWidth(0.9),
+                          }),
                 children: [
                   TableRow(
                     decoration: const BoxDecoration(color: Color(0xFF1E293B)),
                     children: [
                       _buildTableCell('Nama Barang', isHeader: true),
                       _buildTableCell('Qty', isHeader: true, align: TextAlign.center),
+                      if (showDeliveredCol)
+                        _buildTableCell('Deliv.', isHeader: true, align: TextAlign.center),
                       _buildTableCell('Harga', isHeader: true, align: TextAlign.right),
                       _buildTableCell('Subtotal', isHeader: true, align: TextAlign.right),
                       _buildTableCell('Aksi', isHeader: true, align: TextAlign.center),
@@ -1164,6 +1447,10 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                     final index = entry.key;
                     final item = entry.value;
                     final isEditing = (editingItemIndex == index);
+                    final bool isItemDone = (item.qty - item.deliveredQty) <= 0.001;
+                    final String delivText = item.deliveredQty % 1 == 0
+                        ? item.deliveredQty.toInt().toString()
+                        : item.deliveredQty.toStringAsFixed(1);
 
                     return TableRow(
                       decoration: BoxDecoration(
@@ -1178,6 +1465,16 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                           onTap: () => selectItemForEditing(index),
                           child: _buildTableCell(item.qty.toStringAsFixed(0), align: TextAlign.center),
                         ),
+                        if (showDeliveredCol)
+                          InkWell(
+                            onTap: () => selectItemForEditing(index),
+                            child: _buildTableCell(
+                              delivText,
+                              align: TextAlign.center,
+                              isBold: !isItemDone,
+                              textColor: isItemDone ? Colors.white : Colors.redAccent,
+                            ),
+                          ),
                         InkWell(
                           onTap: () => selectItemForEditing(index),
                           child: _buildTableCell(item.isBonus ? 'Rp 0' : _rupiahFormatter.format(item.price), align: TextAlign.right),
@@ -1207,6 +1504,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                     editingItemIndex = editingItemIndex! - 1;
                                   }
                                   editedItems.removeAt(index);
+                                  hasItemOrFormChanges = true;
                                 });
                               }
                             },
@@ -1288,27 +1586,97 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
 
             // Widget for Grand Total Footer
             Widget buildTotalFooter() {
-              return Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF0F172A),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.3)),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text('TOTAL AKHIR:', style: TextStyle(color: Color(0xFF94A3B8), fontWeight: FontWeight.bold, fontSize: 13)),
-                    Text(
-                      _rupiahFormatter.format(grandTotal),
-                      style: const TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold, fontSize: 18),
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (hasUnshippedItemsInEdit) ...[
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.amber.withOpacity(0.1),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.amberAccent.withOpacity(0.45)),
+                      ),
+                      child: CheckboxListTile(
+                        dense: true,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        activeColor: Colors.amberAccent,
+                        checkColor: Colors.black,
+                        value: autoShipAddedQty,
+                        onChanged: (val) {
+                          setDialogState(() {
+                            autoShipAddedQty = val ?? false;
+                            hasItemOrFormChanges = true;
+                          });
+                        },
+                        title: const Text(
+                          'Tambahan Qty / item baru ini langsung dikirim & potong stok sekarang?',
+                          style: TextStyle(color: Colors.amberAccent, fontSize: 11.5, fontWeight: FontWeight.bold),
+                        ),
+                        subtitle: Text(
+                          autoShipAddedQty
+                              ? (isDabActive
+                                  ? 'Semua sisa langsung ditandai Terkirim (Mode DAB: stok tidak dipotong).'
+                                  : 'Semua sisa langsung ditandai Terkirim & langsung memotong stok gudang saat simpan.')
+                              : 'Default Aman: Tambahan belum dikirim (status jadi PARSIAL, sisa tampil Merah di Deliv.).',
+                          style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 10.5),
+                        ),
+                      ),
                     ),
                   ],
-                ),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0F172A),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.3)),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text('TOTAL AKHIR:', style: TextStyle(color: Color(0xFF94A3B8), fontWeight: FontWeight.bold, fontSize: 13)),
+                            Text(
+                              _rupiahFormatter.format(grandTotal),
+                              style: const TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold, fontSize: 18),
+                            ),
+                          ],
+                        ),
+                        if (hasAnyChanges) ...[
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Icon(Icons.circle, size: 8, color: Colors.amberAccent),
+                              SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  editingItemIndex != null
+                                      ? 'Editan item aktif di form kiri akan otomatis ikut diterapkan saat Anda klik "Simpan Perubahan".'
+                                      : 'Ada perubahan yang belum disimpan ke database. Jangan lupa klik "Simpan Perubahan".',
+                                  style: const TextStyle(color: Colors.amberAccent, fontSize: 10.5, fontWeight: FontWeight.w600),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
               );
             }
 
-            return AlertDialog(
+            return PopScope(
+              canPop: !isSaving && !hasAnyChanges,
+              onPopInvoked: (didPop) {
+                if (!didPop && !isSaving) {
+                  handleCloseAttempt();
+                }
+              },
+              child: AlertDialog(
               backgroundColor: const Color(0xFF1E293B),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
               insetPadding: isMobile
@@ -1350,7 +1718,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                   ),
                   IconButton(
                     icon: const Icon(Icons.close_rounded, color: Color(0xFF94A3B8)),
-                    onPressed: () => Navigator.pop(context),
+                    onPressed: isSaving ? null : handleCloseAttempt,
                   ),
                 ],
               ),
@@ -1450,7 +1818,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                         children: [
                           Expanded(
                             child: TextButton(
-                              onPressed: () => Navigator.pop(context),
+                              onPressed: isSaving ? null : handleCloseAttempt,
                               child: const Text('Batal', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.bold, fontSize: 13)),
                             ),
                           ),
@@ -1459,15 +1827,19 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                             flex: 2,
                             child: ElevatedButton(
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: isDabActive ? const Color(0xFFD97706) : const Color(0xFF0284C7),
+                                backgroundColor: isDabActive
+                                    ? const Color(0xFFD97706)
+                                    : (hasAnyChanges ? const Color(0xFF059669) : const Color(0xFF0284C7)),
                                 padding: const EdgeInsets.symmetric(vertical: 12),
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                               ),
-                              onPressed: (selectedCustomer == null && tr.customerName.isEmpty) || editedItems.isEmpty || isSaving ? null : submitChanges,
+                              onPressed: (selectedCustomer == null && tr.customerName.isEmpty) || editedItems.isEmpty || isSaving ? null : () => submitChanges(),
                               child: isSaving
                                   ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                                   : Text(
-                                      isDabActive ? 'Simpan (Bypass Stok)' : 'Simpan Perubahan',
+                                      isDabActive
+                                          ? 'Simpan (Bypass Stok)'
+                                          : (hasAnyChanges ? 'Simpan Perubahan*' : 'Simpan Perubahan'),
                                       style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
                                     ),
                             ),
@@ -1477,19 +1849,22 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                     ]
                   : [
                       TextButton(
-                        onPressed: () => Navigator.pop(context),
+                        onPressed: isSaving ? null : handleCloseAttempt,
                         child: const Text('Batal', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.bold, fontSize: 13)),
                       ),
                       ElevatedButton(
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: isDabActive ? const Color(0xFFD97706) : const Color(0xFF0284C7),
+                          backgroundColor: isDabActive
+                              ? const Color(0xFFD97706)
+                              : (hasAnyChanges ? const Color(0xFF059669) : const Color(0xFF0284C7)),
                         ),
-                        onPressed: (selectedCustomer == null && tr.customerName.isEmpty) || editedItems.isEmpty || isSaving ? null : submitChanges,
+                        onPressed: (selectedCustomer == null && tr.customerName.isEmpty) || editedItems.isEmpty || isSaving ? null : () => submitChanges(),
                         child: isSaving
                             ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                            : Text(isDabActive ? 'Simpan (Bypass Stok)' : 'Simpan Perubahan'),
+                            : Text(isDabActive ? 'Simpan (Bypass Stok)' : (hasAnyChanges ? 'Simpan Perubahan*' : 'Simpan Perubahan')),
                       ),
                     ],
+            ),
             );
           },
         );
