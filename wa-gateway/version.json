@@ -1,7 +1,7 @@
 {
-  "gateway": "3.3.403",
+  "gateway": "3.3.404",
   "files": {
-    "server.js": "3.3.403",
+    "server.js": "3.3.404",
     "autonomous-po-processor.js": "3.3.403",
     "wavis-interactive-engine.js": "3.3.394",
     "wavis-pdf-generator.js": "3.3.362",
@@ -14,6 +14,6 @@
     "update.sh": "3.3.398",
     "update.bat": "3.3.398"
   },
-  "updatedAt": "2026-12-18",
-  "changelog": "v3.3.403: Buffer 30s/1m & gabung forwarded PO terpisah, blokir total grup @g.us & status@broadcast, serta cegah salam pembuka dianggap nama customer."
+  "updatedAt": "2026-12-21",
+  "changelog": "v3.3.404: Cache LID persisten (lid-cache.json), baca lid-mapping Baileys v7 & remoteJidAlt agar kontak whitelist @lid tidak diblokir Strict Filter saat reconnect."
 }

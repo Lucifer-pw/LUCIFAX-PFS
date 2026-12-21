@@ -336,6 +336,77 @@ let disabledNumbers = new Set(); // Set of numbers turned OFF in settings
 let disabledLids = new Set(); // Set of WhatsApp LIDs belonging to OFF numbers
 let lidToPhoneMap = new Map(); // '33668835856433' -> '6287789733632'
 let phoneToLidMap = new Map(); // '6287789733632' -> '33668835856433'
+const LID_CACHE_PATH = path.join(__dirname, 'lid-cache.json');
+let _lidSaveTimer = null;
+
+function recordLidMapping(lidDigits, phoneDigits) {
+  const cleanLid = (lidDigits || '').toString().split('@')[0].split(':')[0].replace(/\D/g, '');
+  const cleanP = cleanPhone(phoneDigits);
+  if (!cleanLid || !cleanP || cleanP.length < 7) return false;
+  const changed = lidToPhoneMap.get(cleanLid) !== cleanP || phoneToLidMap.get(cleanP) !== cleanLid;
+  lidToPhoneMap.set(cleanLid, cleanP);
+  phoneToLidMap.set(cleanP, cleanLid);
+  if (Array.from(whitelistNumbers).some(wn => cleanPhone(wn) === cleanP || cleanP.endsWith(cleanPhone(wn)) || cleanPhone(wn).endsWith(cleanP))) {
+    if (!disabledNumbers.has(cleanP)) {
+      whitelistLids.add(cleanLid);
+    }
+  }
+  return changed;
+}
+
+function saveLidCacheToDisk() {
+  if (_lidSaveTimer) clearTimeout(_lidSaveTimer);
+  _lidSaveTimer = setTimeout(() => {
+    try {
+      const payload = {
+        updatedAt: new Date().toISOString(),
+        lidToPhone: Object.fromEntries(lidToPhoneMap.entries()),
+      };
+      fs.writeFileSync(LID_CACHE_PATH, JSON.stringify(payload, null, 2), 'utf8');
+    } catch (_) {}
+  }, 300);
+}
+
+function loadLidCacheFromDisk() {
+  let loadedCount = 0;
+  try {
+    if (fs.existsSync(LID_CACHE_PATH)) {
+      const raw = JSON.parse(fs.readFileSync(LID_CACHE_PATH, 'utf8'));
+      const mapObj = raw?.lidToPhone || raw || {};
+      for (const [lid, phone] of Object.entries(mapObj)) {
+        if (recordLidMapping(lid, phone)) loadedCount++;
+      }
+    }
+  } catch (_) {}
+
+  // Baca juga file lid-mapping-* bawaan Baileys v7 di auth_info_baileys
+  try {
+    if (fs.existsSync(AUTH_DIR)) {
+      const files = fs.readdirSync(AUTH_DIR);
+      for (const f of files) {
+        if (!f.startsWith('lid-mapping-') || !f.endsWith('.json')) continue;
+        try {
+          const val = JSON.parse(fs.readFileSync(path.join(AUTH_DIR, f), 'utf8'));
+          const valDigits = (val || '').toString().replace(/\D/g, '');
+          if (!valDigits) continue;
+          if (f.endsWith('_reverse.json')) {
+            const lidDigits = f.slice('lid-mapping-'.length, -'_reverse.json'.length).replace(/\D/g, '');
+            if (recordLidMapping(lidDigits, valDigits)) loadedCount++;
+          } else {
+            const phoneDigits = f.slice('lid-mapping-'.length, -'.json'.length).replace(/\D/g, '');
+            if (recordLidMapping(valDigits, phoneDigits)) loadedCount++;
+          }
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
+
+  if (loadedCount > 0) {
+    console.log(`[LID CACHE] 💾 Memuat ${lidToPhoneMap.size} pemetaan WhatsApp LID ↔ Nomor HP dari cache & auth_info_baileys.`);
+  }
+}
+
+loadLidCacheFromDisk();
 let autoPoEnabled = false;
 let autoSettleTransferSlips = true; // Opsi B (100% Otomatis Penuh) default true
 let interactiveNumbers = new Set(); // Set of numbers allowed to receive L-W.A.V.I.S interactive replies
@@ -864,7 +935,32 @@ function cleanPhone(p) {
 async function resolveWhitelistLids() {
   if (!currentSock || gatewayStatus !== 'CONNECTED') return;
   try {
+    loadLidCacheFromDisk();
+    let anyNew = false;
     const phones = Array.from(whitelistNumbers);
+    const unresolvedPhones = phones.filter(p => !phoneToLidMap.has(p));
+
+    // 1. Gunakan Baileys v7 lidMapping.getLIDsForPNs (cek cache internal & USync)
+    if (unresolvedPhones.length > 0 && currentSock.signalRepository?.lidMapping?.getLIDsForPNs) {
+      try {
+        const pnJids = unresolvedPhones.map(p => `${p}@s.whatsapp.net`);
+        const pairs = await currentSock.signalRepository.lidMapping.getLIDsForPNs(pnJids);
+        if (Array.isArray(pairs)) {
+          for (const pair of pairs) {
+            const p = cleanPhone((pair?.pn || '').split('@')[0].split(':')[0]);
+            const lidClean = (pair?.lid || '').split('@')[0].split(':')[0].replace(/\D/g, '');
+            if (p && lidClean) {
+              if (recordLidMapping(lidClean, p)) {
+                anyNew = true;
+                console.log(`[LID RESOLVED] Phone +${p} terdaftar dengan WhatsApp LID ${lidClean}`);
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 2. Fallback via currentSock.onWhatsApp untuk nomor yang masih belum terpetakan
     for (const phone of phones) {
       if (phoneToLidMap.has(phone)) continue;
       try {
@@ -874,10 +970,8 @@ async function resolveWhitelistLids() {
           const match = res[0];
           if (match.lid) {
             const lidClean = match.lid.split('@')[0].split(':')[0].replace(/\D/g, '');
-            if (lidClean) {
-              whitelistLids.add(lidClean);
-              lidToPhoneMap.set(lidClean, phone);
-              phoneToLidMap.set(phone, lidClean);
+            if (lidClean && recordLidMapping(lidClean, phone)) {
+              anyNew = true;
               console.log(`[LID RESOLVED] Phone +${phone} terdaftar dengan WhatsApp LID ${lidClean}`);
             }
           }
@@ -885,6 +979,10 @@ async function resolveWhitelistLids() {
       } catch (_) {
         // Individual phone lookup failure ignored
       }
+    }
+
+    if (anyNew) {
+      saveLidCacheToDisk();
     }
   } catch (err) {
     console.error('[LID RESOLVE ERROR]', err?.message || err);
@@ -1377,6 +1475,9 @@ async function startBaileys() {
           return;
         }
 
+        // Segera muat & resolve LID whitelist sebelum pesan masuk membanjiri saat reconnect
+        resolveWhitelistLids().catch(() => {});
+
         // Claim master and notify Firestore of active device
         await firebaseAdapter.claimMaster(INSTANCE_ID, DEVICE_NAME, process.platform);
 
@@ -1486,9 +1587,13 @@ async function startBaileys() {
       const isLid = remoteJid.endsWith('@lid');
       const rawJidDigits = remoteJid.split('@')[0].split(':')[0].replace(/\D/g, '');
 
-      // Extract sender phone
+      // Extract sender phone (termasuk remoteJidAlt / participantAlt bawaan Baileys v7)
       let senderPhone = '';
-      if (m.key.senderPn) {
+      if (m.key.remoteJidAlt && !m.key.remoteJidAlt.endsWith('@lid')) {
+        senderPhone = cleanPhone(m.key.remoteJidAlt.split('@')[0].split(':')[0]);
+      } else if (m.key.participantAlt && !m.key.participantAlt.endsWith('@lid')) {
+        senderPhone = cleanPhone(m.key.participantAlt.split('@')[0].split(':')[0]);
+      } else if (m.key.senderPn) {
         senderPhone = cleanPhone(m.key.senderPn);
       } else if (m.key.participantPn) {
         senderPhone = cleanPhone(m.key.participantPn);
@@ -1500,6 +1605,27 @@ async function startBaileys() {
 
       if (!senderPhone && isLid && lidToPhoneMap.has(rawJidDigits)) {
         senderPhone = lidToPhoneMap.get(rawJidDigits);
+      }
+
+      // Cek langsung store lidMapping Baileys v7 jika belum ada di lidToPhoneMap
+      if (!senderPhone && isLid && currentSock?.signalRepository?.lidMapping?.getPNForLID) {
+        try {
+          const pnJid = await currentSock.signalRepository.lidMapping.getPNForLID(remoteJid);
+          if (pnJid) {
+            const resolvedP = cleanPhone(pnJid.split('@')[0].split(':')[0]);
+            if (resolvedP && resolvedP.length >= 7) {
+              senderPhone = resolvedP;
+            }
+          }
+        } catch (_) {}
+      }
+
+      // Simpan otomatis ke cache persisten jika LID berhasil dipetakan ke nomor HP
+      if (isLid && rawJidDigits && senderPhone && senderPhone !== rawJidDigits) {
+        if (recordLidMapping(rawJidDigits, senderPhone)) {
+          saveLidCacheToDisk();
+          console.log(`[LID CACHE] 🔗 Pemetaan otomatis tersimpan: ${rawJidDigits} -> +${senderPhone}`);
+        }
       }
 
       let senderName = m.pushName || 'Kontak WhatsApp';
@@ -1519,9 +1645,9 @@ async function startBaileys() {
           senderPhone = matchedContact.phone;
         }
         if (isLid && rawJidDigits) {
-          whitelistLids.add(rawJidDigits);
-          lidToPhoneMap.set(rawJidDigits, matchedContact.phone);
-          phoneToLidMap.set(matchedContact.phone, rawJidDigits);
+          if (recordLidMapping(rawJidDigits, matchedContact.phone)) {
+            saveLidCacheToDisk();
+          }
           console.log(`[AUTO-LEARN LID] Memetakan WhatsApp LID ${rawJidDigits} ke ${matchedContact.name} (+${matchedContact.phone})`);
         }
         if (!m.pushName || m.pushName === 'Kontak WhatsApp') {
