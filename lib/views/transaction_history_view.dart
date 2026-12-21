@@ -2093,22 +2093,24 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                           1: FixedColumnWidth(190), // Nama Barang
                                           2: FixedColumnWidth(50), // Qty
                                           3: FixedColumnWidth(75), // Total Karton
-                                          4: FixedColumnWidth(140), // Harga Unit
-                                          5: FixedColumnWidth(100), // Total
-                                          6: FixedColumnWidth(60), // Disc (%)
-                                          7: FixedColumnWidth(95), // Disc (Rp)
-                                          8: FixedColumnWidth(125), // Subtotal
+                                          4: FixedColumnWidth(70), // Delivered
+                                          5: FixedColumnWidth(140), // Harga Unit
+                                          6: FixedColumnWidth(100), // Total
+                                          7: FixedColumnWidth(60), // Disc (%)
+                                          8: FixedColumnWidth(95), // Disc (Rp)
+                                          9: FixedColumnWidth(125), // Subtotal
                                         }
                                       : const {
                                           0: FlexColumnWidth(0.35), // No
-                                          1: FlexColumnWidth(2.1), // Nama Barang (Spacious)
-                                          2: FlexColumnWidth(0.6), // Qty
-                                          3: FlexColumnWidth(0.8), // Total Karton
-                                          4: FlexColumnWidth(1.55), // Harga Unit
-                                          5: FlexColumnWidth(1.15), // Total
-                                          6: FlexColumnWidth(0.7), // Disc %
-                                          7: FlexColumnWidth(1.05), // Disc Rp
-                                          8: FlexColumnWidth(1.35), // Subtotal
+                                          1: FlexColumnWidth(2.0), // Nama Barang (Spacious)
+                                          2: FlexColumnWidth(0.55), // Qty
+                                          3: FlexColumnWidth(0.78), // Total Karton
+                                          4: FlexColumnWidth(0.72), // Delivered
+                                          5: FlexColumnWidth(1.5), // Harga Unit
+                                          6: FlexColumnWidth(1.12), // Total
+                                          7: FlexColumnWidth(0.68), // Disc %
+                                          8: FlexColumnWidth(1.02), // Disc Rp
+                                          9: FlexColumnWidth(1.3), // Subtotal
                                         },
                                   children: [
                                     TableRow(
@@ -2118,6 +2120,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                         _buildTableCell('Nama Barang', isHeader: true),
                                         _buildTableCell('Qty', isHeader: true, align: TextAlign.center),
                                         _buildTableCell('Total Karton', isHeader: true, align: TextAlign.center),
+                                        _buildTableCell('Delivered', isHeader: true, align: TextAlign.center),
                                         // Tappable Harga Unit header — toggle pre-PPN display
                                          Padding(
                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
@@ -2175,6 +2178,14 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                           ? ((totalKarton % 1 == 0 ? totalKarton.toInt().toString() : totalKarton.toStringAsFixed(1)) + ' Ktn')
                                           : '-';
 
+                                      final double effectiveDelivered = (tr.status == 'DIKIRIM' && item.deliveredQty <= 0)
+                                          ? item.qty
+                                          : item.deliveredQty;
+                                      final bool isAllDelivered = (item.qty - effectiveDelivered) <= 0.001;
+                                      final String deliveredStr = effectiveDelivered % 1 == 0
+                                          ? effectiveDelivered.toInt().toString()
+                                          : effectiveDelivered.toStringAsFixed(1);
+
                                       return TableRow(
                                         decoration: BoxDecoration(
                                           color: isEven ? Colors.transparent : Colors.white.withOpacity(0.02),
@@ -2182,57 +2193,15 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                         ),
                                         children: [
                                           _buildTableCell('${index + 1}', align: TextAlign.center),
-                                          Padding(
-                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                                            child: Column(
-                                              crossAxisAlignment: CrossAxisAlignment.start,
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Text(
-                                                  '${item.displayNameWithBonus}\n(${item.weightKg.toStringAsFixed(2)} kg)',
-                                                  style: const TextStyle(color: Colors.white, fontSize: 12),
-                                                ),
-                                                if (tr.status == 'PARSIAL' || (tr.status != 'PENDING' && item.remainingQty > 0.001) || tr.deliveryBatches.length > 1) ...[
-                                                  const SizedBox(height: 4),
-                                                  Builder(builder: (_) {
-                                                    final bool isDone = item.isDeliveredDone;
-                                                    final bool isPart = !isDone && item.deliveredQty > 0.001;
-                                                    final Color badgeClr = isDone
-                                                        ? Colors.greenAccent
-                                                        : (isPart ? Colors.amberAccent : Colors.orangeAccent);
-                                                    String labelText;
-                                                    if (isDone) {
-                                                      labelText = '✓ Done';
-                                                    } else if (isPart) {
-                                                      if (isiKarton > 0) {
-                                                        final dKtn = fmtKtn(item.deliveredQty / isiKarton);
-                                                        final rKtn = fmtKtn(item.remainingQty / isiKarton);
-                                                        labelText = 'Terkirim: $dKtn • Sisa: $rKtn';
-                                                      } else {
-                                                        labelText = 'Terkirim: ${item.deliveredQty.toInt()} • Sisa: ${item.remainingQty.toInt()} pcs';
-                                                      }
-                                                    } else {
-                                                      labelText = 'Belum Dikirim';
-                                                    }
-                                                    return Container(
-                                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                      decoration: BoxDecoration(
-                                                        color: badgeClr.withOpacity(0.14),
-                                                        borderRadius: BorderRadius.circular(4),
-                                                        border: Border.all(color: badgeClr.withOpacity(0.45)),
-                                                      ),
-                                                      child: Text(
-                                                        labelText,
-                                                        style: TextStyle(color: badgeClr, fontSize: 9.5, fontWeight: FontWeight.bold),
-                                                      ),
-                                                    );
-                                                  }),
-                                                ],
-                                              ],
-                                            ),
-                                          ),
+                                          _buildTableCell('${item.displayNameWithBonus}\n(${item.weightKg.toStringAsFixed(2)} kg)'),
                                           _buildTableCell(item.qty.toStringAsFixed(0), align: TextAlign.center),
                                           _buildTableCell(totalKartonStr, align: TextAlign.center, isBold: totalKarton > 0),
+                                          _buildTableCell(
+                                            deliveredStr,
+                                            align: TextAlign.center,
+                                            isBold: !isAllDelivered,
+                                            textColor: isAllDelivered ? Colors.white : Colors.redAccent,
+                                          ),
                                           // Tappable Harga Unit cell (Per-row click or toggled by Header)
                                           Padding(
                                             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
@@ -2516,55 +2485,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                         ),
                                         children: [
                                           _buildTableCell('${index + 1}', align: TextAlign.center),
-                                          Padding(
-                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                                            child: Column(
-                                              crossAxisAlignment: CrossAxisAlignment.start,
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Text(
-                                                  '${item.displayNameWithBonus}\n(${item.weightKg.toStringAsFixed(2)} kg)',
-                                                  style: const TextStyle(color: Colors.white, fontSize: 12),
-                                                ),
-                                                if (tr.status == 'PARSIAL' || (tr.status != 'PENDING' && item.remainingQty > 0.001) || tr.deliveryBatches.length > 1) ...[
-                                                  const SizedBox(height: 4),
-                                                  Builder(builder: (_) {
-                                                    final bool isDone = item.isDeliveredDone;
-                                                    final bool isPart = !isDone && item.deliveredQty > 0.001;
-                                                    final Color badgeClr = isDone
-                                                        ? Colors.greenAccent
-                                                        : (isPart ? Colors.amberAccent : Colors.orangeAccent);
-                                                    String labelText;
-                                                    if (isDone) {
-                                                      labelText = '✓ Done';
-                                                    } else if (isPart) {
-                                                      if (isiKarton > 0) {
-                                                        final dKtn = fmtKtn(item.deliveredQty / isiKarton);
-                                                        final rKtn = fmtKtn(item.remainingQty / isiKarton);
-                                                        labelText = 'Terkirim: $dKtn • Sisa: $rKtn';
-                                                      } else {
-                                                        labelText = 'Terkirim: ${item.deliveredQty.toInt()} • Sisa: ${item.remainingQty.toInt()} pcs';
-                                                      }
-                                                    } else {
-                                                      labelText = 'Belum Dikirim';
-                                                    }
-                                                    return Container(
-                                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                      decoration: BoxDecoration(
-                                                        color: badgeClr.withOpacity(0.14),
-                                                        borderRadius: BorderRadius.circular(4),
-                                                        border: Border.all(color: badgeClr.withOpacity(0.45)),
-                                                      ),
-                                                      child: Text(
-                                                        labelText,
-                                                        style: TextStyle(color: badgeClr, fontSize: 9.5, fontWeight: FontWeight.bold),
-                                                      ),
-                                                    );
-                                                  }),
-                                                ],
-                                              ],
-                                            ),
-                                          ),
+                                          _buildTableCell('${item.displayNameWithBonus}\n(${item.weightKg.toStringAsFixed(2)} kg)'),
                                           _buildTableCell(item.qty.toStringAsFixed(0), align: TextAlign.center),
                                           _buildTableCell(totalKartonStr, align: TextAlign.center, isBold: totalKarton > 0),
                                           // Tappable Harga Unit cell
@@ -10970,14 +10891,14 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
     );
   }
 
-  Widget _buildTableCell(String text, {bool isHeader = false, TextAlign align = TextAlign.left, bool isBold = false}) {
+  Widget _buildTableCell(String text, {bool isHeader = false, TextAlign align = TextAlign.left, bool isBold = false, Color? textColor}) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
       child: Text(
         text,
         textAlign: align,
         style: TextStyle(
-          color: isHeader ? const Color(0xFF94A3B8) : Colors.white,
+          color: textColor ?? (isHeader ? const Color(0xFF94A3B8) : Colors.white),
           fontSize: isHeader ? 11 : 12,
           fontWeight: isHeader 
               ? FontWeight.bold 
