@@ -161,5 +161,81 @@ Rp 0
       expect(result.items[2].qtyPack, 1050);
       expect(result.items[2].matchedProduct?.id, 'brs_merah_24_500');
     });
+
+    test('recovers all 5 items from raw non-upscaled Tesseract JPEG OCR with STL/RpO/5008/500g. quirks', () {
+      const realRawTesseractText = '''
+J and Meat Supaiy
+[=] JI Pembangunan IL Jati Baring No 27, TOOT R505
+Order# S58662
+Your Reference Order Date: Sales Person:
+12/21/2026 10:44:43 Dessy Natalia
+IPRODUK JADI] Kornet Ayam @400gr 100 0 ST1 RpO
+[PRODUK JADI] BRS 13PCS 500g 750 0 STL RpO
+[PRODUK JADI]BRS24 PCS @ 5008 675 0 STL RpO
+[PRODUK JADI]BRS ORI 7 PCS 500g 150 0 STL RpO
+[PRODUK JADI] BRS Merah 24 PCS @ 500g. 1050 0 STL RpO
+Total Without Taxes Rp0
+''';
+
+      final result = IncomingGoodsScannerService.parseDocumentText(
+        rawText: realRawTesseractText,
+        fileName: 'WhatsApp Image 2026-12-22 at 06.40.12.jpeg',
+        extractionMethod: 'IMAGE_OCR',
+        products: sampleProducts,
+      );
+
+      expect(result.items.length, 5);
+      expect(result.items[0].qtyPack, 100);
+      expect(result.items[0].matchedProduct?.id, 'kornet_ayam_400');
+
+      expect(result.items[1].qtyPack, 750);
+      expect(result.items[1].matchedProduct?.id, 'brs_coklat_13s_500');
+
+      expect(result.items[2].qtyPack, 675);
+      expect(result.items[2].matchedProduct?.id, 'brs_coklat_24s_500');
+
+      expect(result.items[3].qtyPack, 150);
+      expect(result.items[3].matchedProduct?.id, 'brs_coklat_7s_500');
+
+      expect(result.items[4].qtyPack, 1050);
+      expect(result.items[4].matchedProduct?.id, 'brs_merah_24_500');
+    });
+
+    test('recovers all 5 items from 2.5x upscaled Tesseract OCR with glued tokens and cent symbol', () {
+      const upscaledTesseractText = '''
+CV Fivafood and Meat Supply
+Order# S58662
+Description Quantity Unit Price Taxes Price
+(PRODUK JADI] Kornet Ayam @ 400 gr 100 0 ST1 RpO
+(PRODUK JADI]BRS13PCS500¢g 750 0 ST1 RpO
+(PRODUK JADI]BRS24PCS@ 500 g 675 0 ST1 RpO
+(PRODUK JADI]BRSORI7PCS500¢g 150 0 ST1 RpO
+(PRODUK JADI]BRSMerah 24 PCS@ 500 g 1,050 0 ST1 RpO
+Total Without Taxes RpO
+''';
+
+      final result = IncomingGoodsScannerService.parseDocumentText(
+        rawText: upscaledTesseractText,
+        fileName: 'upscaled.jpg',
+        extractionMethod: 'IMAGE_OCR',
+        products: sampleProducts,
+      );
+
+      expect(result.items.length, 5);
+      expect(result.items[0].qtyPack, 100);
+      expect(result.items[0].matchedProduct?.id, 'kornet_ayam_400');
+
+      expect(result.items[1].qtyPack, 750);
+      expect(result.items[1].matchedProduct?.id, 'brs_coklat_13s_500');
+
+      expect(result.items[2].qtyPack, 675);
+      expect(result.items[2].matchedProduct?.id, 'brs_coklat_24s_500');
+
+      expect(result.items[3].qtyPack, 150);
+      expect(result.items[3].matchedProduct?.id, 'brs_coklat_7s_500');
+
+      expect(result.items[4].qtyPack, 1050);
+      expect(result.items[4].matchedProduct?.id, 'brs_merah_24_500');
+    });
   });
 }

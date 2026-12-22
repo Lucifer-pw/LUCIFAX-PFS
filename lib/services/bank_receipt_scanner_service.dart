@@ -105,19 +105,51 @@ class BankReceiptScannerService {
   }
 
   static Uint8List _compressForDocumentOcr(Uint8List raw) {
-    if (raw.length <= 700 * 1024) return raw;
     try {
       final decoded = img.decodeImage(raw);
       if (decoded == null) return raw;
-      img.Image resized = decoded;
-      if (decoded.width > 1800 || decoded.height > 1800) {
-        resized = img.copyResize(
+
+      img.Image processed = decoded;
+      final int maxDim = decoded.width > decoded.height ? decoded.width : decoded.height;
+
+      // Upscale small/compressed screenshots (e.g. WhatsApp 746x657 JPEG) so Tesseract OCR
+      // doesn't misread "ST1" as "STL" or "500 g" as "5008".
+      if (maxDim < 1600) {
+        final double scale = (2000 / maxDim).clamp(1.5, 2.6);
+        final int targetW = (decoded.width * scale).round();
+        final int targetH = (decoded.height * scale).round();
+        processed = img.copyResize(
           decoded,
-          width: decoded.width > decoded.height ? 1800 : null,
-          height: decoded.height >= decoded.width ? 1800 : null,
+          width: targetW,
+          height: targetH,
+          interpolation: img.Interpolation.cubic,
         );
+        processed = img.grayscale(processed);
+        processed = img.contrast(processed, contrast: 120);
+      } else if (decoded.width > 2000 || decoded.height > 2000) {
+        processed = img.copyResize(
+          decoded,
+          width: decoded.width > decoded.height ? 2000 : null,
+          height: decoded.height >= decoded.width ? 2000 : null,
+          interpolation: img.Interpolation.cubic,
+        );
+      } else if (raw.length <= 680 * 1024) {
+        return raw;
       }
-      return Uint8List.fromList(img.encodeJpg(resized, quality: 88));
+
+      Uint8List encoded = Uint8List.fromList(img.encodeJpg(processed, quality: 92));
+      if (encoded.length > 680 * 1024) {
+        encoded = Uint8List.fromList(img.encodeJpg(processed, quality: 82));
+      }
+      if (encoded.length > 680 * 1024) {
+        final down = img.copyResize(
+          processed,
+          width: processed.width > processed.height ? 1600 : null,
+          height: processed.height >= processed.width ? 1600 : null,
+        );
+        encoded = Uint8List.fromList(img.encodeJpg(down, quality: 80));
+      }
+      return encoded;
     } catch (_) {
       return raw;
     }

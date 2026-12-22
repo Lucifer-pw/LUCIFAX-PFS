@@ -222,7 +222,7 @@ class IncomingGoodsScannerService {
 
   static bool _hasOdooProductMarker(String line) {
     return RegExp(
-      r'\[?\s*PRODUK\s*(?:JADI|LK|SO|FG)?\s*\]?|\b(?:BRS|BERES|KORNET|ROLADE|ROLLADE|BRATWURST|BRATWUST|SOSIS|BASO|BAKSO|NUGGET|TEMPURA|SIOMAY|OTAK|SCALLOP|MINIKU|BURGER|PATTY|DIMSUM|COCKTAIL)\b',
+      r'[\[I1l|\(\[]?\s*PRODUK\s*(?:JADI|LK|SO|FG)?\s*[\]\)]?|\b(?:BRS|BERES|KORNET|ROLADE|ROLLADE|BRATWURST|BRATWUST|SOSIS|BASO|BAKSO|NUGGET|TEMPURA|SIOMAY|OTAK|SCALLOP|MINIKU|BURGER|PATTY|DIMSUM|COCKTAIL)(?:\d|[A-Za-z])*\b',
       caseSensitive: false,
     ).hasMatch(line);
   }
@@ -271,31 +271,42 @@ class IncomingGoodsScannerService {
     String work = rawLine.trim();
     if (work.length < 4) return null;
 
-    // 1. Strip trailing Odoo table columns after Quantity: "[UnitPrice (0)] [Taxes (ST1)] [Price (Rp 0)]"
+    // 1. Strip trailing Odoo table columns after Quantity:
+    //    "[UnitPrice (0)] [Taxes (ST1 / STL / STI / 5T1 / PPN)] [Price (Rp 0 / RpO)]"
     work = work.replaceFirst(
       RegExp(
-        r'\s+\d+(?:[.,]\d+)?\s+(?:ST\d*|PPN\d*|EXEMPT)\s+(?:Rp\.?\s*[\d.,O]+|[\d.,O]+)\s*$',
+        r'\s+[0O](?:[.,][0O]+)?\s+(?:[S5][T7][0-9ILl|/!]*|PPN\d*|EXEMPT)\s+(?:[RK]?p\.?\s*[\d.,O]+|[\d.,O]+)\s*$',
         caseSensitive: false,
       ),
       '',
     );
     work = work.replaceFirst(
-      RegExp(r'\s+(?:ST\d*|PPN\d*)\s+Rp\.?\s*[\d.,O]+\s*$', caseSensitive: false),
+      RegExp(
+        r'\s+\d+(?:[.,]\d+)?\s+(?:[S5][T7][0-9ILl|/!]*|PPN\d*|EXEMPT)\s+(?:[RK]?p\.?\s*[\d.,O]+|[\d.,O]+)\s*$',
+        caseSensitive: false,
+      ),
       '',
     );
     work = work.replaceFirst(
-      RegExp(r'\s+Rp\.?\s*[\d.,O]+\s*$', caseSensitive: false),
+      RegExp(
+        r'\s+(?:[S5][T7][0-9ILl|/!]+|PPN\d*|EXEMPT)(?:\s+(?:[RK]?p\.?\s*[\d.,O]+|[\d.,O]+))?\s*$',
+        caseSensitive: false,
+      ),
+      '',
+    );
+    work = work.replaceFirst(
+      RegExp(r'\s+[RK]p\.?\s*[\d.,O]+\s*$', caseSensitive: false),
       '',
     );
     work = work.trim();
 
-    // 2. Also handle cases where unit price `0` stayed right before end without `ST1`
-    work = work.replaceFirst(RegExp(r'\s+0(?:[.,]0+)?\s*$'), '').trim();
+    // 2. Also handle cases where unit price `0` / `O` stayed right before end without `ST1`
+    work = work.replaceFirst(RegExp(r'\s+[0O](?:[.,][0O]+)?\s*$'), '').trim();
 
     // 3. Extract the trailing quantity number ONLY if separated cleanly from unit words (so "500 g" or "400 gr" is NOT stripped!)
-    // Look for pattern ending with quantity token after whitespace
+    //    Also tolerates OCR quirks like "500g.", "500¢g", or "5008" (where "g" became "8").
     final tailQtyMatch = RegExp(
-      r'^(.*?(?:@?\s*(?:\d+\s*(?:gr|gram|g|kg)|loyang|roll|rol|polos|mini|ori|merah|coklat|ayam|sapi|mbg|lk|pcs|\]|\))|\b(?:gr|gram|g|kg)))\s+((?:\d{1,3}(?:,\d{3})+|\d{1,3}(?:\.\d{3})+|\d+)(?:[.,]\d+)?)\s*$',
+      r'^(.*?(?:@?\s*(?:\d+\s*(?:¢?gr|¢?gram|¢?g|kg|8|9)|loyang|roll|rol|polos|mini|ori|merah|coklat|ayam|sapi|mbg|lk|pcs|\]|\))|\b(?:¢?gr|¢?gram|¢?g|kg)))\s*[.,;:]?\s+((?:\d{1,3}(?:,\d{3})+|\d{1,3}(?:\.\d{3})+|\d+)(?:[.,]\d+)?)\s*$',
       caseSensitive: false,
     ).firstMatch(work);
 
@@ -308,7 +319,7 @@ class IncomingGoodsScannerService {
       }
     }
 
-    // 4. Generic fallback when OCR dropped "g"/"gr" at end of description (requires [PRODUK ...] prefix)
+    // 4. Generic fallback when OCR dropped "g"/"gr" at end of description (requires [PRODUK ...] / item keyword marker)
     if (_hasOdooProductMarker(work)) {
       final genericMatch = RegExp(
         r'^(.+?)\s+((?:\d{1,3}(?:,\d{3})+|\d{1,3}(?:\.\d{3})+|\d{1,5})(?:[.,]\d{1,2})?)\s*$',
@@ -316,7 +327,7 @@ class IncomingGoodsScannerService {
       if (genericMatch != null) {
         final desc = (genericMatch.group(1) ?? '').trim();
         final qtyStr = (genericMatch.group(2) ?? '').trim();
-        // Guard: don't swallow gramatur numbers like 400 or 500 or 1000 if followed by nothing else & desc ends with "@" or has no gramatur
+        // Guard: don't swallow gramatur numbers like 400 or 500 or 1000 if desc ends with "@"
         final looksLikeBareGramatur = RegExp(r'@\s*$').hasMatch(desc) &&
             (qtyStr == '400' || qtyStr == '500' || qtyStr == '1000' || qtyStr == '250' || qtyStr == '215');
         if (!looksLikeBareGramatur) {
@@ -375,12 +386,30 @@ class IncomingGoodsScannerService {
   }
 
   static String _normalizeForOdooMatch(String s) {
-    return s
+    String work = s
         .toLowerCase()
-        .replaceAll(RegExp(r'\[?\s*produk\s*(?:jadi|lk|so|fg)?\s*\]?', caseSensitive: false), ' ')
+        // Strip [PRODUK JADI], IPRODUK JADI], (PRODUK JADI], [PRODUK LK], etc.
+        .replaceAll(
+          RegExp(r'[\[i1l|\(\[]?\s*produk\s*(?:jadi|lk|so|fg)?\s*[\]\)]?', caseSensitive: false),
+          ' ',
+        )
         .replaceAll('@', ' ')
+        .replaceAll('¢', ' ');
+
+    // Split OCR-glued product tokens (e.g. "BRS13PCS500¢g", "BRS24", "BRSORI7PCS500g", "BRSMerah")
+    work = work
+        .replaceAllMapped(RegExp(r'\b(brs)(merah|coklat|ori|original|\d+)'), (m) => '${m[1]} ${m[2]}')
+        .replaceAllMapped(RegExp(r'\b(ori|original|merah|coklat)(\d+)'), (m) => '${m[1]} ${m[2]}')
+        .replaceAllMapped(RegExp(r'(\d+)(pcs|pc)'), (m) => '${m[1]} ${m[2]}')
+        .replaceAllMapped(RegExp(r'(pcs|pc)(\d+)'), (m) => '${m[1]} ${m[2]}')
+        // Recover OCR-garbled gramatur numbers (e.g. "5008" -> "500", "4009" -> "400")
+        .replaceAllMapped(
+          RegExp(r'\b(1000|500|400|250|215|115)[89]?(gr|gram|g|kg)?\b'),
+          (m) => ' ${m[1]} ${m[2] ?? ''} ',
+        );
+
+    return work
         .replaceAll(RegExp(r'\b(lk|pcs|pc|gr|gram|g)\b', caseSensitive: false), ' ')
-        .replaceAll(RegExp(r'\b(\d+)\s*(gr|gram|g|kg)\b', caseSensitive: false), r'$1 $2')
         .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
