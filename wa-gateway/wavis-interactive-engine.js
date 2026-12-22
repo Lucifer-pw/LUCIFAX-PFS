@@ -470,7 +470,7 @@ class WavisInteractiveEngine {
     }
 
     // 3. Cek Pola Revisi PO / Tukar Barang / Hapus Barang / Tambah Barang
-    const revisionPattern = /\b(revisi|ubah|ganti|tambah|tambahkan|tambahan|kurang|batal|edit|tukar|hapus|buang|hilangkan|cancel|coret)\b[\s\S]*?\b(po|order|pesanan|karton|ktn|krton|krtn|krt|dus|box|jadi|pcs|pack|pak|bal|ball|roll|rol|dengan|ke|saja|aja)\b|\b(revisi|ubah|ganti|tukar|hapus|batalkan|tambah|tambahkan|tambahan)\s+(?:po|item|barang|orderan|tambahan)?\b|^(?:tolong\s+|mohon\s+)?(?:tambah|tambahkan|tambahan)\b|\b(?:di\s*ganti|di\s*tukar|di\s*hapus|hapus\s*saja|dihapus\s*saja|di\s*buang|buang\s*saja|dibuang\s*saja|di\s*tambah(?:kan)?)\b|\b(cuman|cuma|hanya|saja|sj|sja|harusnya)\b[\s\S]*?\b(po|order|pesanan|item|barang|k|ktn|karton|dus|box|pcs|pack|pak|bal|ball|roll|rol)\b|\b(po|order|pesanan)\b[\s\S]*?\b(cuman|cuma|hanya|saja|sj|sja|harusnya)\b/i;
+    const revisionPattern = /\b(revisi|ubah|ganti|tambah|tambahkan|tambahan|kurang|batal|edit|tukar|hapus|buang|hilangkan|cancel|coret)\b[\s\S]*?\b(po|order|pesanan|k|karton|ktn|krton|krt|dus|box|jadi|pcs|pack|pak|bal|ball|roll|rol|dengan|ke|saja|aja)\b|\b(revisi|ubah|ganti|tukar|hapus|batalkan|tambah|tambahkan|tambahan)\s+(?:po|item|barang|orderan|tambahan)?\b|^(?:tolong\s+|mohon\s+)?(?:tambah|tambahkan|tambahan)\b|\b(?:di\s*ganti|di\s*tukar|di\s*hapus|hapus\s*saja|dihapus\s*saja|di\s*buang|buang\s*saja|dibuang\s*saja|di\s*tambah(?:kan)?)\b|\b(cuman|cuma|hanya|saja|sj|sja|harusnya)\b[\s\S]*?\b(po|order|pesanan|item|barang|k|ktn|karton|dus|box|pcs|pack|pak|bal|ball|roll|rol)\b|\b(po|order|pesanan)\b[\s\S]*?\b(cuman|cuma|hanya|saja|sj|sja|harusnya)\b/i;
     if (revisionPattern.test(clean)) {
       return 'REVISE_PO';
     }
@@ -670,12 +670,22 @@ class WavisInteractiveEngine {
    * Cari Produk yang Cocok dari Teks Query
    */
   matchProductFromQuery(text, products) {
-    const clean = normalizeText(text);
+    let prep = String(text || '')
+      .toLowerCase()
+      .replace(/[•●○◦▪▫‣⁃]/g, ' ')
+      .replace(/\b(\d+)\s*(gr|gram|g|kg)\b/gi, '$1 $2')
+      .replace(/\b(fiva|fv)\b/gi, ' ')
+      .replace(/\b(beres|beras)\b/gi, 'brs')
+      .replace(/\bbratwust\b/gi, 'bratwurst')
+      .replace(/\brolade\b/gi, 'rollade')
+      .replace(/\b(?:cooktail|coctail|cocktil)\b/gi, 'cocktail');
+
+    const clean = normalizeText(prep);
     if (!clean || !Array.isArray(products) || products.length === 0) return null;
 
-    // Buang stop words stok
+    // Buang stop words & satuan gramatur
     const cleanWords = clean
-      .replace(/\b(stok|stock|ready|sisa|berapa|ada|ga|gak|masih|ya|mas|pak|dong)\b/g, '')
+      .replace(/\b(stok|stock|ready|sisa|berapa|ada|ga|gak|masih|ya|mas|pak|dong|gr|gram|g|kg|fiva|fv)\b/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()
       .split(/\s+/)
@@ -683,19 +693,25 @@ class WavisInteractiveEngine {
 
     if (cleanWords.length === 0) return null;
 
+    const qHasBrs = cleanWords.includes('brs');
     const qHasMerah = cleanWords.includes('merah');
     const qHasCoklat = cleanWords.includes('coklat') || cleanWords.includes('cklt');
     const qHasAyam = cleanWords.includes('ayam') || cleanWords.includes('ay');
     const qHasSapi = cleanWords.includes('sapi') || cleanWords.includes('sp');
+    const qHasOri = cleanWords.includes('ori') || cleanWords.includes('original');
+    const qHasRoll = cleanWords.includes('roll') || cleanWords.includes('rol');
 
     const qHas7 = cleanWords.includes('7') || cleanWords.includes('7s');
     const qHas13 = cleanWords.includes('13') || cleanWords.includes('13s');
     const qHas24 = cleanWords.includes('24') || cleanWords.includes('24s');
 
+    const qWeights = cleanWords.filter(w => ['115', '215', '250', '400', '500', '1000'].includes(w));
+
     let best = null;
     let maxScore = 0;
     for (const p of products) {
-      const pName = normalizeText(p.productName || p.name || '');
+      const rawPName = (p.productName || p.name || '').replace(/\b(\d+)\s*(gr|gram|g|kg)\b/gi, '$1 $2');
+      const pName = normalizeText(rawPName);
       const pWords = pName.split(/\s+/);
       let score = 0;
       for (const qw of cleanWords) {
@@ -707,35 +723,60 @@ class WavisInteractiveEngine {
       }
 
       // Domain contrast penalty & bonus
+      if (qHasBrs) {
+        if (pWords.includes('brs') || pName.includes('brs')) score += 10;
+        else score -= 15;
+      }
       if (qHasMerah) {
-        if (pWords.includes('merah') || pName.includes('merah')) score += 10;
-        else if (pWords.includes('coklat') || pName.includes('coklat')) score -= 15;
+        if (pWords.includes('merah') || pName.includes('merah')) score += 12;
+        else if (pWords.includes('coklat') || pName.includes('coklat')) score -= 20;
+      } else if (qHasCoklat || (qHasBrs && (qHasSapi || qHasOri))) {
+        // Beres Sapi / Beres Ori tanpa "merah" -> BRS COKLAT
+        if (pWords.includes('coklat') || pName.includes('coklat')) score += 12;
+        else if (pWords.includes('merah') || pName.includes('merah')) score -= 18;
       }
-      if (qHasCoklat) {
-        if (pWords.includes('coklat') || pName.includes('coklat')) score += 10;
-        else if (pWords.includes('merah') || pName.includes('merah')) score -= 15;
+
+      if (!qHasBrs) {
+        if (qHasAyam) {
+          if (pWords.includes('ayam') || pName.includes('ayam')) score += 10;
+          else if (pWords.includes('sapi') || pName.includes('sapi')) score -= 15;
+        }
+        if (qHasSapi) {
+          if (pWords.includes('sapi') || pName.includes('sapi')) score += 10;
+          else if (pWords.includes('ayam') || pName.includes('ayam')) score -= 15;
+        }
+      } else {
+        // Untuk BRS, "sapi" bukan pembeda antar BRS Merah/Coklat (tetap cocok ke BRS COKLAT)
+        if (qHasAyam && pWords.includes('ayam')) score += 8;
       }
-      if (qHasAyam) {
-        if (pWords.includes('ayam') || pName.includes('ayam')) score += 10;
-        else if (pWords.includes('sapi') || pName.includes('sapi')) score -= 15;
-      }
-      if (qHasSapi) {
-        if (pWords.includes('sapi') || pName.includes('sapi')) score += 10;
-        else if (pWords.includes('ayam') || pName.includes('ayam')) score -= 15;
+
+      if (qHasRoll) {
+        if (pWords.includes('roll') || pWords.includes('rol')) score += 10;
+        else if (pWords.includes('loyang')) score -= 12;
       }
 
       // Size number contrast penalty & bonus (7 vs 13 vs 24)
       if (qHas7) {
-        if (pWords.includes('7') || pWords.includes('7s') || pName.includes('7s') || /\b7s\b/i.test(pName)) score += 20;
+        if (pWords.includes('7') || pWords.includes('7s') || /\b7s?\b/i.test(pName)) score += 20;
         if (pWords.includes('13') || pWords.includes('13s') || pWords.includes('24') || pWords.includes('24s') || pName.includes('13s') || pName.includes('24s')) score -= 30;
       }
       if (qHas13) {
-        if (pWords.includes('13') || pWords.includes('13s') || pName.includes('13s') || /\b13s\b/i.test(pName)) score += 20;
+        if (pWords.includes('13') || pWords.includes('13s') || /\b13s?\b/i.test(pName)) score += 20;
         if (pWords.includes('7') || pWords.includes('7s') || pWords.includes('24') || pWords.includes('24s') || pName.includes('7s') || pName.includes('24s')) score -= 30;
       }
       if (qHas24) {
-        if (pWords.includes('24') || pWords.includes('24s') || pName.includes('24s') || /\b24s\b/i.test(pName)) score += 20;
+        if (pWords.includes('24') || pWords.includes('24s') || /\b24s?\b/i.test(pName)) score += 20;
         if (pWords.includes('7') || pWords.includes('7s') || pWords.includes('13') || pWords.includes('13s') || pName.includes('7s') || pName.includes('13s')) score -= 30;
+      }
+
+      // Weight disambiguation (250g vs 400g vs 500g vs 1000g vs 115g)
+      const pWeights = pWords.filter(w => ['115', '215', '250', '400', '500', '1000'].includes(w));
+      if (qWeights.length > 0 && pWeights.length > 0) {
+        const weightMatched = qWeights.some(w => pWeights.includes(w));
+        score += weightMatched ? 15 : -25;
+      }
+      if (pName.includes('115') && !cleanWords.includes('115') && !cleanWords.includes('8')) {
+        score -= 20;
       }
 
       if (score > maxScore && score >= 5) {
@@ -1797,41 +1838,78 @@ class WavisInteractiveEngine {
         }
       }
     } else if (targetCustomer && db) {
+      const sortInvoicesNewestFirst = (docs) => {
+        const parseTs = (d) => {
+          const data = typeof d.data === 'function' ? d.data() : d;
+          try {
+            if (data.date?.toDate) return data.date.toDate().getTime();
+            if (data.date instanceof Date) return data.date.getTime();
+            if (typeof data.date === 'string' && data.date) {
+              const p = Date.parse(data.date);
+              if (!isNaN(p)) return p;
+            }
+            if (data.createdAt?.toDate) return data.createdAt.toDate().getTime();
+            if (data.createdAt instanceof Date) return data.createdAt.getTime();
+          } catch (_) {}
+          return 0;
+        };
+        const parseNo = (d) => {
+          const data = typeof d.data === 'function' ? d.data() : d;
+          return parseInt(String(data.invoiceNo || d.id || '0').replace(/\D/g, ''), 10) || 0;
+        };
+        return [...docs]
+          .filter(d => {
+            const data = typeof d.data === 'function' ? d.data() : d;
+            const st = String(data.status || '').toUpperCase();
+            return st !== 'DIPINDAH' && !data.movedToInvoice;
+          })
+          .sort((a, b) => {
+            const ta = parseTs(a);
+            const tb = parseTs(b);
+            if (tb !== ta) return tb - ta;
+            return parseNo(b) - parseNo(a);
+          });
+      };
+
       try {
         if (this.firebaseAdapter.mode === 'admin') {
           const qPending = await db.collection('transactions')
             .where('customerId', '==', targetCustomer.id)
             .where('status', '==', 'PENDING')
-            .limit(5)
+            .limit(20)
             .get();
-          if (!qPending.empty) {
-            invDocRef = qPending.docs[0].ref;
-            invData = qPending.docs[0].data();
-            targetInvNo = invData.invoiceNo || qPending.docs[0].id;
+          const sortedPending = !qPending.empty ? sortInvoicesNewestFirst(qPending.docs) : [];
+          if (sortedPending.length > 0) {
+            invDocRef = sortedPending[0].ref;
+            invData = sortedPending[0].data();
+            targetInvNo = invData.invoiceNo || sortedPending[0].id;
           } else {
             const qAny = await db.collection('transactions')
               .where('customerId', '==', targetCustomer.id)
-              .limit(5)
+              .limit(20)
               .get();
-            if (!qAny.empty) {
-              invDocRef = qAny.docs[0].ref;
-              invData = qAny.docs[0].data();
-              targetInvNo = invData.invoiceNo || qAny.docs[0].id;
+            const sortedAny = !qAny.empty ? sortInvoicesNewestFirst(qAny.docs) : [];
+            if (sortedAny.length > 0) {
+              invDocRef = sortedAny[0].ref;
+              invData = sortedAny[0].data();
+              targetInvNo = invData.invoiceNo || sortedAny[0].id;
             }
           }
         } else if (this.firebaseAdapter.clientSdk) {
           const { collection, query, where, getDocs, limit } = this.firebaseAdapter.clientSdk;
-          const qPending = await getDocs(query(collection(db, 'transactions'), where('customerId', '==', targetCustomer.id), where('status', '==', 'PENDING'), limit(5)));
-          if (!qPending.empty) {
-            invDocRef = qPending.docs[0].ref;
-            invData = qPending.docs[0].data();
-            targetInvNo = invData.invoiceNo || qPending.docs[0].id;
+          const qPending = await getDocs(query(collection(db, 'transactions'), where('customerId', '==', targetCustomer.id), where('status', '==', 'PENDING'), limit(20)));
+          const sortedPending = !qPending.empty ? sortInvoicesNewestFirst(qPending.docs) : [];
+          if (sortedPending.length > 0) {
+            invDocRef = sortedPending[0].ref;
+            invData = sortedPending[0].data();
+            targetInvNo = invData.invoiceNo || sortedPending[0].id;
           } else {
-            const qAny = await getDocs(query(collection(db, 'transactions'), where('customerId', '==', targetCustomer.id), limit(5)));
-            if (!qAny.empty) {
-              invDocRef = qAny.docs[0].ref;
-              invData = qAny.docs[0].data();
-              targetInvNo = invData.invoiceNo || qAny.docs[0].id;
+            const qAny = await getDocs(query(collection(db, 'transactions'), where('customerId', '==', targetCustomer.id), limit(20)));
+            const sortedAny = !qAny.empty ? sortInvoicesNewestFirst(qAny.docs) : [];
+            if (sortedAny.length > 0) {
+              invDocRef = sortedAny[0].ref;
+              invData = sortedAny[0].data();
+              targetInvNo = invData.invoiceNo || sortedAny[0].id;
             }
           }
         }
@@ -1909,7 +1987,11 @@ class WavisInteractiveEngine {
     const deleteIndices = [];
     const deletedItemNames = [];
     const revisionLogs = [];
+    const unchangedLogs = [];
     const notFoundQueries = [];
+    const touchedItemIndices = new Set();
+    const isFullListRevision = Boolean(actions._isFullListRevision);
+    const originalItemCount = items.length;
 
     for (const act of actions) {
       if (act.action === 'DELETE') {
@@ -1930,6 +2012,7 @@ class WavisInteractiveEngine {
           notFoundQueries.push(act.oldQuery);
           continue;
         }
+        touchedItemIndices.add(idx);
 
         const targetOldItem = items[idx];
         const oldItemName = targetOldItem.productName || 'PRODUK LAMA';
@@ -2062,7 +2145,9 @@ class WavisInteractiveEngine {
           continue;
         }
 
+        touchedItemIndices.add(idx);
         const targetItem = { ...items[idx] };
+        const oldQtyPcs = Number(targetItem.qty) || 0;
 
         const getIsiKtn = (it) => {
           if (typeof it.isiKarton === 'number' && it.isiKarton > 0) return it.isiKarton;
@@ -2102,11 +2187,20 @@ class WavisInteractiveEngine {
         if (targetItem.sizeGrams) {
           targetItem.weightKg = Math.round((newQtyPcs * Number(targetItem.sizeGrams)) / 1000 * 100) / 100;
         }
-        targetItem._isRevised = true;
+        const qtyActuallyChanged = oldQtyPcs !== newQtyPcs;
+        if (qtyActuallyChanged) {
+          targetItem._isRevised = true;
+        } else {
+          delete targetItem._isRevised;
+        }
 
         items[idx] = targetItem;
         const unitDisplay = (newCartonQty % 1 === 0) ? `${newCartonQty} ktn` : `${newQtyPcs} ${unit}`;
-        revisionLogs.push(`${targetItem.productName} -> ${unitDisplay}`);
+        if (qtyActuallyChanged) {
+          revisionLogs.push(`${targetItem.productName} -> ${unitDisplay}`);
+        } else {
+          unchangedLogs.push(`${targetItem.productName} tetap ${unitDisplay}`);
+        }
       } else if (act.action === 'ADD') {
         let customerHistory = [];
         if (invData.customerId && this.firebaseAdapter?.getCustomerProductMemory) {
@@ -2250,21 +2344,41 @@ class WavisInteractiveEngine {
         );
 
         if (existingIdx !== -1) {
-          // Barang sudah ada di faktur: akumulasikan kuantitas
-          const it = items[existingIdx];
-          const existingCarton = (typeof it.cartonCount === 'number' && it.cartonCount > 0)
-            ? it.cartonCount
-            : (pcsPerKtn > 0 ? (it.qty / pcsPerKtn) : 0);
-          it.cartonCount = existingCarton + addCartonQty;
-          it.qty = (it.qty || 0) + addQtyPcs;
-          it.subtotal = (it.subtotal || 0) + addSubtotal;
-          if (it.sizeGrams) {
-            it.weightKg = Math.round(it.qty * Number(it.sizeGrams) / 1000 * 100) / 100;
+          touchedItemIndices.add(existingIdx);
+          const it = { ...items[existingIdx] };
+          if (act.replaceIfExists) {
+            // Mode daftar revisi: set qty target (bukan menjumlahkan dengan qty lama)
+            const oldQtyPcs = Number(it.qty) || 0;
+            it.cartonCount = addCartonQty;
+            it.qty = addQtyPcs;
+            it.subtotal = addSubtotal;
+            if (it.sizeGrams) {
+              it.weightKg = Math.round(it.qty * Number(it.sizeGrams) / 1000 * 100) / 100;
+            }
+            if (oldQtyPcs !== addQtyPcs) {
+              it._isRevised = true;
+              revisionLogs.push(`${prodName} -> ${unitDisplay}`);
+            } else {
+              delete it._isRevised;
+              unchangedLogs.push(`${prodName} tetap ${unitDisplay}`);
+            }
+            items[existingIdx] = it;
+          } else {
+            // Barang sudah ada di faktur & perintah eksplisit tambah: akumulasikan kuantitas
+            const existingCarton = (typeof it.cartonCount === 'number' && it.cartonCount > 0)
+              ? it.cartonCount
+              : (pcsPerKtn > 0 ? (it.qty / pcsPerKtn) : 0);
+            it.cartonCount = existingCarton + addCartonQty;
+            it.qty = (it.qty || 0) + addQtyPcs;
+            it.subtotal = (it.subtotal || 0) + addSubtotal;
+            if (it.sizeGrams) {
+              it.weightKg = Math.round(it.qty * Number(it.sizeGrams) / 1000 * 100) / 100;
+            }
+            it._isRevised = true;
+            items[existingIdx] = it;
+            const totalUnitDisplay = (it.cartonCount % 1 === 0) ? `${it.cartonCount} ktn` : `${it.qty} pcs`;
+            revisionLogs.push(`Tambah ${prodName} +${unitDisplay} (Total: ${totalUnitDisplay})`);
           }
-          it._isRevised = true;
-          items[existingIdx] = it;
-          const totalUnitDisplay = (it.cartonCount % 1 === 0) ? `${it.cartonCount} ktn` : `${it.qty} pcs`;
-          revisionLogs.push(`Tambah ${prodName} +${unitDisplay} (Total: ${totalUnitDisplay})`);
         } else {
           // Barang baru: sisipkan ke faktur
           const newItem = {
@@ -2284,9 +2398,25 @@ class WavisInteractiveEngine {
             _isAdded: true
           };
           items.push(newItem);
+          touchedItemIndices.add(items.length - 1);
           revisionLogs.push(`Tambah ${prodName} (${unitDisplay})`);
         }
       }
+    }
+
+    // Pada mode Revisi Daftar Lengkap (Full Replace): hapus item lama yang tidak lagi ada di daftar revisi
+    if (isFullListRevision && touchedItemIndices.size > 0 && notFoundQueries.length === 0) {
+      for (let i = 0; i < originalItemCount; i++) {
+        if (!touchedItemIndices.has(i) && !deleteIndices.includes(i)) {
+          deleteIndices.push(i);
+          deletedItemNames.push(items[i].productName || 'PRODUK');
+        }
+      }
+    }
+
+    // Jika perintah revisi menghasilkan item tetap (qty sudah sama persis) dan tidak ada perubahan lain
+    if (revisionLogs.length === 0 && unchangedLogs.length > 0 && deleteIndices.length === 0) {
+      revisionLogs.push(...unchangedLogs);
     }
 
     // Eksekusi penghapusan jika ada item yang ditandai hapus
@@ -2393,45 +2523,117 @@ class WavisInteractiveEngine {
    * Helper pencocokan item dari daftar produk di faktur
    */
   matchItemFromList(targetQuery, items) {
-    const cleanQ = normalizeText(targetQuery).replace(/\b(item|barang|produk|yang|pesanan|order|po|faktur|invoice)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+    const prepDomainText = (raw) => normalizeText(
+      String(raw || '')
+        .replace(/[•●○◦▪▫‣⁃]/g, ' ')
+        .replace(/\b(\d+)\s*(gr|gram|g|kg)\b/gi, '$1 $2')
+        .replace(/\b(fiva|fv|gr|gram|g|kg)\b/gi, ' ')
+        .replace(/\b(beres|beras)\b/gi, 'brs')
+        .replace(/\bbratwust\b/gi, 'bratwurst')
+        .replace(/\brolade\b/gi, 'rollade')
+        .replace(/\b(?:cooktail|coctail|cocktil)\b/gi, 'cocktail')
+    )
+      .replace(/\b(item|barang|produk|yang|pesanan|order|po|faktur|invoice)\b/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const cleanQ = prepDomainText(targetQuery);
     if (!cleanQ) return -1;
     const words = cleanQ.split(/\s+/).filter(w => w.length >= 1);
-    const numTokens = words.filter(w => /^\d+$/.test(w));
+    const weightSet = new Set(['115', '215', '250', '400', '500', '1000']);
+    const extractNumCore = (w) => {
+      const m = w.match(/^(\d+)s?$/);
+      return m ? m[1] : null;
+    };
+    const packNumTokens = words
+      .map(extractNumCore)
+      .filter(n => n !== null && !weightSet.has(n));
+    const qWeightTokens = words.filter(w => weightSet.has(w));
+    const qHasBrs = words.includes('brs');
+    const qHasMerah = words.includes('merah');
+    const qHasSapi = words.includes('sapi') || words.includes('sp');
+    const qHasOri = words.includes('ori') || words.includes('original');
+
     let bestIdx = -1;
     let bestScore = 0;
 
     for (let i = 0; i < items.length; i++) {
-      const itName = normalizeText(items[i].productName || items[i].name || '');
+      const itName = prepDomainText(items[i].productName || items[i].name || '');
+      const itWords = itName.split(/\s+/).filter(Boolean);
+      const itHasBrs = itWords.includes('brs');
+      const itHasCoklat = itWords.includes('coklat');
+      const itHasMerah = itWords.includes('merah');
+      const itWeights = itWords.filter(w => weightSet.has(w));
+
       let score = 0;
-      let numMatched = 0;
+      let packMatched = 0;
       let wordsMatched = 0;
 
       for (const w of words) {
-        const wNorm = (w === 'beres' || w === 'beras') ? 'brs' : (w === 'brs' ? 'beres' : w);
-        if (/^\d+$/.test(w)) {
-          const numRegex = new RegExp('\\b' + w + '[a-z]*\\b|\\b' + w + '\\b', 'i');
+        const numCore = extractNumCore(w);
+        if (numCore !== null) {
+          const numRegex = new RegExp('\\b' + numCore + 's?\\b', 'i');
           if (numRegex.test(itName)) {
             score += 20;
-            numMatched++;
+            if (!weightSet.has(numCore)) packMatched++;
             wordsMatched++;
           } else {
-            score -= 15;
+            score -= 18;
           }
-        } else if (itName.includes(w) || itName.includes(wNorm)) {
-          score += 5;
+          continue;
+        }
+
+        // Di katalog Fiva: "beres sosis merah" merujuk BRS MERAH, dan "beres sapi"/"beres ori" tanpa merah merujuk BRS COKLAT
+        if (w === 'sapi' && qHasBrs && itHasBrs && !qHasMerah) {
+          if (itHasCoklat) {
+            score += 12;
+            wordsMatched++;
+          } else if (itHasMerah) {
+            score -= 20;
+          }
+          continue;
+        }
+        if (w === 'ori' && qHasBrs && itHasBrs && !qHasMerah) {
+          if (itHasCoklat || itWords.includes('ori')) {
+            score += 12;
+            wordsMatched++;
+          } else if (itHasMerah) {
+            score -= 20;
+          }
+          continue;
+        }
+        if (w === 'sosis' && qHasBrs && itHasBrs) {
+          wordsMatched++;
+          continue;
+        }
+
+        if (itWords.includes(w) || itName.includes(w)) {
+          score += 8;
           wordsMatched++;
         } else {
-          score -= 10;
+          score -= 8;
         }
       }
 
-      // Jika query menyebutkan nomor spesifik (misal 24, 13, 7), tapi nomor tersebut tidak ada pada item ini, abaikan
-      if (numTokens.length > 0 && numMatched === 0) {
+      // Cek kecocokan BRS Merah vs Coklat
+      if (qHasBrs && itHasBrs) {
+        if (qHasMerah && !itHasMerah) continue;
+        if ((qHasSapi || qHasOri) && !qHasMerah && itHasMerah) continue;
+      }
+
+      // Cek kecocokan gramatur eksplisit (250 vs 400 vs 500 vs 1000)
+      if (qWeightTokens.length > 0 && itWeights.length > 0) {
+        const anyWeightMatch = qWeightTokens.some(w => itWeights.includes(w));
+        if (!anyWeightMatch) continue;
+      }
+
+      // Jika query menyebutkan seri angka isi karton (misal 24/24s, 13/13s, 7/7s), wajib cocok
+      if (packNumTokens.length > 0 && packMatched === 0) {
         continue;
       }
 
-      // Jika query terdiri dari beberapa kata dan tidak ada angka (misal 'brs merah'), minimal sebagian kata harus cocok
-      if (words.length > 1 && numTokens.length === 0 && wordsMatched < Math.ceil(words.length / 2)) {
+      // Jika query terdiri dari beberapa kata dan tidak ada angka seri, minimal sebagian kata harus cocok
+      if (words.length > 1 && packNumTokens.length === 0 && wordsMatched < Math.ceil(words.length / 2)) {
         continue;
       }
 
@@ -2441,9 +2643,9 @@ class WavisInteractiveEngine {
       }
     }
 
-    if (bestIdx === -1 && cleanQ.length >= 2 && numTokens.length === 0) {
+    if (bestIdx === -1 && cleanQ.length >= 2 && packNumTokens.length === 0) {
       for (let i = 0; i < items.length; i++) {
-        const itName = normalizeText(items[i].productName || items[i].name || '');
+        const itName = prepDomainText(items[i].productName || items[i].name || '');
         if (itName.includes(cleanQ) || cleanQ.includes(itName)) {
           return i;
         }
@@ -2457,7 +2659,14 @@ class WavisInteractiveEngine {
    * Helper parsing 1 item dan kuantitas untuk penambahan item (mendukung format angka di depan/belakang)
    */
   parseSingleItemAndQty(raw) {
-    let s = String(raw || '').trim();
+    let s = String(raw || '')
+      .replace(/^[•●○◦▪▫‣⁃\-\*\+]+\s*/, '')
+      .replace(/^[0-9]+[.)]\s*/, '')
+      .trim();
+
+    // Pisahkan elipsis/titik ganda sebelum qty (misal: "500 gr...1 k" -> "500 gr 1 k")
+    s = s.replace(/\.{2,}/g, ' ').replace(/\s+/g, ' ').trim();
+
     // Bersihkan kata-kata percakapan / partikel di akhir (saja, aja, ya, dong, min, pak, dll)
     const trailingStopWordsRegex = /[\s,]+(?:saja|aja|aj|sj|ya|yaa|yah|dong|dunk|dng|deh|nih|lah|lh|mas|masnya|pak|pakbos|kak|kakak|min|mimin|admin|bos|boss|bosque|om|gan|tolong|mohon)$/i;
     while (trailingStopWordsRegex.test(s)) {
@@ -2466,51 +2675,65 @@ class WavisInteractiveEngine {
     // Bersihkan prefix perintah revisi/tambah jika terbawa
     s = s.replace(/^(?:tolong\s+|mohon\s+|revisi\s+|ubah\s+|tambah\s+|tambahkan\s+)+/i, '').trim();
 
-    // 1. Qty di depan dengan satuan: '10 karton brs 24'
-    const m1 = s.match(/^(\d+(?:[.,]\d+)?)\s*(karton|ktn|krton|krtn|krt|dus|box|pack|pak|pcs|pc|bal|ball|roll|rol|batang)\s+(.+)$/i);
+    const canonicalUnit = (u) => {
+      const low = String(u || '').toLowerCase();
+      if (['k', 'ktn', 'krton', 'krt', 'karton', 'dus', 'box'].includes(low)) return 'karton';
+      if (['pack', 'pak', 'pcs', 'pc'].includes(low)) return 'pcs';
+      if (['bal', 'ball'].includes(low)) return 'bal';
+      if (['roll', 'rol'].includes(low)) return 'roll';
+      return low || 'karton';
+    };
+
+    // 1. Qty di depan dengan satuan: '10 karton brs 24' / '5k brs merah'
+    const m1 = s.match(/^(\d+(?:[.,]\d+)?)\s*(k|ktn|krton|krt|karton|dus|box|pack|pak|pcs|pc|bal|ball|roll|rol|batang)\b\s+(.+)$/i);
     if (m1) {
       return {
         product: m1[3].trim(),
         qty: parseFloat(m1[1].replace(',', '.')),
-        unit: m1[2].toLowerCase()
+        unit: canonicalUnit(m1[2]),
+        hasExplicitQty: true
       };
     }
-    // 2. Qty di belakang dengan satuan: 'brs 24 10 karton'
-    const m2 = s.match(/^(.+?)\s+(\d+(?:[.,]\d+)?)\s*(karton|ktn|krton|krtn|krt|dus|box|pack|pak|pcs|pc|bal|ball|roll|rol|batang)$/i);
+    // 2. Qty di belakang dengan satuan: 'brs 24 10 karton', '500gr 5k', '500 gr 1 k', '250gr 20pcs'
+    const m2 = s.match(/^(.+?)\s+(\d+(?:[.,]\d+)?)\s*(k|ktn|krton|krt|karton|dus|box|pack|pak|pcs|pc|bal|ball|roll|rol|batang)$/i);
     if (m2) {
       return {
         product: m2[1].trim(),
         qty: parseFloat(m2[2].replace(',', '.')),
-        unit: m2[3].toLowerCase()
+        unit: canonicalUnit(m2[3]),
+        hasExplicitQty: true
       };
     }
-    // 3. Qty di belakang TANPA satuan, tapi ada 2 angka terpisah: misal 'brs 24 10'
-    const m3 = s.match(/^(.+?\b\d+s?)\s+(\d+)$/i);
+    // 3. Qty di belakang TANPA satuan, tapi ada angka seri produk sebelumnya: misal 'brs 24 10' atau 'bratwurst 500 gr 1'
+    const m3 = s.match(/^(.+?\b(?:\d+s?|\d+\s*(?:gr|gram|g|kg)))\s+(\d+)$/i);
     if (m3) {
       return {
         product: m3[1].trim(),
         qty: parseFloat(m3[2]),
-        unit: 'karton'
+        unit: 'karton',
+        hasExplicitQty: true
       };
     }
     // 4. Qty di belakang tanpa satuan pada nama tanpa angka: misal 'sosis cocktail 10'
     const m4 = s.match(/^([a-zA-Z\s]+?)\s+(\d+)$/);
     if (m4) {
       const num = parseInt(m4[2], 10);
-      const isSize = [7, 8, 13, 24, 215, 250, 400, 500, 1000].includes(num) || /^(brs|beres|beras)/i.test(m4[1].trim());
+      const isSize = [7, 8, 13, 24, 215, 250, 400, 500, 1000].includes(num) || /^(?:fiva\s+)?(?:brs|beres|beras)$/i.test(m4[1].trim());
       if (!isSize) {
         return {
           product: m4[1].trim(),
           qty: num,
-          unit: 'karton'
+          unit: 'karton',
+          hasExplicitQty: true
         };
       }
     }
-    // 5. Default: seluruh teks adalah nama produk, qty = 1
+    // 5. Default: seluruh teks adalah nama produk, qty = 1 (tidak eksplisit)
     return {
       product: s,
       qty: 1,
-      unit: 'karton'
+      unit: 'karton',
+      hasExplicitQty: false
     };
   }
 
@@ -2519,6 +2742,9 @@ class WavisInteractiveEngine {
    */
   parseAllRevisionActions(rawText, currentInvoiceItems = []) {
     let text = String(rawText || '').trim();
+
+    const hasFullOrderHeaderCue = /\b(?:mau\s+order|order\s+ulang|revisi\s+ulang|revisi\s+semua|ganti\s+semua|revisi\s+list|daftar\s+revisi|pakai\s+ini|jadinya\s+ini)\b/i.test(text) ||
+      (/\b(?:dari|toko)\s+[a-z0-9]/i.test(text) && /^\s*revisi\s*$/im.test(text));
 
     // Strip prefix nomor faktur/invoice (misal: "revisi PO 700: " atau "ubah faktur #696")
     text = text.replace(/(?:revisi|ubah)\s*(?:po|faktur|invoice|nota|#)?\s*[:#.]?\s*\d{2,6}\s*[:,-]?/i, ' ');
@@ -2531,15 +2757,27 @@ class WavisInteractiveEngine {
 
     const actions = [];
     let currentBlockMode = null; // 'ADD', 'DELETE', 'SWAP', null
+    let explicitActionCount = 0;
+    let listItemCount = 0;
 
     for (let line of rawLines) {
-      let cleanLine = line.replace(/^[0-9]+[.)\-*+]\s*/, '').replace(/^[-*+]\s*/, '').trim();
+      let cleanLine = line
+        .replace(/^[•●○◦▪▫‣⁃]+\s*/, '')
+        .replace(/^[0-9]+[.)\-*+]\s*/, '')
+        .replace(/^[-*+]\s*/, '')
+        .trim();
       if (!cleanLine) continue;
 
       while (trailingStopWordsRegex.test(cleanLine)) {
         cleanLine = cleanLine.replace(trailingStopWordsRegex, '').trim();
       }
       if (!cleanLine) continue;
+
+      // Abaikan baris pembuka percakapan / nama toko (misal "Pak mau order", "Dari MMM")
+      if (/^(?:(?:pak|bu|mas|kak|min)\s+)?(?:mau\s+order|mau\s+revisi|orderan|pesanan)$/i.test(cleanLine) ||
+          /^(?:dari|untuk|toko|pelanggan)\s+[a-z0-9\s]{2,30}$/i.test(cleanLine)) {
+        continue;
+      }
 
       // Deteksi perintah "hanya ... saja" / "cuma ..." / "sisakan ..." -> pertahankan item tersebut, hapus item lainnya
       if (currentInvoiceItems.length > 0 && !/\b(?:jadi|menjadi|ganti|tukar|hapus|dihapus|buang|dibuang|cancel|coret|tambah|tambahkan)\b/i.test(cleanLine)) {
@@ -2703,7 +2941,7 @@ class WavisInteractiveEngine {
           const checkNewT = mSwap3[2].trim();
           const nonQty = checkNewT
             .replace(/\d+(?:[.,]\d+)?/g, '')
-            .replace(/\b(karton|ktn|krton|krtn|krt|dus|box|bal|ball|pcs|pack|pak|roll|rol|pc|batang)\b/gi, '')
+            .replace(/\b(k|karton|ktn|krton|krt|dus|box|bal|ball|pcs|pack|pak|roll|rol|pc|batang)\b/gi, '')
             .replace(/\b(saja|aja|aj|sj|ya|yaa|yah|dong|dunk|dng|deh|nih|lah|lh|mas|masnya|pak|pakbos|kak|kakak|min|mimin|admin|bos|boss|bosque|om|gan|tolong|mohon)\b/gi, '')
             .trim();
           if (nonQty.length > 0 || currentBlockMode === 'SWAP') {
@@ -2719,18 +2957,20 @@ class WavisInteractiveEngine {
           }
           let qty = null;
           let unit = 'karton';
-          const qm = newT.match(/(\d+(?:[.,]\d+)?)\s*(karton|ktn|krton|krtn|krt|dus|box|bal|ball|pcs|pack|pak|roll|rol|pc|batang)\b/i);
+          const qm = newT.match(/(\d+(?:[.,]\d+)?)\s*(k|karton|ktn|krton|krt|dus|box|bal|ball|pcs|pack|pak|roll|rol|pc|batang)\b/i);
           if (qm) {
             qty = parseFloat(qm[1].replace(',', '.'));
-            unit = qm[2].toLowerCase();
+            const rawU = qm[2].toLowerCase();
+            unit = ['k', 'ktn', 'krton', 'krt', 'karton', 'dus', 'box'].includes(rawU) ? 'karton' : rawU;
           } else {
             const qm2 = newT.match(/(.*?)\s+(\d+)$/);
             if (qm2) qty = parseFloat(qm2[2]);
           }
           let newProd = newT
-            .replace(/(\d+(?:[.,]\d+)?)\s*(karton|ktn|krton|krtn|krt|dus|box|bal|ball|pcs|pack|pak|roll|rol|pc|batang)\b/gi, '')
+            .replace(/(\d+(?:[.,]\d+)?)\s*(k|karton|ktn|krton|krt|dus|box|bal|ball|pcs|pack|pak|roll|rol|pc|batang)\b/gi, '')
             .replace(/\s+\d+$/, '')
             .trim();
+          explicitActionCount++;
           actions.push({ action: 'SWAP', oldQuery: oldT, newQuery: newProd, qty, unit });
           continue;
         }
@@ -2770,7 +3010,7 @@ class WavisInteractiveEngine {
         }
 
         // D. QTY dengan kata 'jadi / menjadi'
-        const mQty1 = part.match(/(?:revisi\s+|ubah\s+)?(.+?)\s+(?:jadi|menjadi)\s+(\d+(?:[.,]\d+)?)\s*(?:karton|ktn|krton|krtn|krt|dus|box|bal|ball|pcs|pack|pak|roll|rol|pc|batang)?(?:\s+(?:saja|aja|ya|dong|deh|nih|lah|mas|pak|kak|min|admin|bos))?$/i);
+        const mQty1 = part.match(/(?:revisi\s+|ubah\s+)?(.+?)\s+(?:jadi|menjadi)\s+(\d+(?:[.,]\d+)?)\s*(?:k|karton|ktn|krton|krt|dus|box|bal|ball|pcs|pack|pak|roll|rol|pc|batang)?(?:\s+(?:saja|aja|ya|dong|deh|nih|lah|mas|pak|kak|min|admin|bos))?$/i);
         if (mQty1) {
           const rowNumMatch = mQty1[1].match(/\b(?:nomor|no\.?|baris|urutan)\s*#?(\d+)\b/i);
           const targetIndex = rowNumMatch ? (parseInt(rowNumMatch[1], 10) - 1) : -1;
@@ -2779,20 +3019,23 @@ class WavisInteractiveEngine {
             .replace(/\b(revisi|ubah|tolong|mohon|item|barang|produk|po|faktur|invoice)\b/gi, '')
             .replace(/\s+/g, ' ')
             .trim();
-          const unitM = part.match(/(karton|ktn|krton|krtn|krt|dus|box|bal|ball|pcs|pack|pak|roll|rol|pc|batang)(?:\s+(?:saja|aja|ya|dong|deh|nih|lah|mas|pak|kak|min|admin|bos))?$/i);
+          const unitM = part.match(/(k|karton|ktn|krton|krt|dus|box|bal|ball|pcs|pack|pak|roll|rol|pc|batang)(?:\s+(?:saja|aja|ya|dong|deh|nih|lah|mas|pak|kak|min|admin|bos))?$/i);
+          const rawU = unitM ? unitM[1].toLowerCase() : 'karton';
+          const mappedU = ['k', 'ktn', 'krton', 'krt', 'karton', 'dus', 'box'].includes(rawU) ? 'karton' : rawU;
+          explicitActionCount++;
           actions.push({
             action: 'QTY',
             targetQuery: prod,
             targetIndex,
             qty: parseFloat(mQty1[2].replace(',', '.')),
-            unit: unitM ? unitM[1].toLowerCase() : 'karton'
+            unit: mappedU
           });
           continue;
         }
 
-        // E. Pola nama barang diikuti jumlah (misal 'brs merah 15 karton' atau 'rolade ayam roll 250 roll')
+        // E. Pola nama barang diikuti jumlah (misal 'brs merah 15 karton' atau 'Fiva bratwust sapi ori 500 gr...1 k')
         const itemCandidate = this.parseSingleItemAndQty(part);
-        if (itemCandidate && itemCandidate.product && itemCandidate.qty > 0) {
+        if (itemCandidate && itemCandidate.product && itemCandidate.hasExplicitQty && itemCandidate.qty > 0) {
           const cleanProd = itemCandidate.product
             .replace(/\b(po|sj|sja|saja|aja|cuman|cuma|hanya|item|barang|produk|order|orderan|pesanan|faktur|invoice|nota|dong|ya|yah|nih|deh|lah|kok|kan|min|admin|pak|bu|kak|mas|bos|tolong|mohon|revisi|ubah|ganti)\b/gi, ' ')
             .replace(/\s+/g, ' ')
@@ -2800,19 +3043,45 @@ class WavisInteractiveEngine {
           if (cleanProd.length < 2 || !/[a-z]{2,}/i.test(cleanProd)) {
             continue;
           }
+          listItemCount++;
           const matchedIdx = this.matchItemFromList(cleanProd, currentInvoiceItems);
           if (matchedIdx !== -1) {
-            actions.push({ action: 'QTY', targetQuery: cleanProd, qty: itemCandidate.qty, unit: itemCandidate.unit });
+            actions.push({
+              action: 'QTY',
+              targetIndex: matchedIdx,
+              targetQuery: cleanProd,
+              qty: itemCandidate.qty,
+              unit: itemCandidate.unit
+            });
           } else {
             const catalogProducts = this.autoPoProcessor?.cachedProducts || [];
             const catalogMatch = catalogProducts.length > 0 ? this.matchProductFromQuery(cleanProd, catalogProducts) : null;
             if (catalogMatch) {
-              actions.push({ action: 'ADD', productQuery: cleanProd, qty: itemCandidate.qty, unit: itemCandidate.unit });
+              actions.push({
+                action: 'ADD',
+                productQuery: cleanProd,
+                qty: itemCandidate.qty,
+                unit: itemCandidate.unit,
+                replaceIfExists: true
+              });
             }
           }
           continue;
         }
       }
+    }
+
+    // Track explicit ADD/DELETE/SWAP actions before marking Full List Revision
+    const hasExplicitModifierBlock = actions.some(a =>
+      a.action === 'DELETE' || a.action === 'SWAP' || (a.action === 'ADD' && !a.replaceIfExists)
+    );
+    if (
+      !hasExplicitModifierBlock &&
+      explicitActionCount === 0 &&
+      listItemCount >= 2 &&
+      (hasFullOrderHeaderCue || (currentInvoiceItems.length > 0 && listItemCount >= Math.max(3, currentInvoiceItems.length)))
+    ) {
+      actions._isFullListRevision = true;
     }
 
     return actions;

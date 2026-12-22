@@ -1503,5 +1503,92 @@ FS N. Refara MLT9772846`;
   console.log('  ✓ 26A PASSED: Quoted reply obrolan ("cuman buat bongkaran") tidak dibajak sebagai revisi PO, sedangkan revisi ke chat PO/Faktur tetap aktif!');
   console.log('✅ Test 26 PASSED!');
 
+  // --- Test 27: Revisi Daftar Lengkap MMM (Bullet •, satuan k, ...1 k, fiva, 250gr, bratwust, beres sapi) ---
+  console.log('\n--- Test 27: Revisi Daftar Lengkap MMM (#711) & Full Replace Guard ---');
+  engine.autoPoProcessor.cachedProducts = [
+    { id: 'p-brs-merah-24', productName: 'BRS MERAH 24 500G', name: 'BRS MERAH 24 500G', price: 36691, isiKarton: 15, sizeGrams: 500 },
+    { id: 'p-brat-sapi-ori', productName: 'BRATWURST SAPI ORI 500 G', name: 'BRATWURST SAPI ORI 500 G', price: 45838, isiKarton: 15, sizeGrams: 500 },
+    { id: 'p-kornet-250', productName: 'KORNET AYAM 250 G', name: 'KORNET AYAM 250 G', price: 12825, isiKarton: 30, sizeGrams: 250 },
+    { id: 'p-kornet-400', productName: 'KORNET AYAM LOYANG 400 G', name: 'KORNET AYAM LOYANG 400 G', price: 25000, isiKarton: 15, sizeGrams: 400 },
+    { id: 'p-brs-24', productName: 'BRS COKLAT 24S 500 G', name: 'BRS COKLAT 24S 500 G', price: 30688, isiKarton: 15, sizeGrams: 500 },
+    { id: 'p-brs-13', productName: 'BRS COKLAT 13S 500 G', name: 'BRS COKLAT 13S 500 G', price: 30688, isiKarton: 15, sizeGrams: 500 },
+    { id: 'p-rolade-sapi-roll', productName: 'ROLLADE SAPI ROLL 400 G', name: 'ROLLADE SAPI ROLL 400 G', price: 26194, isiKarton: 50, sizeGrams: 400 }
+  ];
+
+  const inv711Before = {
+    invoiceNo: '711',
+    customerId: 'c-mmm',
+    customerName: 'MAJU MARKET MANDIRI (YURINDA ARUM PRATIWI)',
+    aliasName: 'MMM',
+    city: 'PEKALONGAN',
+    province: 'JAWA TENGAH',
+    status: 'PENDING',
+    items: [
+      { productId: 'p-brs-merah-24', productName: 'BRS MERAH 24 500G', qty: 60, cartonCount: 4, price: 36691, discountPercent: 2.5, isiKarton: 15, sizeGrams: 500, subtotal: 2146424 },
+      { productId: 'p-brat-sapi-ori', productName: 'BRATWURST SAPI ORI 500 G', qty: 15, cartonCount: 1, price: 45838, discountPercent: 17.5, isiKarton: 15, sizeGrams: 500, subtotal: 567245 },
+      { productId: 'p-kornet-250', productName: 'KORNET AYAM 250 G', qty: 12, cartonCount: 0.4, price: 12825, discountPercent: 17.5, isiKarton: 30, sizeGrams: 250, subtotal: 126968 },
+      { productId: 'p-brs-24', productName: 'BRS COKLAT 24S 500 G', qty: 150, cartonCount: 10, price: 30688, discountPercent: 5, isiKarton: 15, sizeGrams: 500, subtotal: 4373040 },
+      { productId: 'p-brs-13', productName: 'BRS COKLAT 13S 500 G', qty: 30, cartonCount: 2, price: 30688, discountPercent: 5, isiKarton: 15, sizeGrams: 500, subtotal: 874608 }
+    ],
+    grandTotal: 8088285
+  };
+
+  engine.firebaseAdapter = {
+    getCustomerProductMemory: async () => [],
+    getLastCustomerProductPricing: async (_, __, pName) => {
+      if (pName && pName.includes('ROLLADE SAPI')) {
+        return { price: 26194, discountPercent: 17.5 };
+      }
+      return null;
+    }
+  };
+
+  const mmmRevisionChat = `Pak mau order
+Dari MMM
+REVISI
+
+• Fiva beres sosis merah 24s 500gr 5k
+• Fiva bratwust sapi ori 500 gr...1 k
+• Fiva kornet ayam 250gr 20pcs
+• Fiva beres sapi 24s 500gr 10k
+• Fiva beres sapi 13s 5k
+• Fiva rolade sapi roll 400gr 25pcs`;
+
+  assert.strictEqual(engine.classifyIntent(mmmRevisionChat, engine.autoPoProcessor.cachedProducts), 'REVISE_PO', 'Chat REVISI MMM harus masuk REVISE_PO');
+  const mmmMockCopy = JSON.parse(JSON.stringify(inv711Before));
+  const mmmRes = await engine.handlePoRevision({ messageText: mmmRevisionChat, mockInvoice: mmmMockCopy }, 'Pak Joko');
+
+  assert(mmmRes.includes('REVISI PO BERHASIL DIPROSES: L-W.A.V.I.S'), 'Harus memproses revisi MMM');
+  assert(mmmRes.includes('DAFTAR BARANG (6 Item):'), 'Harus tepat 6 item');
+  assert(mmmRes.includes('5 Ktn (75 pcs)'), 'BRS MERAH 24 harus menjadi 5 Ktn (75 pcs)');
+  assert(mmmRes.includes('1 Ktn (15 pcs)'), 'BRATWURST SAPI ORI harus TETAP 1 Ktn (15 pcs), BUKAN 2 Ktn');
+  assert(!mmmRes.includes('2 Ktn (30 pcs)'), 'BRATWURST SAPI ORI tidak boleh naik menjadi 2 Ktn');
+  assert(mmmRes.includes('(20 pcs)'), 'KORNET AYAM 250 G harus menjadi 20 pcs, BUKAN 32 pcs');
+  assert(!mmmRes.includes('(32 pcs)'), 'KORNET AYAM 250 G tidak boleh menjumlahkan 12+20=32 pcs');
+  assert(mmmRes.includes('10 Ktn (150 pcs)'), 'BRS COKLAT 24S harus TETAP 10 Ktn (150 pcs), BUKAN 11 Ktn');
+  assert(!mmmRes.includes('11 Ktn (165 pcs)'), 'BRS COKLAT 24S tidak boleh naik menjadi 11 Ktn');
+  assert(mmmRes.includes('5 Ktn (75 pcs)'), 'BRS COKLAT 13S harus menjadi 5 Ktn (75 pcs), BUKAN 3 Ktn');
+  assert(mmmRes.includes('0.5 Ktn (25 pcs)'), 'ROLLADE SAPI ROLL 400 G harus ditambahkan 25 pcs (0.5 Ktn)');
+  assert(!mmmRes.includes('BRATWURST SAPI ORI 500 G* (7.50 kg) 🔄 *(DIREVISI)*'), 'Item yang qty-nya tidak berubah tidak perlu dilabeli DIREVISI');
+  console.log('  ✓ 27A PASSED: Chat revisi daftar lengkap Pak Joko diproses 100% akurat (1 ktn, 20 pcs, 10 ktn, 5 ktn, 5 ktn, +25 pcs)!');
+
+  // 27B: Uji Full-Replace menghapus item lama yang tidak lagi tercantum di daftar revisi
+  const inv711WithExtra = JSON.parse(JSON.stringify(inv711Before));
+  inv711WithExtra.items.push({
+    productId: 'p-kornet-400',
+    productName: 'KORNET AYAM LOYANG 400 G',
+    qty: 30,
+    cartonCount: 2,
+    price: 25000,
+    isiKarton: 15,
+    sizeGrams: 400,
+    subtotal: 750000
+  });
+  const mmmResReplaced = await engine.handlePoRevision({ messageText: mmmRevisionChat, mockInvoice: inv711WithExtra }, 'Pak Joko');
+  assert(!mmmResReplaced.includes('KORNET AYAM LOYANG 400 G'), 'Item lama yang dibuang dari daftar revisi lengkap harus terhapus otomatis');
+  assert(mmmResReplaced.includes('DAFTAR BARANG (6 Item):'), 'Faktur hasil replace harus tepat 6 item sesuai daftar terbaru');
+  console.log('  ✓ 27B PASSED: Item lama yang dihilangkan dari daftar revisi lengkap terhapus otomatis (Full Replace)!');
+  console.log('✅ Test 27 PASSED!');
+
   console.log('\n🎉 SEMUA PENGUJIAN UNIT WavisInteractiveEngine LULUS 100%! 🚀');
 })();
