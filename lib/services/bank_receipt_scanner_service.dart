@@ -9,33 +9,41 @@ import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart
 import 'package:image/image.dart' as img;
 import 'bank_slip_parser.dart';
 
+class ScanRawTextOutcome {
+  final String? text;
+  final String? failureReason;
+
+  const ScanRawTextOutcome({this.text, this.failureReason});
+}
+
 class BankReceiptScannerService {
   /// Extract plain raw OCR text from any document image (used for Odoo Delivery / Stock-In docs as well as slips).
   /// Uses Google MLKit locally on Android/Mobile, and Firestore `ocr_requests` queue (WA Gateway Tesseract) on Web.
   static Future<String?> scanRawText(Uint8List imageBytes, {bool highRes = false}) async {
-    if (imageBytes.isEmpty) return null;
+    final outcome = await scanRawTextDetailed(imageBytes, highRes: highRes);
+    return outcome.text;
+  }
+
+  static Future<ScanRawTextOutcome> scanRawTextDetailed(
+    Uint8List imageBytes, {
+    bool highRes = false,
+  }) async {
+    if (imageBytes.isEmpty) {
+      return const ScanRawTextOutcome(failureReason: 'File gambar kosong.');
+    }
 
     if (!kIsWeb) {
       try {
         final rawText = await _extractRawTextViaMlKit(imageBytes);
         if (rawText != null && rawText.trim().isNotEmpty) {
-          return rawText;
+          return ScanRawTextOutcome(text: rawText);
         }
       } catch (e) {
         debugPrint('[SCAN RAW TEXT] MLKit error: $e. Falling back to Firestore OCR queue...');
       }
     }
 
-    try {
-      final rawText = await _extractRawTextViaFirestoreQueue(imageBytes, highRes: highRes);
-      if (rawText != null && rawText.trim().isNotEmpty) {
-        return rawText;
-      }
-    } catch (e) {
-      debugPrint('[SCAN RAW TEXT] Firestore OCR queue error: $e');
-    }
-
-    return null;
+    return _extractRawTextViaFirestoreQueue(imageBytes, highRes: highRes);
   }
 
   static Future<String?> _extractRawTextViaMlKit(Uint8List bytes) async {
@@ -58,47 +66,86 @@ class BankReceiptScannerService {
     }
   }
 
-  static Future<String?> _extractRawTextViaFirestoreQueue(Uint8List bytes, {bool highRes = false}) async {
+  static Future<ScanRawTextOutcome> _extractRawTextViaFirestoreQueue(
+    Uint8List bytes, {
+    bool highRes = false,
+  }) async {
     final db = FirebaseFirestore.instance;
     final compressedBytes = highRes ? _compressForDocumentOcr(bytes) : _compressForOcr(bytes);
     final b64 = base64Encode(compressedBytes);
+    final int timeoutSec = highRes ? 45 : 15;
 
-    final docRef = await db.collection('ocr_requests').add({
-      'imageBase64': b64,
-      'status': 'pending',
-      'createdAt': FieldValue.serverTimestamp(),
-    });
+    DocumentReference<Map<String, dynamic>> docRef;
+    try {
+      docRef = await db.collection('ocr_requests').add({
+        'imageBase64': b64,
+        'status': 'pending',
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      return ScanRawTextOutcome(
+        failureReason: 'Gagal mengirim foto ke antrean OCR Firestore: $e',
+      );
+    }
 
-    final completer = Completer<String?>();
+    final completer = Completer<ScanRawTextOutcome>();
 
-    final sub = docRef.snapshots().listen((snap) {
-      if (!snap.exists) return;
-      final data = snap.data();
-      final status = data?['status'] as String?;
-      if (status == 'completed' && data?['result'] != null) {
-        final resMap = Map<String, dynamic>.from(data!['result'] as Map);
-        final rawText = (resMap['rawOcrText'] ?? '').toString();
-        if (!completer.isCompleted) {
-          completer.complete(rawText.trim().isEmpty ? null : rawText);
+    final sub = docRef.snapshots().listen(
+      (snap) {
+        if (!snap.exists) return;
+        final data = snap.data();
+        final status = data?['status'] as String?;
+        if (status == 'completed' && data?['result'] != null) {
+          final resMap = Map<String, dynamic>.from(data!['result'] as Map);
+          final rawText = (resMap['rawOcrText'] ?? '').toString().trim();
+          if (!completer.isCompleted) {
+            if (rawText.isEmpty) {
+              completer.complete(
+                const ScanRawTextOutcome(
+                  failureReason: 'WA Gateway OCR selesai memindai, tetapi tidak menemukan teks pada gambar.',
+                ),
+              );
+            } else {
+              completer.complete(ScanRawTextOutcome(text: rawText));
+            }
+          }
+        } else if (status == 'error') {
+          final errMsg = (data?['error'] ?? 'Error OCR tidak diketahui').toString();
+          if (!completer.isCompleted) {
+            completer.complete(
+              ScanRawTextOutcome(failureReason: 'WA Gateway OCR error: $errMsg'),
+            );
+          }
         }
-      } else if (status == 'error') {
+      },
+      onError: (e) {
         if (!completer.isCompleted) {
-          completer.complete(null);
+          completer.complete(
+            ScanRawTextOutcome(failureReason: 'Koneksi stream antrean OCR terputus: $e'),
+          );
         }
-      }
-    });
+      },
+    );
 
     try {
-      final result = await completer.future.timeout(Duration(seconds: highRes ? 25 : 12));
+      final result = await completer.future.timeout(Duration(seconds: timeoutSec));
       try {
         await docRef.delete();
       } catch (_) {}
       return result;
-    } catch (_) {
+    } on TimeoutException {
       try {
         await docRef.delete();
       } catch (_) {}
-      return null;
+      return ScanRawTextOutcome(
+        failureReason:
+            'WA Gateway OCR tidak merespons dalam $timeoutSec detik. Pastikan WA Gateway di Termux aktif & terkoneksi (atau gunakan file PDF asli Odoo).',
+      );
+    } catch (e) {
+      try {
+        await docRef.delete();
+      } catch (_) {}
+      return ScanRawTextOutcome(failureReason: 'Gagal membaca hasil antrean OCR: $e');
     } finally {
       await sub.cancel();
     }

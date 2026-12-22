@@ -329,50 +329,185 @@ class FirebaseAdapter {
   }
 
   listenToOcrRequests(processor) {
+    const processingIds = new Set();
+    let fallbackPollTimer = null;
+
+    const getAgeMs = (createdAt) => {
+      try {
+        if (!createdAt) return 0;
+        const ms = typeof createdAt.toMillis === 'function'
+          ? createdAt.toMillis()
+          : (createdAt instanceof Date ? createdAt.getTime() : Date.parse(createdAt));
+        return Number.isFinite(ms) ? (Date.now() - ms) : 0;
+      } catch (_) {
+        return 0;
+      }
+    };
+
+    const stopFallbackPoll = () => {
+      if (fallbackPollTimer) {
+        clearInterval(fallbackPollTimer);
+        fallbackPollTimer = null;
+      }
+    };
+
+    const startFallbackPoll = (pollFn) => {
+      if (fallbackPollTimer) return;
+      fallbackPollTimer = setInterval(async () => {
+        try {
+          await pollFn();
+        } catch (_) {}
+      }, 6000);
+    };
+
     if (this.mode === 'admin') {
-      try {
-        this.db.collection('ocr_requests').where('status', '==', 'pending').limit(5).onSnapshot(snap => {
-          if (!snap || snap.empty) return;
-          snap.docChanges().forEach(async change => {
-            if (change.type === 'added') {
-              const doc = change.doc;
-              const data = doc.data();
-              try {
-                await doc.ref.update({ status: 'processing', pickedAt: new Date() });
-                const result = await processor(data);
-                await doc.ref.update({ status: 'completed', result, completedAt: new Date() });
-              } catch (err) {
-                await doc.ref.update({ status: 'error', error: err.message });
+      let unsub = null;
+
+      const handleDoc = async (doc) => {
+        if (!doc || processingIds.has(doc.id)) return;
+        const data = doc.data() || {};
+        if (data.status !== 'pending') return;
+
+        // Lewati dokumen pending basi (> 3 menit) agar tidak menyumbat antrean baru
+        if (getAgeMs(data.createdAt) > 180000) {
+          try {
+            await doc.ref.update({ status: 'expired', error: 'Permintaan OCR kadaluarsa (> 3 menit)' });
+          } catch (_) {}
+          return;
+        }
+
+        processingIds.add(doc.id);
+        try {
+          await doc.ref.update({ status: 'processing', pickedAt: new Date() });
+          const result = await processor(data, doc.id);
+          await doc.ref.update({ status: 'completed', result, completedAt: new Date() });
+        } catch (err) {
+          console.warn('[OCR QUEUE ERROR]', err?.message || err);
+          try {
+            await doc.ref.update({ status: 'error', error: err?.message || String(err) });
+          } catch (_) {}
+        } finally {
+          setTimeout(() => processingIds.delete(doc.id), 15000);
+        }
+      };
+
+      const pollOnce = async () => {
+        const snap = await this.db.collection('ocr_requests')
+          .where('status', '==', 'pending')
+          .limit(10)
+          .get();
+        if (!snap || snap.empty) return;
+        for (const doc of snap.docs) {
+          handleDoc(doc);
+        }
+      };
+
+      const attach = () => {
+        if (unsub) {
+          try { unsub(); } catch (_) {}
+          unsub = null;
+        }
+        try {
+          unsub = this.db.collection('ocr_requests')
+            .where('status', '==', 'pending')
+            .limit(10)
+            .onSnapshot(
+              snap => {
+                stopFallbackPoll();
+                if (!snap || snap.empty) return;
+                snap.docChanges().forEach(change => {
+                  if (change.type === 'added') {
+                    handleDoc(change.doc);
+                  }
+                });
+              },
+              err => {
+                console.warn('[FIREBASE OCR LISTENER WARN]', err?.message || err, '- menyambung ulang dalam 5 detik...');
+                startFallbackPoll(pollOnce);
+                setTimeout(attach, 5000);
               }
-            }
-          });
-        });
-      } catch (err) {
-        console.warn('[FIREBASE] listenToOcrRequests admin warning:', err.message);
-      }
+            );
+        } catch (err) {
+          console.warn('[FIREBASE OCR LISTENER ERR]', err?.message || err, '- menyambung ulang dalam 5 detik...');
+          startFallbackPoll(pollOnce);
+          setTimeout(attach, 5000);
+        }
+      };
+
+      attach();
     } else if (this.mode === 'client') {
-      try {
-        const { collection, query, where, limit, onSnapshot, updateDoc, doc } = this.clientSdk;
-        const q = query(collection(this.clientDb, 'ocr_requests'), where('status', '==', 'pending'), limit(5));
-        onSnapshot(q, snap => {
-          if (!snap || snap.empty) return;
-          snap.docChanges().forEach(async change => {
-            if (change.type === 'added') {
-              const d = change.doc;
-              const data = d.data();
-              try {
-                await updateDoc(doc(this.clientDb, 'ocr_requests', d.id), { status: 'processing', pickedAt: new Date() });
-                const result = await processor(data);
-                await updateDoc(doc(this.clientDb, 'ocr_requests', d.id), { status: 'completed', result, completedAt: new Date() });
-              } catch (err) {
-                await updateDoc(doc(this.clientDb, 'ocr_requests', d.id), { status: 'error', error: err.message });
-              }
+      const { collection, query, where, limit, onSnapshot, getDocs, updateDoc, doc } = this.clientSdk;
+      let unsub = null;
+
+      const handleDoc = async (d) => {
+        if (!d || processingIds.has(d.id)) return;
+        const data = d.data() || {};
+        if (data.status !== 'pending') return;
+
+        if (getAgeMs(data.createdAt) > 180000) {
+          try {
+            await updateDoc(doc(this.clientDb, 'ocr_requests', d.id), {
+              status: 'expired',
+              error: 'Permintaan OCR kadaluarsa (> 3 menit)'
+            });
+          } catch (_) {}
+          return;
+        }
+
+        processingIds.add(d.id);
+        try {
+          await updateDoc(doc(this.clientDb, 'ocr_requests', d.id), { status: 'processing', pickedAt: new Date() });
+          const result = await processor(data, d.id);
+          await updateDoc(doc(this.clientDb, 'ocr_requests', d.id), { status: 'completed', result, completedAt: new Date() });
+        } catch (err) {
+          console.warn('[OCR QUEUE ERROR]', err?.message || err);
+          try {
+            await updateDoc(doc(this.clientDb, 'ocr_requests', d.id), { status: 'error', error: err?.message || String(err) });
+          } catch (_) {}
+        } finally {
+          setTimeout(() => processingIds.delete(d.id), 15000);
+        }
+      };
+
+      const pollOnce = async () => {
+        const q = query(collection(this.clientDb, 'ocr_requests'), where('status', '==', 'pending'), limit(10));
+        const snap = await getDocs(q);
+        if (!snap || snap.empty) return;
+        snap.forEach(d => handleDoc(d));
+      };
+
+      const attach = () => {
+        if (unsub) {
+          try { unsub(); } catch (_) {}
+          unsub = null;
+        }
+        try {
+          const q = query(collection(this.clientDb, 'ocr_requests'), where('status', '==', 'pending'), limit(10));
+          unsub = onSnapshot(
+            q,
+            snap => {
+              stopFallbackPoll();
+              if (!snap || snap.empty) return;
+              snap.docChanges().forEach(change => {
+                if (change.type === 'added') {
+                  handleDoc(change.doc);
+                }
+              });
+            },
+            err => {
+              console.warn('[FIREBASE OCR LISTENER WARN]', err?.message || err, '- menyambung ulang dalam 5 detik...');
+              startFallbackPoll(pollOnce);
+              setTimeout(attach, 5000);
             }
-          });
-        });
-      } catch (err) {
-        console.warn('[FIREBASE] listenToOcrRequests client warning:', err.message);
-      }
+          );
+        } catch (err) {
+          console.warn('[FIREBASE OCR LISTENER ERR]', err?.message || err, '- menyambung ulang dalam 5 detik...');
+          startFallbackPoll(pollOnce);
+          setTimeout(attach, 5000);
+        }
+      };
+
+      attach();
     }
   }
 

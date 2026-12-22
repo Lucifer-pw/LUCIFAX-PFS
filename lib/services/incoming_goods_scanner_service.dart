@@ -26,6 +26,7 @@ class IncomingGoodsScanResult {
   final String rawText;
   final String? orderNo;
   final String? orderDateText;
+  final String? failureMessage;
   final List<ScannedIncomingItem> items;
 
   const IncomingGoodsScanResult({
@@ -35,6 +36,7 @@ class IncomingGoodsScanResult {
     required this.items,
     this.orderNo,
     this.orderDateText,
+    this.failureMessage,
   });
 }
 
@@ -105,20 +107,24 @@ class IncomingGoodsScannerService {
 
       // Image-only PDF fallback: rasterize first up-to-2 pages & OCR
       final StringBuffer ocrBuf = StringBuffer();
+      String? lastFailure;
       try {
         int pageIdx = 0;
         await for (final page in Printing.raster(bytes, dpi: 220)) {
           if (pageIdx >= 2) break;
           final pngBytes = await page.toPng();
-          final pageText = await BankReceiptScannerService.scanRawText(pngBytes, highRes: true);
-          if (pageText != null && pageText.trim().isNotEmpty) {
+          final outcome = await BankReceiptScannerService.scanRawTextDetailed(pngBytes, highRes: true);
+          if (outcome.text != null && outcome.text!.trim().isNotEmpty) {
             if (ocrBuf.isNotEmpty) ocrBuf.writeln();
-            ocrBuf.writeln(pageText.trim());
+            ocrBuf.writeln(outcome.text!.trim());
+          } else if (outcome.failureReason != null) {
+            lastFailure = outcome.failureReason;
           }
           pageIdx++;
         }
       } catch (e) {
         debugPrint('[INCOMING SCAN] PDF raster OCR error: $e');
+        lastFailure ??= 'Gagal merasterisasi PDF untuk OCR: $e';
       }
 
       return parseDocumentText(
@@ -126,16 +132,19 @@ class IncomingGoodsScannerService {
         fileName: fileName,
         extractionMethod: 'PDF_OCR',
         products: products,
+        failureMessage: ocrBuf.isEmpty ? lastFailure : null,
       );
     }
 
     // Standard Image file
-    final rawOcr = await BankReceiptScannerService.scanRawText(bytes, highRes: true) ?? '';
+    final outcome = await BankReceiptScannerService.scanRawTextDetailed(bytes, highRes: true);
+    final rawOcr = outcome.text ?? '';
     return parseDocumentText(
       rawText: rawOcr.trim(),
       fileName: fileName,
       extractionMethod: 'IMAGE_OCR',
       products: products,
+      failureMessage: rawOcr.trim().isEmpty ? outcome.failureReason : null,
     );
   }
 
@@ -144,6 +153,7 @@ class IncomingGoodsScannerService {
     required String fileName,
     required String extractionMethod,
     required List<Product> products,
+    String? failureMessage,
   }) {
     final normalizedText = rawText.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
 
@@ -216,6 +226,7 @@ class IncomingGoodsScannerService {
       rawText: normalizedText,
       orderNo: orderNo,
       orderDateText: orderDateText,
+      failureMessage: failureMessage,
       items: items,
     );
   }

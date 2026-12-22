@@ -3224,20 +3224,31 @@ app.post('/api/scan-receipt', requireLocalApiToken, async (req, res) => {
 // Listener antrean OCR dari Firestore (untuk web client yang mengakses dari jaringan luar)
 try {
   if (firebaseAdapter && typeof firebaseAdapter.listenToOcrRequests === 'function') {
-    firebaseAdapter.listenToOcrRequests(async (data) => {
+    firebaseAdapter.listenToOcrRequests(async (data, reqId) => {
       const { imageBase64 } = data || {};
       if (!imageBase64) throw new Error('Tidak ada imageBase64');
       const cleanBase64 = imageBase64.replace(/^data:image\/\w+;base64,/, '');
       const buf = Buffer.from(cleanBase64, 'base64');
+      const startedAt = Date.now();
+      console.log(`[OCR QUEUE] 📥 Memproses request OCR Web #${(reqId || '').slice(0, 6)} (${Math.round(buf.length / 1024)} KB)...`);
       const ocrRes = await ocrEngine.recognizeImage(buf);
       const ocrText = (ocrRes?.text || '').trim();
       const bankResult = bankSlipParser.parseBankReceipt(ocrText);
+      const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
+      console.log(`[OCR QUEUE] ✅ Selesai #${(reqId || '').slice(0, 6)} dalam ${elapsedSec}s (${ocrText.length} karakter).`);
       return {
         rawOcrText: ocrText,
         ...bankResult
       };
     });
     console.log('[OCR QUEUE] 👂 Mendengarkan antrean ocr_requests dari Firestore untuk Web Admin.');
+
+    // Pre-warm Tesseract OCR worker diam-diam agar scan foto pertama dari Web tidak terkena cold-start timeout
+    setTimeout(() => {
+      if (ocrEngine && typeof ocrEngine.getWorker === 'function') {
+        ocrEngine.getWorker().catch(() => {});
+      }
+    }, 8000);
   }
 } catch (e) {
   console.warn('[OCR QUEUE NOTICE]:', e.message);

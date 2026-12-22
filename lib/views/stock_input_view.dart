@@ -2130,11 +2130,14 @@ class _StockInputViewState extends State<StockInputView> with SingleTickerProvid
       setState(() => _isScanningDocument = false);
 
       if (scanResult.rawText.trim().isEmpty && scanResult.items.isEmpty) {
+        final msg = (scanResult.failureMessage != null && scanResult.failureMessage!.trim().isNotEmpty)
+            ? scanResult.failureMessage!
+            : 'Teks tidak terbaca dari dokumen. Pastikan file PDF/foto jelas atau WA Gateway OCR aktif untuk scan foto di Web.';
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Teks tidak terbaca dari dokumen. Pastikan file PDF/foto jelas atau WA Gateway OCR aktif untuk scan foto di Web.'),
+          SnackBar(
+            content: Text(msg),
             backgroundColor: Colors.orange,
-            duration: Duration(seconds: 5),
+            duration: const Duration(seconds: 6),
           ),
         );
         return;

@@ -1,11 +1,11 @@
 {
-  "gateway": "3.3.407",
+  "gateway": "3.3.408",
   "files": {
-    "server.js": "3.3.407",
+    "server.js": "3.3.408",
     "autonomous-po-processor.js": "3.3.405",
     "wavis-interactive-engine.js": "3.3.407",
     "wavis-pdf-generator.js": "3.3.362",
-    "firebase-adapter.js": "3.3.399",
+    "firebase-adapter.js": "3.3.408",
     "notification-dispatcher.js": "3.3.272",
     "ocr-engine.js": "3.3.270",
     "bank-slip-parser.js": "3.3.397",
@@ -15,5 +15,5 @@
     "update.bat": "3.3.398"
   },
   "updatedAt": "2026-12-22",
-  "changelog": "v3.3.407: Perketat deteksi quoted reply revisi PO agar balasan obrolan biasa (misal kata 'cuman' / 'saja') tidak memicu prompt revisi PO."
+  "changelog": "v3.3.408: Tambah auto-reconnect, fallback polling, kadaluarsa antrean basi, log [OCR QUEUE], & pre-warm Tesseract pada antrean OCR Web."
 }
