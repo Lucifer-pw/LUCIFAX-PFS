@@ -447,12 +447,9 @@ class WavisInteractiveEngine {
     const hasMonth = Boolean(extractMonthYear(clean));
     const isListOrRekap = /\b(list|daftar|rekap|semua|histori|riwayat)\b/i.test(clean);
     const hasExplicitInvNumber = /(?:faktur|invoice|nota|po|#)\s*(?:no|nomor|nomer|#)?\s*\d{2,6}\b/i.test(clean);
-    const isListOpenPoPattern = /\b(?:list|daftar)\s+po\b/i.test(clean) && !hasMonth && !isPdfRequest && !hasExplicitInvNumber;
-    const invoicePattern = /\b(faktur|invoice|nota)\b|\b(?:data|cek|tampilkan|lihat|info|kirimkan)\s+po\b|\bpo\s*(?:no|nomor|nomer|#)?\s*\d{2,6}\b/i;
-
-    if (isListOpenPoPattern) {
-      return 'LIST_OPEN_POS';
-    }
+    const hasNominalRange = Boolean(extractNominalRange(clean));
+    const hasLatestKeyword = /\b(terakhir|terbaru|paling\s+baru)\b/i.test(clean);
+    const invoicePattern = /\b(faktur|invoice|nota)\b|\b(?:data|cek|tampilkan|tapilkan|lihat|info|kirimkan)\s+po\b|\b(?:list|daftar)\s+po\b|\bpo\s*(?:no|nomor|nomer|#)?\s*\d{2,6}\b/i;
 
     if (invoicePattern.test(clean) || isPdfRequest || (isListOrRekap && hasMonth)) {
       if (/\b(revisi|ubah|ganti|tambah|tambahkan|kurang|batal|edit|tukar|hapus|dihapus|di\s*hapus|buang|dibuang|cancel|coret|cuman|cuma|hanya|saja|sj|sja|harusnya)\b/i.test(clean)) {
@@ -463,28 +460,28 @@ class WavisInteractiveEngine {
       const isStatusStatementAboutInvoice = !hasExplicitInvNumber && !isPdfRequest && !clean.includes('?') && (
         /\b(?:blm|belum|sdh|sudah|udah|lg|lagi|mau|akan|sedang|ntar|nanti)\s+(?:sy|saya|aku|ku|kami|kita)\b/i.test(clean) ||
         /\b(?:blm|belum|sdh|sudah|udah)\s+(?:di\s*)?(?:cetak|print|ttd|tandatangan|stempel|kasih|kirim|bawa|input|simpan|taruh)\b/i.test(clean)
-      ) && !/\b(?:cek|lihat|tampilkan|info|detail|data|mana|berapa|list|daftar|rekap)\b/i.test(clean);
+      ) && !/\b(?:cek|lihat|tampilkan|tapilkan|info|detail|data|mana|berapa|list|daftar|rekap)\b/i.test(clean);
 
       if (isStatusStatementAboutInvoice) {
         return 'UNKNOWN';
       }
 
-      // Deteksi permintaan rekap / daftar faktur bulanan:
-      // contoh: "list faktur mmm bulan november", "rekap faktur aw ff bulan ini", "daftar invoice shafa ff", "faktur mmm bulan november"
-      if (!isPdfRequest && (
-        (isListOrRekap && invoicePattern.test(clean)) ||
-        (hasMonth && invoicePattern.test(clean)) ||
-        (isListOrRekap && hasMonth)
-      )) {
-        return 'LIST_MONTHLY_INVOICES';
-      }
-
       if (isPdfRequest) {
         return 'SEND_PDF_INVOICE';
       }
-      if (invoicePattern.test(clean)) {
+
+      // Opsi A: Jika menyebut bulan (contoh: "list faktur mmm bulan november", "rekap faktur aw ff bulan ini") -> Rekap Bulanan
+      if (hasMonth) {
+        return 'LIST_MONTHLY_INVOICES';
+      }
+
+      // Jika menunjuk 1 faktur spesifik (nomor faktur, kisaran nominal "14jt an", atau kata "terakhir") -> Detail 1 Faktur
+      if (hasExplicitInvNumber || hasNominalRange || hasLatestKeyword) {
         return 'QUERY_INVOICE';
       }
+
+      // Default untuk nama toko tanpa bulan & tanpa nomor ("List PO AW FF", "daftar faktur aw", "faktur AW FF") -> Semua PO Belum Tuntas 3 Syarat
+      return 'LIST_OPEN_POS';
     }
 
     // 5. Cek Pola Sapaan / Menu Bantuan / Pertanyaan Kemampuan AI
@@ -737,15 +734,26 @@ class WavisInteractiveEngine {
 
     try {
       // Ambil transaksi untuk customer ini dari koleksi transactions
-      const db = this.firebaseAdapter.db || this.firebaseAdapter.clientDb;
+      const db = this.firebaseAdapter?.db || this.firebaseAdapter?.clientDb;
       let allCustomerTransactions = [];
+
+      if (!db && this.mockInvoices) {
+        const cNameNorm = normalizeText(matchedCustomer.customerName || matchedCustomer.name || '');
+        const cAliasNorm = normalizeText(matchedCustomer.aliasName || matchedCustomer.alias || '');
+        allCustomerTransactions = Object.values(this.mockInvoices).filter(inv => {
+          const invCust = normalizeText(inv.customerName || '');
+          const invAlias = normalizeText(inv.aliasName || '');
+          return (cNameNorm && (invCust.includes(cNameNorm) || cNameNorm.includes(invCust))) ||
+                 (cAliasNorm && (invAlias.includes(cAliasNorm) || cAliasNorm.includes(invAlias) || invCust.includes(cAliasNorm)));
+        });
+      }
 
       const queryCol = async (field, val) => {
         if (!val) return [];
-        if (this.firebaseAdapter.mode === 'admin' && db) {
+        if (this.firebaseAdapter?.mode === 'admin' && db) {
           const snap = await db.collection('transactions').where(field, '==', val).get();
           return snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        } else if (this.firebaseAdapter.clientSdk && db) {
+        } else if (this.firebaseAdapter?.clientSdk && db) {
           const { collection, query, where, getDocs } = this.firebaseAdapter.clientSdk;
           const snap = await getDocs(query(collection(db, 'transactions'), where(field, '==', val)));
           return snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -753,14 +761,16 @@ class WavisInteractiveEngine {
         return [];
       };
 
-      if (matchedCustomer.id) {
-        allCustomerTransactions = await queryCol('customerId', matchedCustomer.id);
-      }
-      if (allCustomerTransactions.length === 0 && matchedCustomer.customerName) {
-        allCustomerTransactions = await queryCol('customerName', matchedCustomer.customerName);
-      }
-      if (allCustomerTransactions.length === 0 && matchedCustomer.aliasName) {
-        allCustomerTransactions = await queryCol('aliasName', matchedCustomer.aliasName);
+      if (db) {
+        if (matchedCustomer.id) {
+          allCustomerTransactions = await queryCol('customerId', matchedCustomer.id);
+        }
+        if (allCustomerTransactions.length === 0 && matchedCustomer.customerName) {
+          allCustomerTransactions = await queryCol('customerName', matchedCustomer.customerName);
+        }
+        if (allCustomerTransactions.length === 0 && matchedCustomer.aliasName) {
+          allCustomerTransactions = await queryCol('aliasName', matchedCustomer.aliasName);
+        }
       }
 
       // Urutkan transaksi dari yang terbaru ke terlama
@@ -867,7 +877,7 @@ class WavisInteractiveEngine {
 
       if (unpaidInvoices.length > 0) {
         resText += `*Daftar Faktur Belum Lunas:*\n`;
-        unpaidInvoices.slice(0, 5).forEach((inv) => {
+        unpaidInvoices.forEach((inv) => {
           const { netTotal, paid, remaining } = getInvPaySummary(inv);
           const remRound = Math.round(remaining);
           if (paid > 0) {
@@ -876,9 +886,6 @@ class WavisInteractiveEngine {
             resText += `• #${inv.invoiceNo || inv.id}: Sisa Rp ${remRound.toLocaleString('id-ID')}\n`;
           }
         });
-        if (unpaidInvoices.length > 5) {
-          resText += `• ...dan ${unpaidInvoices.length - 5} faktur lainnya.\n`;
-        }
       } else {
         resText += `🎉 *STATUS: SEMUA FAKTUR SUDAH LUNAS!* ✅\n`;
         resText += `Alhamdulillah, toko ini tidak memiliki sisa tunggakan tagihan saat ini.\n`;
@@ -1351,7 +1358,8 @@ class WavisInteractiveEngine {
 
       res += `────────────────────\n`;
       res += `💰 *Total Nominal PO Aktif:* ${fmtRp(totalOpenNominal)}\n`;
-      res += `ℹ️ _Faktur yang sudah DIKIRIM + PAID + Sudah ERP otomatis tidak ditampilkan._`;
+      res += `ℹ️ _Faktur yang sudah DIKIRIM + PAID + Sudah ERP otomatis tidak ditampilkan._\n`;
+      res += `💡 _Ketik \`faktur [nomor]\` untuk melihat rincian barang, atau \`pdf [nomor]\` untuk unduh file PDF._`;
       return res;
     } catch (err) {
       console.error('[L-W.A.V.I.S OPEN PO LIST ERROR]', err.message);
@@ -1471,14 +1479,16 @@ class WavisInteractiveEngine {
         return [];
       };
 
-      if (matchedCustomer.id) {
-        allCustomerTransactions = await queryCol('customerId', matchedCustomer.id);
-      }
-      if (allCustomerTransactions.length === 0 && matchedCustomer.customerName) {
-        allCustomerTransactions = await queryCol('customerName', matchedCustomer.customerName);
-      }
-      if (allCustomerTransactions.length === 0 && matchedCustomer.aliasName) {
-        allCustomerTransactions = await queryCol('aliasName', matchedCustomer.aliasName);
+      if (db) {
+        if (matchedCustomer.id) {
+          allCustomerTransactions = await queryCol('customerId', matchedCustomer.id);
+        }
+        if (allCustomerTransactions.length === 0 && matchedCustomer.customerName) {
+          allCustomerTransactions = await queryCol('customerName', matchedCustomer.customerName);
+        }
+        if (allCustomerTransactions.length === 0 && matchedCustomer.aliasName) {
+          allCustomerTransactions = await queryCol('aliasName', matchedCustomer.aliasName);
+        }
       }
     }
 
@@ -1509,8 +1519,12 @@ class WavisInteractiveEngine {
       return null;
     };
 
-    // Filter transaksi yang sesuai target bulan & tahun
+    // Filter transaksi yang sesuai target bulan & tahun (abaikan DIPINDAH)
     const monthlyInvoices = allCustomerTransactions.filter(inv => {
+      const st = String(inv.status || '').toUpperCase();
+      const note = String(inv.note || '').toUpperCase();
+      const isMoved = st === 'DIPINDAH' || note.startsWith('DIPINDAH') || Boolean(inv.movedToInvoice) || (Number(inv.grandTotal) || 0) <= 0;
+      if (isMoved) return false;
       const d = parseInvoiceDate(inv);
       if (!d) return false;
       return (d.getMonth() + 1) === targetMonth && d.getFullYear() === targetYear;
@@ -2931,13 +2945,9 @@ class WavisInteractiveEngine {
       text += `💳 *INFO SISA PIUTANG: ${custDisplay}*\n`;
       text += `• Total Sisa Tagihan: *${fmtRp(totalRemainingAll)}* (${unpaidList.length} Faktur belum lunas)\n\n`;
       text += `*Rincian Faktur Belum Lunas:*\n`;
-      const shown = unpaidList.slice(0, 10);
-      shown.forEach((u, idx) => {
+      unpaidList.forEach((u, idx) => {
         text += `${idx + 1}. #${u.invoiceNo} (${fmtDate(u.date)}) — Sisa ${fmtRp(u.remaining)}\n`;
       });
-      if (unpaidList.length > 10) {
-        text += `... dan ${unpaidList.length - 10} faktur lainnya.`;
-      }
     }
 
     return text.trim();
@@ -3033,14 +3043,16 @@ class WavisInteractiveEngine {
         return [];
       };
 
-      if (matchedCustomer.id) {
-        allCustomerTransactions = await queryCol('customerId', matchedCustomer.id);
-      }
-      if (allCustomerTransactions.length === 0 && matchedCustomer.customerName) {
-        allCustomerTransactions = await queryCol('customerName', matchedCustomer.customerName);
-      }
-      if (allCustomerTransactions.length === 0 && matchedCustomer.aliasName) {
-        allCustomerTransactions = await queryCol('aliasName', matchedCustomer.aliasName);
+      if (db) {
+        if (matchedCustomer.id) {
+          allCustomerTransactions = await queryCol('customerId', matchedCustomer.id);
+        }
+        if (allCustomerTransactions.length === 0 && matchedCustomer.customerName) {
+          allCustomerTransactions = await queryCol('customerName', matchedCustomer.customerName);
+        }
+        if (allCustomerTransactions.length === 0 && matchedCustomer.aliasName) {
+          allCustomerTransactions = await queryCol('aliasName', matchedCustomer.aliasName);
+        }
       }
 
       allCustomerTransactions.sort((a, b) => {

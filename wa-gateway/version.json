@@ -1,19 +1,19 @@
 {
-  "gateway": "3.3.405",
+  "gateway": "3.3.406",
   "files": {
     "server.js": "3.3.405",
     "autonomous-po-processor.js": "3.3.405",
-    "wavis-interactive-engine.js": "3.3.405",
+    "wavis-interactive-engine.js": "3.3.406",
     "wavis-pdf-generator.js": "3.3.362",
     "firebase-adapter.js": "3.3.399",
     "notification-dispatcher.js": "3.3.272",
     "ocr-engine.js": "3.3.270",
     "bank-slip-parser.js": "3.3.397",
     "onnx-visual-matcher.js": "3.3.398",
-    "test-wavis-engine.js": "3.3.405",
+    "test-wavis-engine.js": "3.3.406",
     "update.sh": "3.3.398",
     "update.bat": "3.3.398"
   },
   "updatedAt": "2026-12-22",
-  "changelog": "v3.3.405: Abaikan chat urutan muatan mobil box sebagai non-PO, cegah salah deteksi pernyataan cetak invoice, lewati faktur DIPINDAH, dan tambah query List PO [Toko] filter 3 syarat (Kirim/Paid/ERP)."
+  "changelog": "v3.3.406: Opsi A (faktur/daftar faktur/List PO tanpa bulan tampilkan semua PO belum tuntas lintas bulan), hapus limit 5 baris pada cek piutang, dan lewati faktur DIPINDAH di rekap bulanan."
 }

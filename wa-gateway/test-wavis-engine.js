@@ -1061,7 +1061,7 @@ engine.setRawMessageStore((jid, id, msg) => {
   assert.strictEqual(intentList2, 'LIST_MONTHLY_INVOICES', 'Harus mendeteksi rekap faktur bulan ini');
 
   const intentList3 = engine.classifyIntent('daftar invoice shafa ff');
-  assert.strictEqual(intentList3, 'LIST_MONTHLY_INVOICES', 'Harus mendeteksi daftar invoice toko');
+  assert.strictEqual(intentList3, 'LIST_OPEN_POS', 'daftar invoice tanpa bulan harus masuk LIST_OPEN_POS (Opsi A)');
 
   const intentList4 = engine.classifyIntent('faktur mmm bulan november');
   assert.strictEqual(intentList4, 'LIST_MONTHLY_INVOICES', 'Harus mendeteksi faktur toko dengan bulan');
@@ -1309,15 +1309,78 @@ FS N. Refara MLT9772846`;
   console.log(`  ✓ 24B PASSED: Struk Teller BCA Rp ${resTeller.amount.toLocaleString('id-ID')} berhasil diekstrak!`);
   console.log('✅ Test 24 PASSED: Ekstraksi SeaBank & Teller BCA Terverifikasi 100%!');
 
-  // --- Test 25: Filter Pernyataan Cetak Invoice, Abaikan Faktur DIPINDAH, & Fitur "List PO AW FF" ---
-  console.log('\n--- Test 25: Statement Invoice Guard, DIPINDAH Skip & List PO Open ---');
+  // --- Test 25: Filter Pernyataan Cetak Invoice, Abaikan Faktur DIPINDAH, Fitur "List PO AW FF" & Piutang Tanpa Batas ---
+  console.log('\n--- Test 25: Statement Invoice Guard, DIPINDAH Skip, Opsi A List PO & Piutang Tanpa Limit ---');
   assert.strictEqual(engine.classifyIntent('Untuk aw blm sy cetak invoice nya', []), 'UNKNOWN', 'Pernyataan belum cetak invoice BUKAN QUERY_INVOICE');
   assert.strictEqual(engine.classifyIntent('List PO AW FF', []), 'LIST_OPEN_POS', 'List PO AW FF harus masuk LIST_OPEN_POS');
   assert.strictEqual(engine.classifyIntent('daftar po afm', []), 'LIST_OPEN_POS', 'daftar po afm harus masuk LIST_OPEN_POS');
+  assert.strictEqual(engine.classifyIntent('tapilkan daftar faktur aw', []), 'LIST_OPEN_POS', 'daftar faktur tanpa bulan harus masuk LIST_OPEN_POS');
+  assert.strictEqual(engine.classifyIntent('faktur AW FF', []), 'LIST_OPEN_POS', 'faktur [Toko] tanpa nomor/nominal harus masuk LIST_OPEN_POS');
+  assert.strictEqual(engine.classifyIntent('faktur terakhir AW FF', []), 'QUERY_INVOICE', 'faktur terakhir AW FF harus masuk QUERY_INVOICE');
   assert.strictEqual(engine.classifyIntent('list faktur mmm bulan november', []), 'LIST_MONTHLY_INVOICES', 'list faktur bulanan tetap LIST_MONTHLY_INVOICES');
   assert.strictEqual(engine.classifyIntent('cek PO 697', []), 'QUERY_INVOICE', 'cek PO 697 tetap QUERY_INVOICE');
 
   engine.mockInvoices = {
+    '664': {
+      invoiceNo: '664',
+      customerId: 'H002',
+      customerName: 'AW FROZEN FOOD',
+      aliasName: 'AW FF',
+      status: 'DIKIRIM',
+      statusTransfer: 'UNPAID',
+      erpSyncDate: new Date('2026-12-21T10:00:00Z'),
+      grandTotal: 16865078,
+      createdAt: new Date('2026-09-21T10:00:00Z'),
+      items: [{ productName: 'BRS MERAH', qty: 150, subtotal: 16865078 }]
+    },
+    '665': {
+      invoiceNo: '665',
+      customerId: 'H002',
+      customerName: 'AW FROZEN FOOD',
+      aliasName: 'AW FF',
+      status: 'DIKIRIM',
+      statusTransfer: 'UNPAID',
+      erpSyncDate: new Date('2026-12-21T10:00:00Z'),
+      grandTotal: 14182350,
+      createdAt: new Date('2026-09-30T10:00:00Z'),
+      items: [{ productName: 'BRS MERAH', qty: 150, subtotal: 14182350 }]
+    },
+    '678': {
+      invoiceNo: '678',
+      customerId: 'H002',
+      customerName: 'AW FROZEN FOOD',
+      aliasName: 'AW FF',
+      status: 'DIKIRIM',
+      statusTransfer: 'UNPAID',
+      erpSyncDate: null,
+      grandTotal: 20951835,
+      createdAt: new Date('2026-10-13T10:00:00Z'),
+      items: [{ productName: 'BRS MERAH', qty: 200, subtotal: 20951835 }]
+    },
+    '693': {
+      invoiceNo: '693',
+      customerId: 'H002',
+      customerName: 'AW FROZEN FOOD',
+      aliasName: 'AW FF',
+      status: 'DIKIRIM',
+      statusTransfer: 'UNPAID',
+      erpSyncDate: null,
+      grandTotal: 21654945,
+      createdAt: new Date('2026-11-03T10:00:00Z'),
+      items: [{ productName: 'BRS MERAH', qty: 220, subtotal: 21654945 }]
+    },
+    '707': {
+      invoiceNo: '707',
+      customerId: 'H002',
+      customerName: 'AW FROZEN FOOD',
+      aliasName: 'AW FF',
+      status: 'DIKIRIM',
+      statusTransfer: 'UNPAID',
+      erpSyncDate: null,
+      grandTotal: 18138225,
+      createdAt: new Date('2026-12-02T10:00:00Z'),
+      items: [{ productName: 'BRS MERAH', qty: 180, subtotal: 18138225 }]
+    },
     '714': {
       invoiceNo: '714',
       customerId: 'H002',
@@ -1379,19 +1442,33 @@ FS N. Refara MLT9772846`;
   };
 
   // resolveInvoiceData harus melewati #717 (DIPINDAH) dan memilih #718 (aktif terakhir)
-  const resolvedAw = await engine.resolveInvoiceData('faktur AW FF', 'Rogue');
+  const resolvedAw = await engine.resolveInvoiceData('faktur terakhir AW FF', 'Rogue');
   assert.strictEqual(String(resolvedAw.invNo), '718', 'Faktur terakhir AW FF harus #718, bukan #717 DIPINDAH');
   console.log(`  ✓ 25A PASSED: resolveInvoiceData melewatkan #717 DIPINDAH dan mengambil #${resolvedAw.invNo}!`);
 
-  // handleOpenPoListQuery hanya menampilkan #715 dan #718, TIDAK menampilkan #714 (sudah DIKIRIM+PAID+ERP) dan #717 (DIPINDAH)
+  // handleOpenPoListQuery menampilkan seluruh PO aktif yang belum tuntas 3 syarat (#664..#718), TIDAK menampilkan #714 dan #717
   const openPoReply = await engine.handleOpenPoListQuery('List PO AW FF', 'Rogue');
-  assert(openPoReply.includes('#715'), '#715 (PARSIAL/UNPAID/Belum ERP) harus tampil');
-  assert(openPoReply.includes('#718'), '#718 (DIKIRIM/PAID/Belum ERP) harus tampil');
+  for (const expectedNo of ['#664', '#665', '#678', '#693', '#707', '#715', '#718']) {
+    assert(openPoReply.includes(expectedNo), `${expectedNo} harus tampil di List PO AW FF`);
+  }
   assert(!openPoReply.includes('#714'), '#714 (sudah DIKIRIM + PAID + Sudah ERP) TIDAK boleh tampil');
   assert(!openPoReply.includes('#717'), '#717 (DIPINDAH) TIDAK boleh tampil');
   assert(openPoReply.includes('PARSIAL | UNPAID | Belum ERP'), 'Detail status #715 harus lengkap');
   assert(openPoReply.includes('DIKIRIM | PAID | Belum ERP'), 'Detail status #718 harus lengkap');
-  console.log('  ✓ 25B PASSED: "List PO AW FF" memfilter ketat 3 syarat (Kirim, Paid, ERP) + mengabaikan DIPINDAH!');
+  console.log('  ✓ 25B PASSED: "List PO AW FF" & "faktur AW FF" menampilkan semua PO belum tuntas lintas bulan + melewati DIPINDAH!');
+
+  // handleMonthlyInvoicesQuery mengabaikan #717 DIPINDAH pada Desember 2026
+  const decMonthlyRes = await engine.handleMonthlyInvoicesQuery('rekap faktur aw ff bulan ini', 'Rogue');
+  assert(!decMonthlyRes.includes('#717'), 'Rekap bulanan juga tidak boleh menampilkan #717 DIPINDAH');
+  console.log('  ✓ 25C PASSED: handleMonthlyInvoicesQuery melewatkan #717 DIPINDAH!');
+
+  // handleReceivablesQuery menampilkan ke-6 faktur belum lunas tanpa pembatasan 5 baris
+  const receivablesRes = await engine.handleReceivablesQuery('tampilkan piutang aw', 'Rogue');
+  for (const unpaidNo of ['#664', '#665', '#678', '#693', '#707', '#715']) {
+    assert(receivablesRes.includes(unpaidNo), `Piutang AW harus menampilkan ${unpaidNo} tanpa dipotong limit 5`);
+  }
+  assert(!receivablesRes.includes('faktur lainnya'), 'Tidak boleh lagi memotong daftar piutang dengan "...dan X faktur lainnya"');
+  console.log('  ✓ 25D PASSED: "tampilkan piutang aw" menampilkan seluruh 6 faktur belum lunas tanpa pembatasan!');
   console.log('✅ Test 25 PASSED!');
 
   console.log('\n🎉 SEMUA PENGUJIAN UNIT WavisInteractiveEngine LULUS 100%! 🚀');
