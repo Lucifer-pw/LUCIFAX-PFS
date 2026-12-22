@@ -2223,6 +2223,19 @@ class _StockInputViewState extends State<StockInputView> with SingleTickerProvid
                 return sum + (q > 0 ? q : 0);
               });
 
+              final totalKartonPreview = rows.fold<double>(0, (sum, r) {
+                final q = double.tryParse(r.qtyController.text.replaceAll(',', '').trim()) ?? 0;
+                final isi = r.selectedProduct?.isiKarton ?? 0;
+                if (q > 0 && isi > 0) {
+                  return sum + (q / isi);
+                }
+                return sum;
+              });
+
+              final totalKartonLabel = (totalKartonPreview - totalKartonPreview.roundToDouble()).abs() < 0.001
+                  ? NumberFormat('#,###', 'id_ID').format(totalKartonPreview.round())
+                  : totalKartonPreview.toStringAsFixed(1);
+
               return AlertDialog(
                 backgroundColor: const Color(0xFF0F172A),
                 shape: RoundedRectangleBorder(
@@ -2361,7 +2374,7 @@ class _StockInputViewState extends State<StockInputView> with SingleTickerProvid
                               ),
                             ),
                             Text(
-                              'Total Preview: ${totalPackPreview.toInt()} Pack (${rows.length} baris)',
+                              'Total Preview: ${NumberFormat('#,###', 'id_ID').format(totalPackPreview.toInt())} Pack • $totalKartonLabel Ktn (${rows.length} baris)',
                               style: const TextStyle(color: Color(0xFF2DD4BF), fontSize: 12, fontWeight: FontWeight.bold),
                             ),
                           ],
