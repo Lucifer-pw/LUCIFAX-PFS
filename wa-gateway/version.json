@@ -1,19 +1,19 @@
 {
-  "gateway": "3.3.406",
+  "gateway": "3.3.407",
   "files": {
-    "server.js": "3.3.405",
+    "server.js": "3.3.407",
     "autonomous-po-processor.js": "3.3.405",
-    "wavis-interactive-engine.js": "3.3.406",
+    "wavis-interactive-engine.js": "3.3.407",
     "wavis-pdf-generator.js": "3.3.362",
     "firebase-adapter.js": "3.3.399",
     "notification-dispatcher.js": "3.3.272",
     "ocr-engine.js": "3.3.270",
     "bank-slip-parser.js": "3.3.397",
     "onnx-visual-matcher.js": "3.3.398",
-    "test-wavis-engine.js": "3.3.406",
+    "test-wavis-engine.js": "3.3.407",
     "update.sh": "3.3.398",
     "update.bat": "3.3.398"
   },
   "updatedAt": "2026-12-22",
-  "changelog": "v3.3.406: Opsi A (faktur/daftar faktur/List PO tanpa bulan tampilkan semua PO belum tuntas lintas bulan), hapus limit 5 baris pada cek piutang, dan lewati faktur DIPINDAH di rekap bulanan."
+  "changelog": "v3.3.407: Perketat deteksi quoted reply revisi PO agar balasan obrolan biasa (misal kata 'cuman' / 'saja') tidak memicu prompt revisi PO."
 }

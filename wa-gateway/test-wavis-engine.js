@@ -1471,5 +1471,37 @@ FS N. Refara MLT9772846`;
   console.log('  ✓ 25D PASSED: "tampilkan piutang aw" menampilkan seluruh 6 faktur belum lunas tanpa pembatasan!');
   console.log('✅ Test 25 PASSED!');
 
+  // --- Test 26: Guard Quoted Reply Revisi PO (Cegah obrolan biasa "Blm... Itu cuman buat bongkaran") ---
+  console.log('\n--- Test 26: Quoted Reply Revisi Guard ---');
+  assert.strictEqual(
+    engine.isQuotedPoRevisionCandidate(
+      'Blm...\nItu cuman buat bongkaran',
+      'Anu pak kemarin yang uang buat parkir atau ngasih orang nyebrang in apakah juga sudah termasuk disitu ya pak?',
+      null
+    ),
+    false,
+    'Balasan obrolan uang parkir/bongkaran yang mengandung kata "cuman" TIDAK boleh dianggap revisi PO!'
+  );
+  assert.strictEqual(
+    engine.isQuotedPoRevisionCandidate(
+      'cuman brs merah saja',
+      'AW FF\nBRS MERAH 20 k\nROLADE AYAM 2 k',
+      null
+    ),
+    true,
+    'Balasan ke chat order dengan konteks PO harus tetap terbaca sebagai revisi PO!'
+  );
+  assert.strictEqual(
+    engine.isQuotedPoRevisionCandidate(
+      'hapus yang no 2',
+      '🤖 *[PESAN OTOMATIS: L-W.A.V.I.S]*\nNo. Invoice: #715\nDAFTAR BARANG (3 Item):',
+      '715'
+    ),
+    true,
+    'Reply hapus item ke konfirmasi faktur L-W.A.V.I.S harus tetap terbaca sebagai revisi PO!'
+  );
+  console.log('  ✓ 26A PASSED: Quoted reply obrolan ("cuman buat bongkaran") tidak dibajak sebagai revisi PO, sedangkan revisi ke chat PO/Faktur tetap aktif!');
+  console.log('✅ Test 26 PASSED!');
+
   console.log('\n🎉 SEMUA PENGUJIAN UNIT WavisInteractiveEngine LULUS 100%! 🚀');
 })();

@@ -400,6 +400,38 @@ class WavisInteractiveEngine {
   }
 
   /**
+   * Memastikan Quoted Reply benar-benar merupakan revisi PO / Faktur,
+   * bukan balasan obrolan biasa yang kebetulan memakai kata "cuman", "cuma", "saja", dll.
+   */
+  isQuotedPoRevisionCandidate(replyText, quotedMessageText = '', quotedInvoiceNo = null) {
+    const t = String(replyText || '').trim();
+    if (!t) return false;
+
+    const revisionVerbRegex = /\b(revisi|ubah|ganti|tambah|tambahkan|tambahan|kurang|edit|batal|batalkan|update|hapus|dihapus|di\s*hapus|buang|dibuang|di\s*buang|hilangkan|dihilangkan|cancel|dicancel|coret|dicoret|ga\s*jadi|nggak\s*jadi|cuman|cuma|hanya|saja|sj|sja|harusnya)\b/i;
+    if (!revisionVerbRegex.test(t)) return false;
+
+    const hasExplicitRevisiWord = /\b(revisi)\b/i.test(t);
+    const hasOrderContextInReply = /\b(po|order|orderan|pesanan|faktur|invoice|nota|item|barang|produk)\b/i.test(t) ||
+      /(?:invoice|faktur|nota|po|#)\s*[:#.]?\s*\d{2,6}\b/i.test(t) ||
+      /\b\d+(?:[.,]\d+)?\s*(?:k|ktn|krton|krt|karton|dus|box|pack|pak|pcs|pc|bal|ball|roll|rol)\b/i.test(t) ||
+      /\b(rolade|rollade|kornet|sosis|baso|bakso|beres|beras|brs|nugget|tempura|siomay|otak|kaki\s*naga|scallop|miniku|bratwurst|bratwust|cocktail|burger|patty|dimsum)\b/i.test(t);
+
+    if (hasExplicitRevisiWord || hasOrderContextInReply) {
+      return true;
+    }
+
+    const q = String(quotedMessageText || '').trim();
+    const hasQuotedPoContext = Boolean(quotedInvoiceNo) ||
+      /L-W\.A\.V\.I\.S|No\.?\s*Invoice|DAFTAR BARANG|Draft pesanan/i.test(q) ||
+      (
+        /\b\d+(?:[.,]\d+)?\s*(?:k|ktn|krton|krt|karton|dus|box|pack|pak|pcs|pc|bal|ball|roll|rol)\b/i.test(q) &&
+        /\b(rolade|rollade|kornet|sosis|baso|bakso|beres|beras|brs|nugget|tempura|siomay|otak|kaki\s*naga|scallop|miniku|bratwurst|bratwust|cocktail|burger|patty|dimsum|po|order|pesanan)\b/i.test(q)
+      );
+
+    return hasQuotedPoContext;
+  }
+
+  /**
    * Klasifikasi Maksud Chat (Intent Recognition Lokal)
    * Mendukung query piutang, stok, faktur/invoice, revisi PO, kirim file PDF, sapaan/menu, dan fallback cerdas.
    */

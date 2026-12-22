@@ -2529,7 +2529,7 @@ async function startBaileys() {
 
         // CEK APAKAH INI QUOTED REPLY UNTUK REVISI / HAPUS ITEM PO?
         if (isQuotedReply && isInteractiveAllowed(senderPhone, remoteJid)) {
-          const isRevision = /\b(revisi|ubah|ganti|tambah|kurang|edit|batal|update|hapus|dihapus|di\s*hapus|buang|dibuang|di\s*buang|hilangkan|dihilangkan|cancel|dicancel|coret|dicoret|ga\s*jadi|nggak\s*jadi|cuman|cuma|hanya|saja|sj|sja|harusnya)\b/i.test(cleanText);
+          const isRevision = wavisEngine.isQuotedPoRevisionCandidate(cleanText, quotedMessageText, quotedInvoiceNo);
           if (isRevision) {
             const contactRole = getContactRole(senderPhone, remoteJid);
             const isOffice = (contactRole === 'OFFICE');
