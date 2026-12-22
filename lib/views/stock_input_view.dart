@@ -1,13 +1,18 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:image_picker/image_picker.dart';
 import '../providers/product_provider.dart';
 import '../providers/stock_provider.dart';
 import '../models/product.dart';
 import '../models/stock_entry.dart';
+import '../services/file_drop_helper.dart';
+import '../services/incoming_goods_scanner_service.dart';
 
 class StockInputView extends StatefulWidget {
   const StockInputView({super.key});
@@ -34,11 +39,27 @@ class _StockInputViewState extends State<StockInputView> with SingleTickerProvid
   int? _historyFilterWeek; // null = Semua Minggu (M1-M5), 1..5 = filter by specific week
   bool _isSavingStock = false;
   bool _hasAutoSelectedHistoryMonth = false;
+  bool _isDraggingFile = false;
+  bool _isScanningDocument = false;
+  FileDropListener? _fileDropListener;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
+    _fileDropListener = FileDropListener(
+      allowPdf: true,
+      onFileDropped: (bytes, fileName) {
+        if (mounted) {
+          _processScannedDocumentBytes(bytes, fileName);
+        }
+      },
+      onDragStateChanged: (isDragging) {
+        if (mounted && _isDraggingFile != isDragging) {
+          setState(() => _isDraggingFile = isDragging);
+        }
+      },
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Provider.of<StockProvider>(context, listen: false).fetchStockEntries();
     });
@@ -46,6 +67,7 @@ class _StockInputViewState extends State<StockInputView> with SingleTickerProvid
 
   @override
   void dispose() {
+    _fileDropListener?.dispose();
     _tabController?.dispose();
     _stockInputController.dispose();
     _searchController.dispose();
@@ -218,46 +240,74 @@ class _StockInputViewState extends State<StockInputView> with SingleTickerProvid
 
     final isMobile = MediaQuery.of(context).size.width < 768;
 
-    return Padding(
-      padding: EdgeInsets.all(isMobile ? 12.0 : 24.0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Header Bar (Desktop Only - Mobile header is inside SingleChildScrollView)
-          if (!isMobile) ...[
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: const [
-                    Text(
-                      'Input Stok Mingguan',
-                      style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
+    return Stack(
+      children: [
+        Padding(
+          padding: EdgeInsets.all(isMobile ? 12.0 : 24.0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Header Bar (Desktop Only - Mobile header is inside SingleChildScrollView)
+              if (!isMobile) ...[
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: const [
+                        Text(
+                          'Input Stok Mingguan',
+                          style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
+                        ),
+                        SizedBox(height: 4),
+                        Text(
+                          'Klik barang di daftar sebelah kanan atau scan foto/PDF Odoo untuk mengisi stok masuk',
+                          style: TextStyle(color: Color(0xFF94A3B8), fontSize: 14),
+                        ),
+                      ],
                     ),
-                    SizedBox(height: 4),
-                    Text(
-                      'Klik barang di daftar sebelah kanan untuk langsung memilih & mengisi stok masuk',
-                      style: TextStyle(color: Color(0xFF94A3B8), fontSize: 14),
+                    Row(
+                      children: [
+                        ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF0F2937),
+                            foregroundColor: const Color(0xFF2DD4BF),
+                            side: const BorderSide(color: Color(0xFF2DD4BF)),
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          ),
+                          onPressed: _isScanningDocument ? null : _pickIncomingDocument,
+                          icon: _isScanningDocument
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF2DD4BF)),
+                                )
+                              : const Icon(Icons.document_scanner_rounded, size: 18),
+                          label: Text(
+                            _isScanningDocument ? 'Memindai...' : 'Scan Foto / PDF Odoo',
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF1E293B),
+                            foregroundColor: const Color(0xFF38BDF8),
+                            side: const BorderSide(color: Color(0xFF38BDF8)),
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          ),
+                          onPressed: _printPdf,
+                          icon: const Icon(Icons.print_rounded, size: 18),
+                          label: const Text('Cetak Laporan PDF', style: TextStyle(fontWeight: FontWeight.bold)),
+                        ),
+                      ],
                     ),
                   ],
                 ),
-                ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF1E293B),
-                    foregroundColor: const Color(0xFF38BDF8),
-                    side: const BorderSide(color: Color(0xFF38BDF8)),
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                  onPressed: _printPdf,
-                  icon: const Icon(Icons.print_rounded, size: 18),
-                  label: const Text('Cetak Laporan PDF', style: TextStyle(fontWeight: FontWeight.bold)),
-                ),
+                const SizedBox(height: 14),
               ],
-            ),
-            const SizedBox(height: 14),
-          ],
 
           // Main Responsive Grid
           Expanded(
@@ -279,20 +329,47 @@ class _StockInputViewState extends State<StockInputView> with SingleTickerProvid
                               style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
                             ),
                             const SizedBox(height: 10),
-                            SizedBox(
-                              width: double.infinity,
-                              child: ElevatedButton.icon(
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: const Color(0xFF1E293B),
-                                  foregroundColor: const Color(0xFF38BDF8),
-                                  side: const BorderSide(color: Color(0xFF38BDF8)),
-                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: ElevatedButton.icon(
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFF0F2937),
+                                      foregroundColor: const Color(0xFF2DD4BF),
+                                      side: const BorderSide(color: Color(0xFF2DD4BF)),
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                    ),
+                                    onPressed: _isScanningDocument ? null : _pickIncomingDocument,
+                                    icon: _isScanningDocument
+                                        ? const SizedBox(
+                                            width: 14,
+                                            height: 14,
+                                            child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF2DD4BF)),
+                                          )
+                                        : const Icon(Icons.document_scanner_rounded, size: 16),
+                                    label: Text(
+                                      _isScanningDocument ? 'Memindai...' : 'Scan Foto/PDF',
+                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                                    ),
+                                  ),
                                 ),
-                                onPressed: _printPdf,
-                                icon: const Icon(Icons.print_rounded, size: 16),
-                                label: const Text('Cetak Laporan PDF', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                              ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: ElevatedButton.icon(
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFF1E293B),
+                                      foregroundColor: const Color(0xFF38BDF8),
+                                      side: const BorderSide(color: Color(0xFF38BDF8)),
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                    ),
+                                    onPressed: _printPdf,
+                                    icon: const Icon(Icons.print_rounded, size: 16),
+                                    label: const Text('Cetak PDF', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                         ),
@@ -530,6 +607,8 @@ class _StockInputViewState extends State<StockInputView> with SingleTickerProvid
                                   ),
                                 ),
                               ),
+                              const SizedBox(height: 12),
+                              _buildScanDropBox(true),
                             ],
                           ),
                         ),
@@ -945,6 +1024,8 @@ class _StockInputViewState extends State<StockInputView> with SingleTickerProvid
                                     ),
                                   ),
                                 ),
+                                const SizedBox(height: 14),
+                                _buildScanDropBox(false),
                               ],
                             ),
                           ),
@@ -1133,6 +1214,39 @@ class _StockInputViewState extends State<StockInputView> with SingleTickerProvid
           ),
         ],
       ),
+        ),
+        if (_isDraggingFile)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Container(
+                margin: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0F172A).withOpacity(0.88),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: const Color(0xFF2DD4BF), width: 2.5),
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: const [
+                    Icon(Icons.cloud_upload_rounded, color: Color(0xFF2DD4BF), size: 64),
+                    SizedBox(height: 14),
+                    Text(
+                      'Lepaskan File PDF / Foto Surat Jalan Odoo di Sini',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                    ),
+                    SizedBox(height: 6),
+                    Text(
+                      'W.A.V.I.S akan membaca daftar barang & qty secara otomatis untuk Anda review',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 
@@ -1818,4 +1932,781 @@ class _StockInputViewState extends State<StockInputView> with SingleTickerProvid
       ],
     );
   }
+
+  Widget _buildScanDropBox(bool isMobile) {
+    return InkWell(
+      onTap: _isScanningDocument ? null : _pickIncomingDocument,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        width: double.infinity,
+        padding: EdgeInsets.all(isMobile ? 10 : 12),
+        decoration: BoxDecoration(
+          color: const Color(0xFF0F172A).withOpacity(0.85),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: _isScanningDocument
+                ? const Color(0xFF2DD4BF)
+                : const Color(0xFF38BDF8).withOpacity(0.35),
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: const Color(0xFF2DD4BF).withOpacity(0.12),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: _isScanningDocument
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2.2, color: Color(0xFF2DD4BF)),
+                    )
+                  : const Icon(Icons.document_scanner_rounded, color: Color(0xFF2DD4BF), size: 20),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _isScanningDocument ? 'Memindai Dokumen Odoo...' : 'Skim Barang Datang (PDF / Foto Odoo)',
+                    style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    kIsWeb
+                        ? 'Drag & drop file PDF / gambar ke layar ini atau klik untuk pilih file'
+                        : 'Klik untuk pilih PDF Odoo, galeri foto, atau kamera',
+                    style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 10.5),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(Icons.arrow_forward_ios_rounded, color: Color(0xFF64748B), size: 14),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickIncomingDocument() async {
+    if (_isScanningDocument) return;
+
+    if (!kIsWeb) {
+      await showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: const Color(0xFF1E293B),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+        ),
+        builder: (sheetCtx) {
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Scan Surat Jalan / PDF Barang Datang',
+                    style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'PDF digital dibaca instan offline. Foto/gambar dibaca otomatis via MLKit.',
+                    style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                  ),
+                  const SizedBox(height: 12),
+                  ListTile(
+                    leading: const Icon(Icons.picture_as_pdf_rounded, color: Color(0xFF2DD4BF)),
+                    title: const Text('Pilih File PDF / Gambar', style: TextStyle(color: Colors.white)),
+                    subtitle: const Text('PDF Odoo Order / Screenshot', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12)),
+                    onTap: () async {
+                      Navigator.pop(sheetCtx);
+                      await _pickFromFilePicker();
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.photo_library_rounded, color: Color(0xFF38BDF8)),
+                    title: const Text('Pilih dari Galeri Foto', style: TextStyle(color: Colors.white)),
+                    onTap: () async {
+                      Navigator.pop(sheetCtx);
+                      await _pickFromImagePicker(ImageSource.gallery);
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.camera_alt_rounded, color: Color(0xFFF59E0B)),
+                    title: const Text('Foto Langsung dengan Kamera', style: TextStyle(color: Colors.white)),
+                    onTap: () async {
+                      Navigator.pop(sheetCtx);
+                      await _pickFromImagePicker(ImageSource.camera);
+                    },
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+      return;
+    }
+
+    await _pickFromFilePicker();
+  }
+
+  Future<void> _pickFromFilePicker() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['pdf', 'png', 'jpg', 'jpeg', 'webp'],
+        withData: true,
+      );
+      if (result == null || result.files.isEmpty) return;
+      final picked = result.files.single;
+      final bytes = picked.bytes;
+      if (bytes == null || bytes.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Gagal membaca isi file yang dipilih.'), backgroundColor: Colors.red),
+          );
+        }
+        return;
+      }
+      await _processScannedDocumentBytes(bytes, picked.name);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal membuka pemilih file: $e'), backgroundColor: Colors.red),
+        );
+      }
+    }
+  }
+
+  Future<void> _pickFromImagePicker(ImageSource source) async {
+    try {
+      final picker = ImagePicker();
+      final xFile = await picker.pickImage(source: source, imageQuality: 95);
+      if (xFile == null) return;
+      final bytes = await xFile.readAsBytes();
+      await _processScannedDocumentBytes(bytes, xFile.name);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal mengambil foto: $e'), backgroundColor: Colors.red),
+        );
+      }
+    }
+  }
+
+  Future<void> _processScannedDocumentBytes(Uint8List bytes, String fileName) async {
+    if (_isScanningDocument) return;
+
+    final productProvider = Provider.of<ProductProvider>(context, listen: false);
+    if (productProvider.products.isEmpty) {
+      await productProvider.fetchProducts();
+    }
+    final products = List<Product>.from(productProvider.products);
+    if (products.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Daftar produk belum tersedia untuk dicocokkan.'), backgroundColor: Colors.orange),
+        );
+      }
+      return;
+    }
+
+    setState(() => _isScanningDocument = true);
+
+    try {
+      final scanResult = await IncomingGoodsScannerService.scanFile(
+        bytes: bytes,
+        fileName: fileName,
+        products: products,
+      );
+
+      if (!mounted) return;
+      setState(() => _isScanningDocument = false);
+
+      if (scanResult.rawText.trim().isEmpty && scanResult.items.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Teks tidak terbaca dari dokumen. Pastikan file PDF/foto jelas atau WA Gateway OCR aktif untuk scan foto di Web.'),
+            backgroundColor: Colors.orange,
+            duration: Duration(seconds: 5),
+          ),
+        );
+        return;
+      }
+
+      await _showIncomingGoodsPreviewDialog(scanResult, products);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isScanningDocument = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error saat memindai dokumen: $e'), backgroundColor: Colors.red),
+        );
+      }
+    }
+  }
+
+  Future<void> _showIncomingGoodsPreviewDialog(
+    IncomingGoodsScanResult scanResult,
+    List<Product> products,
+  ) async {
+    final sortedProducts = List<Product>.from(products)
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+
+    DateTime previewDate = _selectedDate;
+    int previewWeek = _selectedWeek;
+    bool isSubmittingBatch = false;
+
+    final rows = scanResult.items.map((item) {
+      final qtyStr = item.qtyPack == item.qtyPack.truncateToDouble()
+          ? item.qtyPack.toInt().toString()
+          : item.qtyPack.toString();
+      return _EditableScannedStockRow(
+        extractedLabel: item.extractedName,
+        rawLine: item.rawLine,
+        confidenceScore: item.confidenceScore,
+        selectedProduct: item.matchedProduct,
+        qtyController: TextEditingController(text: qtyStr),
+      );
+    }).toList();
+
+    if (rows.isEmpty) {
+      rows.add(
+        _EditableScannedStockRow(
+          extractedLabel: 'Baris Manual (Hasil OCR belum terstruktur)',
+          rawLine: '',
+          confidenceScore: 0,
+          selectedProduct: null,
+          qtyController: TextEditingController(text: '0'),
+        ),
+      );
+    }
+
+    String methodBadgeText;
+    Color methodBadgeColor;
+    switch (scanResult.extractionMethod) {
+      case 'PDF_TEXT':
+        methodBadgeText = 'PDF Digital (Instan)';
+        methodBadgeColor = const Color(0xFF10B981);
+        break;
+      case 'PDF_OCR':
+        methodBadgeText = 'PDF Scan (OCR)';
+        methodBadgeColor = const Color(0xFF38BDF8);
+        break;
+      default:
+        methodBadgeText = kIsWeb ? 'Foto/Gambar (OCR Gateway)' : 'Foto/Gambar (OCR MLKit)';
+        methodBadgeColor = const Color(0xFFF59E0B);
+    }
+
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogCtx) {
+          return StatefulBuilder(
+            builder: (context, setDialogState) {
+              final validCount = rows.where((r) {
+                final q = double.tryParse(r.qtyController.text.replaceAll(',', '').trim()) ?? 0;
+                return r.selectedProduct != null && q > 0;
+              }).length;
+
+              final totalPackPreview = rows.fold<double>(0, (sum, r) {
+                final q = double.tryParse(r.qtyController.text.replaceAll(',', '').trim()) ?? 0;
+                return sum + (q > 0 ? q : 0);
+              });
+
+              return AlertDialog(
+                backgroundColor: const Color(0xFF0F172A),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  side: BorderSide(color: const Color(0xFF2DD4BF).withOpacity(0.35)),
+                ),
+                titlePadding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+                contentPadding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                title: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.fact_check_rounded, color: Color(0xFF2DD4BF), size: 22),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Preview Skim Barang Datang',
+                            style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: methodBadgeColor.withOpacity(0.15),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: methodBadgeColor.withOpacity(0.5)),
+                          ),
+                          child: Text(
+                            methodBadgeText,
+                            style: TextStyle(color: methodBadgeColor, fontSize: 11, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        Text(
+                          'File: ${scanResult.fileName}',
+                          style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
+                        ),
+                        if (scanResult.orderNo != null && scanResult.orderNo!.isNotEmpty)
+                          Text(
+                            '• Ref Odoo: #${scanResult.orderNo}',
+                            style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 11.5, fontWeight: FontWeight.w600),
+                          ),
+                        if (scanResult.orderDateText != null && scanResult.orderDateText!.isNotEmpty)
+                          Text(
+                            '• Tgl Dokumen Odoo: ${scanResult.orderDateText} (Hanya Info)',
+                            style: const TextStyle(color: Color(0xFF64748B), fontSize: 11.5),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+                content: SizedBox(
+                  width: 780,
+                  height: MediaQuery.of(context).size.height * 0.68,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Default Tanggal & Minggu Input (Default: Tanggal Hari Ini / Form Aktif)
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1E293B),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: Colors.white.withOpacity(0.08)),
+                        ),
+                        child: Wrap(
+                          spacing: 12,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            InkWell(
+                              onTap: isSubmittingBatch
+                                  ? null
+                                  : () async {
+                                      final picked = await showDatePicker(
+                                        context: context,
+                                        initialDate: previewDate,
+                                        firstDate: DateTime(2024),
+                                        lastDate: DateTime(2030),
+                                      );
+                                      if (picked != null) {
+                                        setDialogState(() {
+                                          previewDate = picked;
+                                          previewWeek = _weekOfDate(picked);
+                                        });
+                                      }
+                                    },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF0F172A),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.4)),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.calendar_today_rounded, color: Color(0xFF38BDF8), size: 14),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      'Tgl Input Stok: ${dateFormatter.format(previewDate)}',
+                                      style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0F172A),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: Colors.white.withOpacity(0.1)),
+                              ),
+                              child: DropdownButtonHideUnderline(
+                                child: DropdownButton<int>(
+                                  value: previewWeek,
+                                  dropdownColor: const Color(0xFF1E293B),
+                                  style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                                  items: [1, 2, 3, 4, 5]
+                                      .map((w) => DropdownMenuItem<int>(value: w, child: Text('Minggu $w')))
+                                      .toList(),
+                                  onChanged: isSubmittingBatch
+                                      ? null
+                                      : (val) {
+                                          if (val != null) setDialogState(() => previewWeek = val);
+                                        },
+                                ),
+                              ),
+                            ),
+                            Text(
+                              'Total Preview: ${totalPackPreview.toInt()} Pack (${rows.length} baris)',
+                              style: const TextStyle(color: Color(0xFF2DD4BF), fontSize: 12, fontWeight: FontWeight.bold),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      // Daftar Item Hasil Scan
+                      Expanded(
+                        child: ListView.separated(
+                          itemCount: rows.length,
+                          separatorBuilder: (_, __) => const SizedBox(height: 8),
+                          itemBuilder: (_, idx) {
+                            final row = rows[idx];
+                            final qtyVal = double.tryParse(row.qtyController.text.replaceAll(',', '').trim()) ?? 0;
+                            final prod = row.selectedProduct;
+                            final isiKarton = prod?.isiKarton ?? 0;
+                            final kartonText = (isiKarton > 0 && qtyVal > 0)
+                                ? '${(qtyVal / isiKarton).toStringAsFixed(qtyVal % isiKarton == 0 ? 0 : 1)} Ktn (@$isiKarton)'
+                                : '';
+                            final isMatched = prod != null;
+
+                            return Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF1E293B),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: isMatched
+                                      ? const Color(0xFF2DD4BF).withOpacity(0.35)
+                                      : const Color(0xFFF59E0B).withOpacity(0.55),
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: isMatched
+                                              ? const Color(0xFF10B981).withOpacity(0.16)
+                                              : const Color(0xFFF59E0B).withOpacity(0.16),
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          isMatched ? '#${idx + 1} Cocok' : '#${idx + 1} Pilih Manual',
+                                          style: TextStyle(
+                                            color: isMatched ? const Color(0xFF34D399) : const Color(0xFFFBBF24),
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          'Hasil Scan: ${row.extractedLabel}',
+                                          style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 12, fontWeight: FontWeight.w500),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Hapus baris ini',
+                                        padding: EdgeInsets.zero,
+                                        constraints: const BoxConstraints(),
+                                        onPressed: isSubmittingBatch || rows.length <= 1
+                                            ? null
+                                            : () {
+                                                setDialogState(() {
+                                                  final removed = rows.removeAt(idx);
+                                                  removed.qtyController.dispose();
+                                                });
+                                              },
+                                        icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 18),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        flex: 5,
+                                        child: DropdownButtonFormField<String>(
+                                          value: prod?.id,
+                                          isExpanded: true,
+                                          dropdownColor: const Color(0xFF0F172A),
+                                          style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                                          decoration: InputDecoration(
+                                            labelText: 'Produk Database',
+                                            labelStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+                                            filled: true,
+                                            fillColor: const Color(0xFF0F172A),
+                                            isDense: true,
+                                            contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                                            border: OutlineInputBorder(
+                                              borderRadius: BorderRadius.circular(8),
+                                              borderSide: BorderSide.none,
+                                            ),
+                                          ),
+                                          hint: const Text('-- Pilih Produk --', style: TextStyle(color: Color(0xFF64748B), fontSize: 12)),
+                                          items: sortedProducts.map((p) {
+                                            return DropdownMenuItem<String>(
+                                              value: p.id,
+                                              child: Text(
+                                                p.name,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                                              ),
+                                            );
+                                          }).toList(),
+                                          onChanged: isSubmittingBatch
+                                              ? null
+                                              : (newId) {
+                                                  if (newId == null) return;
+                                                  final pickedProd = sortedProducts.firstWhere((p) => p.id == newId);
+                                                  setDialogState(() => row.selectedProduct = pickedProd);
+                                                },
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        flex: 2,
+                                        child: TextFormField(
+                                          controller: row.qtyController,
+                                          enabled: !isSubmittingBatch,
+                                          keyboardType: TextInputType.number,
+                                          style: const TextStyle(
+                                            color: Color(0xFF2DD4BF),
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                          decoration: InputDecoration(
+                                            labelText: 'Qty (Pack)',
+                                            labelStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+                                            filled: true,
+                                            fillColor: const Color(0xFF0F172A),
+                                            isDense: true,
+                                            contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                                            border: OutlineInputBorder(
+                                              borderRadius: BorderRadius.circular(8),
+                                              borderSide: BorderSide.none,
+                                            ),
+                                          ),
+                                          onChanged: (_) => setDialogState(() {}),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  if (prod != null) ...[
+                                    const SizedBox(height: 6),
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(
+                                          'Stok sekarang: ${prod.stock.toInt()} Pack → Setelah simpan: ${(prod.stock + (qtyVal > 0 ? qtyVal : 0)).toInt()} Pack',
+                                          style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+                                        ),
+                                        if (kartonText.isNotEmpty)
+                                          Text(
+                                            kartonText,
+                                            style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 11, fontWeight: FontWeight.w600),
+                                          ),
+                                      ],
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          TextButton.icon(
+                            onPressed: isSubmittingBatch
+                                ? null
+                                : () {
+                                    setDialogState(() {
+                                      rows.add(
+                                        _EditableScannedStockRow(
+                                          extractedLabel: 'Baris Tambahan Manual',
+                                          rawLine: '',
+                                          confidenceScore: 0,
+                                          selectedProduct: null,
+                                          qtyController: TextEditingController(text: '0'),
+                                        ),
+                                      );
+                                    });
+                                  },
+                            icon: const Icon(Icons.add_circle_outline_rounded, size: 16, color: Color(0xFF38BDF8)),
+                            label: const Text('Tambah Baris Manual', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 12)),
+                          ),
+                        ],
+                      ),
+                      if (scanResult.rawText.trim().isNotEmpty)
+                        Theme(
+                          data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                          child: ExpansionTile(
+                            tilePadding: EdgeInsets.zero,
+                            dense: true,
+                            collapsedIconColor: const Color(0xFF64748B),
+                            iconColor: const Color(0xFF38BDF8),
+                            title: const Text(
+                              'Lihat Teks Mentah Hasil Scan',
+                              style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
+                            ),
+                            children: [
+                              Container(
+                                width: double.infinity,
+                                constraints: const BoxConstraints(maxHeight: 110),
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF020617),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: SingleChildScrollView(
+                                  child: SelectableText(
+                                    scanResult.rawText,
+                                    style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 10.5, fontFamily: 'monospace'),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                actions: [
+                  TextButton(
+                    onPressed: isSubmittingBatch ? null : () => Navigator.pop(dialogCtx),
+                    child: const Text('Batal', style: TextStyle(color: Color(0xFF94A3B8))),
+                  ),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF2DD4BF),
+                      foregroundColor: Colors.black,
+                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    onPressed: isSubmittingBatch || validCount == 0
+                        ? null
+                        : () async {
+                            setDialogState(() => isSubmittingBatch = true);
+                            final stockProvider = Provider.of<StockProvider>(this.context, listen: false);
+                            final productProvider = Provider.of<ProductProvider>(this.context, listen: false);
+                            final monthYear = DateFormat('MM-yyyy').format(previewDate);
+
+                            int savedCount = 0;
+                            double savedPackTotal = 0;
+                            final Map<String, double> runningAddedByKodeInduk = {};
+
+                            for (final row in rows) {
+                              final prod = row.selectedProduct;
+                              final qty = double.tryParse(row.qtyController.text.replaceAll(',', '').trim()) ?? 0;
+                              if (prod == null || qty <= 0) continue;
+
+                              final priorAdded = runningAddedByKodeInduk[prod.kodeInduk] ?? 0.0;
+                              final stockBefore = prod.stock + priorAdded;
+                              final stockAfter = stockBefore + qty;
+
+                              final entry = StockEntry(
+                                id: '',
+                                productId: prod.id,
+                                productName: prod.name,
+                                price: prod.price,
+                                date: previewDate,
+                                monthYear: monthYear,
+                                weekNumber: previewWeek,
+                                qty: qty,
+                                stockBefore: stockBefore,
+                                stockAfter: stockAfter,
+                              );
+
+                              final ok = await stockProvider.saveStockEntry(entry);
+                              if (ok) {
+                                runningAddedByKodeInduk[prod.kodeInduk] = priorAdded + qty;
+                                savedCount++;
+                                savedPackTotal += qty;
+                              }
+                            }
+
+                            await productProvider.fetchProducts();
+
+                            if (mounted) {
+                              setState(() {
+                                _selectedDate = previewDate;
+                                _selectedWeek = previewWeek;
+                              });
+                            }
+
+                            if (dialogCtx.mounted) {
+                              Navigator.pop(dialogCtx);
+                            }
+
+                            if (mounted) {
+                              ScaffoldMessenger.of(this.context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Konfirmasi berhasil: $savedCount item (+${savedPackTotal.toInt()} Pack) masuk ke stok Minggu $previewWeek!',
+                                  ),
+                                  backgroundColor: Colors.teal,
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+                            }
+                          },
+                    icon: isSubmittingBatch
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
+                          )
+                        : const Icon(Icons.check_circle_rounded, size: 18),
+                    label: Text(
+                      isSubmittingBatch ? 'Menyimpan...' : 'Konfirmasi & Simpan ($validCount Item)',
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      );
+    } finally {
+      for (final row in rows) {
+        row.qtyController.dispose();
+      }
+    }
+  }
+}
+
+class _EditableScannedStockRow {
+  final String extractedLabel;
+  final String rawLine;
+  final int confidenceScore;
+  Product? selectedProduct;
+  final TextEditingController qtyController;
+
+  _EditableScannedStockRow({
+    required this.extractedLabel,
+    required this.rawLine,
+    required this.confidenceScore,
+    required this.selectedProduct,
+    required this.qtyController,
+  });
 }

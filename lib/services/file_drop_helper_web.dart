@@ -6,6 +6,7 @@ import 'dart:html' as html;
 class FileDropListener {
   final Function(Uint8List bytes, String fileName) onFileDropped;
   final Function(bool isDraggingOver)? onDragStateChanged;
+  final bool allowPdf;
 
   StreamSubscription? _dragOverSub;
   StreamSubscription? _dragEnterSub;
@@ -16,6 +17,7 @@ class FileDropListener {
   FileDropListener({
     required this.onFileDropped,
     this.onDragStateChanged,
+    this.allowPdf = false,
   }) {
     _start();
   }
@@ -54,7 +56,8 @@ class FileDropListener {
         if (name.endsWith('.jpg') ||
             name.endsWith('.jpeg') ||
             name.endsWith('.png') ||
-            name.endsWith('.webp')) {
+            name.endsWith('.webp') ||
+            (allowPdf && name.endsWith('.pdf'))) {
           final reader = html.FileReader();
           reader.readAsArrayBuffer(file);
           reader.onLoadEnd.listen((_) {

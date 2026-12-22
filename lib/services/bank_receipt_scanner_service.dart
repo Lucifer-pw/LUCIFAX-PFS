@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show File;
-import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -11,6 +10,119 @@ import 'package:image/image.dart' as img;
 import 'bank_slip_parser.dart';
 
 class BankReceiptScannerService {
+  /// Extract plain raw OCR text from any document image (used for Odoo Delivery / Stock-In docs as well as slips).
+  /// Uses Google MLKit locally on Android/Mobile, and Firestore `ocr_requests` queue (WA Gateway Tesseract) on Web.
+  static Future<String?> scanRawText(Uint8List imageBytes, {bool highRes = false}) async {
+    if (imageBytes.isEmpty) return null;
+
+    if (!kIsWeb) {
+      try {
+        final rawText = await _extractRawTextViaMlKit(imageBytes);
+        if (rawText != null && rawText.trim().isNotEmpty) {
+          return rawText;
+        }
+      } catch (e) {
+        debugPrint('[SCAN RAW TEXT] MLKit error: $e. Falling back to Firestore OCR queue...');
+      }
+    }
+
+    try {
+      final rawText = await _extractRawTextViaFirestoreQueue(imageBytes, highRes: highRes);
+      if (rawText != null && rawText.trim().isNotEmpty) {
+        return rawText;
+      }
+    } catch (e) {
+      debugPrint('[SCAN RAW TEXT] Firestore OCR queue error: $e');
+    }
+
+    return null;
+  }
+
+  static Future<String?> _extractRawTextViaMlKit(Uint8List bytes) async {
+    final tempDir = await getTemporaryDirectory();
+    final tempFile = File('${tempDir.path}/temp_doc_${DateTime.now().millisecondsSinceEpoch}.jpg');
+    await tempFile.writeAsBytes(bytes);
+
+    final inputImage = InputImage.fromFile(tempFile);
+    final textRecognizer = TextRecognizer(script: TextRecognitionScript.latin);
+
+    try {
+      final RecognizedText recognizedText = await textRecognizer.processImage(inputImage);
+      final rawText = recognizedText.text;
+      try {
+        await tempFile.delete();
+      } catch (_) {}
+      return rawText.trim().isEmpty ? null : rawText;
+    } finally {
+      textRecognizer.close();
+    }
+  }
+
+  static Future<String?> _extractRawTextViaFirestoreQueue(Uint8List bytes, {bool highRes = false}) async {
+    final db = FirebaseFirestore.instance;
+    final compressedBytes = highRes ? _compressForDocumentOcr(bytes) : _compressForOcr(bytes);
+    final b64 = base64Encode(compressedBytes);
+
+    final docRef = await db.collection('ocr_requests').add({
+      'imageBase64': b64,
+      'status': 'pending',
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+
+    final completer = Completer<String?>();
+
+    final sub = docRef.snapshots().listen((snap) {
+      if (!snap.exists) return;
+      final data = snap.data();
+      final status = data?['status'] as String?;
+      if (status == 'completed' && data?['result'] != null) {
+        final resMap = Map<String, dynamic>.from(data!['result'] as Map);
+        final rawText = (resMap['rawOcrText'] ?? '').toString();
+        if (!completer.isCompleted) {
+          completer.complete(rawText.trim().isEmpty ? null : rawText);
+        }
+      } else if (status == 'error') {
+        if (!completer.isCompleted) {
+          completer.complete(null);
+        }
+      }
+    });
+
+    try {
+      final result = await completer.future.timeout(Duration(seconds: highRes ? 25 : 12));
+      try {
+        await docRef.delete();
+      } catch (_) {}
+      return result;
+    } catch (_) {
+      try {
+        await docRef.delete();
+      } catch (_) {}
+      return null;
+    } finally {
+      await sub.cancel();
+    }
+  }
+
+  static Uint8List _compressForDocumentOcr(Uint8List raw) {
+    if (raw.length <= 700 * 1024) return raw;
+    try {
+      final decoded = img.decodeImage(raw);
+      if (decoded == null) return raw;
+      img.Image resized = decoded;
+      if (decoded.width > 1800 || decoded.height > 1800) {
+        resized = img.copyResize(
+          decoded,
+          width: decoded.width > decoded.height ? 1800 : null,
+          height: decoded.height >= decoded.width ? 1800 : null,
+        );
+      }
+      return Uint8List.fromList(img.encodeJpg(resized, quality: 88));
+    } catch (_) {
+      return raw;
+    }
+  }
+
   /// Scan bank receipt image bytes and return structured ParsedBankReceipt
   static Future<ParsedBankReceipt?> scanReceipt(Uint8List imageBytes) async {
     if (imageBytes.isEmpty) return null;
