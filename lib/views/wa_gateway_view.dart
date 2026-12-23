@@ -162,6 +162,49 @@ class _WaGatewayViewState extends State<WaGatewayView> {
   Future<void> _processSingleChatToPo(IncomingPoChat chat, {bool isAuto = false}) async {
     if (chat.isTransferSlip || chat.messageType == 'TRANSFER_SLIP' || chat.messageType == 'ERP_REPORT' || chat.dismissReason == 'LAPORAN_MASUK_ERP') return;
     if (_isProcessingBatch && !isAuto) return;
+    if (_looksLikeAppOrTerminalScreenshot(chat.messageText) ||
+        _looksLikeAppOrTerminalScreenshot(chat.caption ?? '')) {
+      debugPrint('[AI PARSER SCREENSHOT GUARD] 📵 Chat ${chat.id} terdeteksi sebagai screenshot aplikasi/terminal. Dilewati.');
+      if (isAuto) {
+        await _firebaseService.updateIncomingPoChatStatus(chat.id, 'dismissed');
+        await FirebaseFirestore.instance.collection('incoming_po_chats').doc(chat.id).update({
+          'dismissReason': 'SCREENSHOT_APLIKASI_NON_PO',
+          'isOrderDetected': false,
+        }).catchError((_) {});
+      }
+      return;
+    }
+
+    if (isAuto) {
+      try {
+        final chatDocRef = FirebaseFirestore.instance.collection('incoming_po_chats').doc(chat.id);
+        final claimed = await FirebaseFirestore.instance.runTransaction<bool>((tx) async {
+          final snap = await tx.get(chatDocRef);
+          if (!snap.exists) return false;
+          final data = snap.data() ?? {};
+          final status = (data['status'] ?? 'pending').toString().toLowerCase();
+          if (status == 'processed' || status == 'dismissed') return false;
+
+          final claimUntil = data['autoClaimUntil'];
+          if (claimUntil is Timestamp && claimUntil.toDate().isAfter(DateTime.now())) {
+            return false;
+          }
+
+          tx.update(chatDocRef, {
+            'autoClaimUntil': Timestamp.fromDate(DateTime.now().add(const Duration(seconds: 60))),
+          });
+          return true;
+        });
+
+        if (!claimed) {
+          debugPrint('[AUTO-PO CLAIM SKIP] ⏭️ Chat ${chat.id} sudah diklaim atau diproses perangkat lain.');
+          return;
+        }
+      } catch (claimErr) {
+        debugPrint('[AUTO-PO CLAIM WARN] $claimErr');
+      }
+    }
+
     if (!isAuto) setState(() => _isProcessingBatch = true);
 
     try {
@@ -436,11 +479,72 @@ class _WaGatewayViewState extends State<WaGatewayView> {
            RegExp(r'\b\d{1,3}(?:[.,]\d{3})+\s*(?:CR|DB)\b').hasMatch(text);
   }
 
+  bool _looksLikeAppOrTerminalScreenshot(String raw) {
+    final t = raw.toLowerCase();
+    if (t.trim().isEmpty) return false;
+    if (RegExp(r'detail\s+invoice\s*#?\d+', caseSensitive: false).hasMatch(t) ||
+        t.contains('preview skim barang datang') ||
+        t.contains('kelola nomor whitelist')) {
+      return true;
+    }
+    const indicators = [
+      'detail invoice',
+      'daftar barang:',
+      'status kirim:',
+      'status bayar:',
+      'grandtotal karton:',
+      'update status kirim',
+      'edit transaksi',
+      'download pdf',
+      'kunci invoice',
+      'siapkan ke odoo',
+      'cetak / print',
+      'harga unit',
+      'total karton',
+      '[autonomous po]',
+      '[buffer wa',
+      '[settings sync]',
+      '[l-w.a.v.i.s',
+      'strict filter blocked',
+      'role check',
+    ];
+    final hits = indicators.where((ind) => t.contains(ind)).length;
+    return hits >= 2;
+  }
+
+  bool _isSenderOfficeForAutoPo(String senderPhone, WaAutoPoSettings settings) {
+    if (settings.whitelistContacts.isEmpty) return true;
+    final cleanSender = senderPhone.replaceAll(RegExp(r'\D'), '');
+    if (cleanSender.isEmpty) return false;
+    for (final c in settings.whitelistContacts) {
+      final phone = (c['phone'] ?? '').replaceAll(RegExp(r'\D'), '');
+      if (phone.isNotEmpty && _phonesMatch(cleanSender, phone)) {
+        final isEnabled = c['enabled'] != 'false';
+        final rawRole = (c['role'] ?? 'OFFICE').toUpperCase();
+        final isOffice = rawRole != 'GENERAL' && rawRole != 'UMUM';
+        return isEnabled && isOffice;
+      }
+    }
+    return false;
+  }
+
   void _checkAndAutoProcess(List<IncomingPoChat> chats, WaAutoPoSettings settings) {
-    // 1. Auto-PO untuk pesanan teks (hanya jika autoPoEnabled aktif)
+    // 1. Auto-PO untuk pesanan teks (hanya jika autoPoEnabled aktif & pengirim berstatus KANTOR/OFFICE)
     if (settings.autoPoEnabled) {
       for (var chat in chats) {
         if (chat.isTransferSlip || chat.messageType == 'TRANSFER_SLIP' || chat.messageType == 'BARANG_DATANG' || _isBankSlipLike(chat)) continue;
+
+        // ROLE GUARD: Hanya kontak KANTOR (OFFICE) yang boleh memicu Auto-PO otomatis.
+        // Kontak UMUM (GENERAL) hanya mendapat salam umum / review manual dan tidak dibuatkan faktur otomatis.
+        if (!_isSenderOfficeForAutoPo(chat.senderPhone, settings)) {
+          continue;
+        }
+
+        // SCREENSHOT GUARD: Tolak screenshot UI aplikasi Lucifax-PFS atau log terminal Termux
+        if (_looksLikeAppOrTerminalScreenshot(chat.messageText) ||
+            _looksLikeAppOrTerminalScreenshot(chat.caption ?? '')) {
+          continue;
+        }
 
         // PENTING: Auto-PO HANYA memproses pesan yang benar-benar terdeteksi sebagai ORDER_PO!
         // Jangan auto-proses CASUAL_CHAT, konfirmasi transfer/bayar, atau obrolan santai!

@@ -1590,5 +1590,33 @@ REVISI
   console.log('  ✓ 27B PASSED: Item lama yang dihilangkan dari daftar revisi lengkap terhapus otomatis (Full Replace)!');
   console.log('✅ Test 27 PASSED!');
 
+  // --- Test 28: Role Guard Auto-PO Khusus KANTOR (Blokir Kontak UMUM/GENERAL) ---
+  console.log('\n--- Test 28: Role Guard Auto-PO Khusus KANTOR (UMUM Diblokir) ---');
+  let parseCalled = false;
+  const mockRoleAdapter = {
+    getChatDocument: async () => ({ status: 'pending' }),
+    cachedCustomers: [],
+    cachedProducts: [],
+    cachedRules: []
+  };
+  const roleGuardPoProc = new AutonomousPoProcessor(mockRoleAdapter);
+  roleGuardPoProc.setRoleChecker((phone) => (phone === '628122589564' ? 'OFFICE' : 'GENERAL'));
+  roleGuardPoProc.parseOrderChat = async () => {
+    parseCalled = true;
+    return null;
+  };
+
+  const blockedRes = await roleGuardPoProc.processAutonomousPo('chat-rogue-1', {
+    senderName: 'Rogue',
+    senderPhone: '6287789733632',
+    senderJid: '33668835856433@lid',
+    messageText: 'MAJU MARKET MANDIRI\nBRS COKLAT 24S 10 K',
+    isQuotedReply: false
+  });
+  assert.strictEqual(blockedRes, null, 'Kontak UMUM (GENERAL) DILARANG diproses menjadi Auto-PO!');
+  assert.strictEqual(parseCalled, false, 'parseOrderChat tidak boleh terpanggil untuk kontak UMUM!');
+  console.log('  ✓ 28A PASSED: Auto-PO otonom memblokir kontak berstatus GENERAL/UMUM sebelum pembuatan faktur!');
+  console.log('✅ Test 28 PASSED!');
+
   console.log('\n🎉 SEMUA PENGUJIAN UNIT WavisInteractiveEngine LULUS 100%! 🚀');
 })();

@@ -2176,12 +2176,17 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
         bool showPrePPN = false;
         bool showPoSoPrice = false;
         final Set<int> individualPrePPN = <int>{};
+        final screenHeight = MediaQuery.of(context).size.height;
+        final double dialogBodyHeight = (screenHeight - (isMobile ? 280.0 : 210.0)).clamp(300.0, 680.0);
         return StatefulBuilder(
           builder: (context, setDetailState) {
             return AlertDialog(
           backgroundColor: const Color(0xFF1E293B),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          contentPadding: EdgeInsets.all(isMobile ? 14 : 22),
+          insetPadding: isMobile
+              ? const EdgeInsets.symmetric(horizontal: 12, vertical: 14)
+              : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
+          contentPadding: EdgeInsets.all(isMobile ? 12 : 20),
           title: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -2291,50 +2296,80 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
           ),
           content: SizedBox(
             width: isMobile ? double.maxFinite : 920,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                // Information Header Box
+            height: dialogBodyHeight,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Information Header Box (Statis - tidak ikut ter-scroll)
                 Container(
-                  padding: const EdgeInsets.all(14),
+                  width: double.infinity,
+                  padding: EdgeInsets.all(isMobile ? 10 : 14),
                   decoration: BoxDecoration(
                     color: const Color(0xFF0F172A),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: const Color(0xFF334155)),
                   ),
                   child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       if (isMobile) ...[
-                        _buildDetailRow('Pelanggan:', customerInfo['fullDisplay']!),
+                        _buildDetailRow('Pelanggan:', customerInfo['fullDisplay']!, labelWidth: 78),
+                        const SizedBox(height: 4),
+                        _buildDetailRow('Kota/Provinsi:', '${tr.city}, ${tr.province}', labelWidth: 78),
                         const SizedBox(height: 6),
-                        _buildDetailRow('Kota/Provinsi:', '${tr.city}, ${tr.province}'),
+                        Wrap(
+                          spacing: 14,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            _buildDetailRow('Status Kirim:', tr.status, isBadge: true, compactInline: true),
+                            _buildDetailRow('Status Bayar:', statusBayarDisplay, isBadge: true, compactInline: true),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        const Divider(color: Color(0xFF1E293B), height: 1),
                         const SizedBox(height: 6),
                         Row(
                           children: [
-                            Expanded(child: _buildDetailRow('Status Kirim:', tr.status, isBadge: true)),
-                            Expanded(child: _buildDetailRow('Status Bayar:', statusBayarDisplay, isBadge: true)),
+                            Expanded(
+                              child: _buildDetailRow(
+                                'Tgl Inv:',
+                                DateFormat('dd-MM-yy').format(tr.date),
+                                labelWidth: 48,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _buildDetailRow(
+                                'Tgl Kirim:',
+                                ((tr.status == 'DIKIRIM' || tr.status == 'PARSIAL') && tr.deliveryDate != null)
+                                    ? DateFormat('dd-MM-yy').format(tr.deliveryDate!)
+                                    : '-',
+                                labelWidth: 58,
+                              ),
+                            ),
                           ],
                         ),
-                        const SizedBox(height: 10),
-                        const Divider(color: Color(0xFF1E293B)),
-                        const SizedBox(height: 6),
-                        _buildDetailRow('Tgl Invoice:', DateFormat('dd-MM-yyyy').format(tr.date)),
-                        const SizedBox(height: 6),
-                        _buildDetailRow(
-                          'Tgl Kirim:',
-                          ((tr.status == 'DIKIRIM' || tr.status == 'PARSIAL') && tr.deliveryDate != null)
-                              ? DateFormat('dd-MM-yyyy').format(tr.deliveryDate!)
-                              : '-',
-                        ),
-                        if (tr.statusTransfer == 'PAID' && tr.transferDate != null) ...[
-                          const SizedBox(height: 6),
-                          _buildDetailRow('Tgl PAID:', DateFormat('dd-MM-yyyy').format(tr.transferDate!)),
-                        ],
-                        if (tr.erpSyncDate != null) ...[
-                          const SizedBox(height: 6),
-                          _buildDetailRow('Tgl ERP:', DateFormat('dd-MM-yyyy').format(tr.erpSyncDate!)),
+                        if ((tr.statusTransfer == 'PAID' && tr.transferDate != null) || tr.erpSyncDate != null) ...[
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 12,
+                            runSpacing: 4,
+                            children: [
+                              if (tr.statusTransfer == 'PAID' && tr.transferDate != null)
+                                _buildDetailRow(
+                                  'Tgl PAID:',
+                                  DateFormat('dd-MM-yy').format(tr.transferDate!),
+                                  compactInline: true,
+                                ),
+                              if (tr.erpSyncDate != null)
+                                _buildDetailRow(
+                                  'Tgl ERP:',
+                                  DateFormat('dd-MM-yy').format(tr.erpSyncDate!),
+                                  compactInline: true,
+                                ),
+                            ],
+                          ),
                         ],
                       ] else ...[
                         Row(
@@ -2418,9 +2453,9 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                   ),
                 ),
 
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 
-                // Section Label with Item Counter Badge
+                // Section Label with Item Counter Badge (Statis)
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
@@ -2438,12 +2473,12 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
 
-                // Table Container with Internal Scroll (ONLY THIS TABLE SCROLLS!)
-                Container(
-                  width: double.infinity,
-                  constraints: BoxConstraints(maxHeight: isMobile ? 320 : 320),
+                // Table Container with Internal Scroll (HANYA DAFTAR PRODUK INI YANG BISA DI-SCROLL!)
+                Expanded(
+                  child: Container(
+                    width: double.infinity,
                     clipBehavior: Clip.antiAlias,
                     decoration: BoxDecoration(
                       color: const Color(0xFF0F172A),
@@ -2657,48 +2692,51 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                       ),
                     ),
                   ),
+                ),
 
                 // Delivery Batches History Section (Kloter 1, 2, dst.)
                 if (tr.deliveryBatches.isNotEmpty) ...[
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 8),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       const Row(
                         children: [
-                          Icon(Icons.local_shipping_rounded, color: Colors.amberAccent, size: 16),
+                          Icon(Icons.local_shipping_rounded, color: Colors.amberAccent, size: 15),
                           SizedBox(width: 6),
                           Text(
                             'Riwayat Kloter Pengiriman:',
-                            style: TextStyle(color: Colors.amberAccent, fontWeight: FontWeight.bold, fontSize: 13),
+                            style: TextStyle(color: Colors.amberAccent, fontWeight: FontWeight.bold, fontSize: 12),
                           ),
                         ],
                       ),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                         decoration: BoxDecoration(
                           color: Colors.amberAccent.withOpacity(0.15),
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
                           '${tr.deliveryBatches.length} Kloter',
-                          style: const TextStyle(color: Colors.amberAccent, fontSize: 11, fontWeight: FontWeight.bold),
+                          style: const TextStyle(color: Colors.amberAccent, fontSize: 10.5, fontWeight: FontWeight.bold),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 4),
                   Container(
                     width: double.infinity,
-                    padding: const EdgeInsets.all(10),
+                    constraints: BoxConstraints(maxHeight: isMobile ? 74 : 92),
+                    padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
                       color: const Color(0xFF0F172A),
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: Colors.amberAccent.withOpacity(0.3)),
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: tr.deliveryBatches.map((batch) {
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: tr.deliveryBatches.map((batch) {
                         double batchKtn = 0.0;
                         final itemLabels = batch.items.map((bi) {
                           final p = prodMap[bi.productName.toLowerCase().trim()] ??
@@ -2739,6 +2777,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                           ),
                         );
                       }).toList(),
+                      ),
                     ),
                   ),
                 ],
@@ -2777,10 +2816,10 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 4),
                   Container(
                     width: double.infinity,
-                    constraints: BoxConstraints(maxHeight: isMobile ? 180 : 220),
+                    constraints: BoxConstraints(maxHeight: isMobile ? 100 : 120),
                     clipBehavior: Clip.antiAlias,
                     decoration: BoxDecoration(
                       color: const Color(0xFF0F172A),
@@ -2928,13 +2967,13 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                   ),
                 ],
 
-                const SizedBox(height: 12),
+                SizedBox(height: isMobile ? 8 : 10),
 
-                // 1. Dedicated Note / Catatan Card (Full Width)
+                // 1. Dedicated Note / Catatan Card (Statis, dibatasi tinggi agar tidak menindih tabel)
                 if (tr.note.isNotEmpty) ...[
                   Container(
                     width: double.infinity,
-                    padding: const EdgeInsets.all(12),
+                    padding: EdgeInsets.all(isMobile ? 8 : 10),
                     decoration: BoxDecoration(
                       color: const Color(0xFF0F172A),
                       borderRadius: BorderRadius.circular(10),
@@ -2952,30 +2991,35 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                 color: const Color(0xFF0284C7).withOpacity(0.2),
                                 borderRadius: BorderRadius.circular(6),
                               ),
-                              child: const Icon(Icons.sticky_note_2_outlined, color: Color(0xFF38BDF8), size: 15),
+                              child: const Icon(Icons.sticky_note_2_outlined, color: Color(0xFF38BDF8), size: 14),
                             ),
-                            const SizedBox(width: 8),
+                            const SizedBox(width: 6),
                             const Text(
                               'Catatan / Keterangan:',
-                              style: TextStyle(color: Color(0xFF38BDF8), fontWeight: FontWeight.bold, fontSize: 12),
+                              style: TextStyle(color: Color(0xFF38BDF8), fontWeight: FontWeight.bold, fontSize: 11.5),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 6),
-                        SelectableText(
-                          tr.note,
-                          style: const TextStyle(color: Color(0xFFF1F5F9), fontSize: 12, height: 1.35),
+                        const SizedBox(height: 4),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(maxHeight: isMobile ? 46 : 64),
+                          child: SingleChildScrollView(
+                            child: SelectableText(
+                              tr.note,
+                              style: const TextStyle(color: Color(0xFFF1F5F9), fontSize: 11.5, height: 1.3),
+                            ),
+                          ),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  SizedBox(height: isMobile ? 6 : 8),
                 ],
 
-                // 2. Dedicated Grand Total Card (Full Width)
+                // 2. Dedicated Grand Total Card (Statis - tidak ikut ter-scroll)
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  padding: EdgeInsets.symmetric(horizontal: isMobile ? 10 : 14, vertical: isMobile ? 8 : 10),
                   decoration: BoxDecoration(
                     color: const Color(0xFF0F172A),
                     borderRadius: BorderRadius.circular(10),
@@ -3043,7 +3087,6 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
               ],
             ),
           ),
-        ),
         actions: [
           if (isMobile) ...[
             Column(
@@ -11224,7 +11267,13 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
   }
 
   // Visual helper builders
-  Widget _buildDetailRow(String label, String value, {bool isBadge = false}) {
+  Widget _buildDetailRow(
+    String label,
+    String value, {
+    bool isBadge = false,
+    double labelWidth = 85,
+    bool compactInline = false,
+  }) {
     Color badgeColor = Colors.white;
     if (value == 'PAID' || value == 'DIKIRIM') {
       badgeColor = Colors.greenAccent;
@@ -11238,30 +11287,41 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
       badgeColor = Colors.redAccent;
     }
 
+    final Widget valueWidget = isBadge
+        ? UnconstrainedBox(
+            alignment: Alignment.centerLeft,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(
+                color: badgeColor.withOpacity(0.15),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: badgeColor, width: 0.5),
+              ),
+              child: Text(
+                value,
+                style: TextStyle(color: badgeColor, fontSize: 9, fontWeight: FontWeight.bold),
+              ),
+            ),
+          )
+        : Text(value, style: const TextStyle(color: Colors.white, fontSize: 12));
+
+    if (compactInline) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(label, style: const TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.bold)),
+          const SizedBox(width: 6),
+          valueWidget,
+        ],
+      );
+    }
+
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SizedBox(width: 85, child: Text(label, style: const TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.bold))),
+        SizedBox(width: labelWidth, child: Text(label, style: const TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.bold))),
         const SizedBox(width: 4),
-        Expanded(
-          child: isBadge
-              ? UnconstrainedBox(
-                  alignment: Alignment.centerLeft,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: badgeColor.withOpacity(0.15),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: badgeColor, width: 0.5),
-                    ),
-                    child: Text(
-                      value,
-                      style: TextStyle(color: badgeColor, fontSize: 9, fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                )
-              : Text(value, style: const TextStyle(color: Colors.white, fontSize: 12)),
-        ),
+        Expanded(child: valueWidget),
       ],
     );
   }

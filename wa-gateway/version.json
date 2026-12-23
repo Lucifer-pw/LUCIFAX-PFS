@@ -1,8 +1,8 @@
 {
-  "gateway": "3.3.409",
+  "gateway": "3.3.410",
   "files": {
-    "server.js": "3.3.408",
-    "autonomous-po-processor.js": "3.3.405",
+    "server.js": "3.3.410",
+    "autonomous-po-processor.js": "3.3.410",
     "wavis-interactive-engine.js": "3.3.409",
     "wavis-pdf-generator.js": "3.3.362",
     "firebase-adapter.js": "3.3.408",
@@ -10,10 +10,10 @@
     "ocr-engine.js": "3.3.270",
     "bank-slip-parser.js": "3.3.397",
     "onnx-visual-matcher.js": "3.3.398",
-    "test-wavis-engine.js": "3.3.409",
+    "test-wavis-engine.js": "3.3.410",
     "update.sh": "3.3.398",
     "update.bat": "3.3.398"
   },
-  "updatedAt": "2026-12-22",
-  "changelog": "v3.3.409: Pintarkan parser revisi PO W.A.V.I.S (dukung bullet •, satuan 'k', '...1 k', normalisasi Fiva/250gr/bratwust/beres sapi, mode Revisi Daftar Lengkap Full Replace, & sortir faktur PENDING terbaru)."
+  "updatedAt": "2026-12-23",
+  "changelog": "v3.3.410: Kunci Auto-PO & balasan nota faktur khusus kontak KANTOR (blokir kontak UMUM meski PO:ON/I:ON) + anti-screenshot UI aplikasi (Detail Invoice)."
 }

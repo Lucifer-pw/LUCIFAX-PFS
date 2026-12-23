@@ -73,6 +73,7 @@ class AutonomousPoProcessor {
     this.CACHE_TTL_MS = 10 * 60 * 1000; // 10 menit cache
     this.wavisEngine = null;
     this.isInteractiveChecker = null;
+    this.roleChecker = null;
   }
 
   setWavisEngine(engine) {
@@ -81,6 +82,10 @@ class AutonomousPoProcessor {
 
   setIsInteractiveChecker(fn) {
     this.isInteractiveChecker = fn;
+  }
+
+  setRoleChecker(fn) {
+    this.roleChecker = fn;
   }
 
   cleanPhone(p) {
@@ -1119,6 +1124,15 @@ class AutonomousPoProcessor {
         return null;
       }
 
+      // 1b. ROLE GUARD: Hanya kontak KANTOR (OFFICE) yang boleh diproses menjadi Auto-PO otomatis
+      if (this.roleChecker) {
+        const senderRole = this.roleChecker(chatPayload.senderPhone, chatPayload.senderJid || chatPayload.remoteJid);
+        if (senderRole !== 'OFFICE') {
+          console.log(`[AUTONOMOUS PO BLOCKED] 🛡️ Pengirim ${chatPayload.senderName} (+${chatPayload.senderPhone}) berstatus [${senderRole}] (Umum). Auto-PO dibatalkan.`);
+          return null;
+        }
+      }
+
       console.log(`[AUTONOMOUS PO] 🤖 Memulai analisis otonom pesanan dari ${chatPayload.senderName} (+${chatPayload.senderPhone})...`);
       const parsed = await this.parseOrderChat(
         chatPayload.messageText,
@@ -1239,13 +1253,14 @@ class AutonomousPoProcessor {
         });
       }
 
-      // BALASAN INTERAKTIF L-W.A.V.I.S (TAHAP 3)
+      // BALASAN INTERAKTIF L-W.A.V.I.S (TAHAP 3) - HANYA untuk kontak KANTOR (OFFICE) dengan Interactive ON
       if (this.wavisEngine && chatPayload) {
         const remoteJid = chatPayload.senderJid || chatPayload.remoteJid;
         const phone = chatPayload.senderPhone || '';
         const isInteractive = this.isInteractiveChecker ? this.isInteractiveChecker(phone, remoteJid) : true;
+        const isOffice = this.roleChecker ? (this.roleChecker(phone, remoteJid) === 'OFFICE') : true;
         
-        if (isInteractive && remoteJid) {
+        if (isInteractive && isOffice && remoteJid) {
           try {
             console.log(`[L-W.A.V.I.S AUTO-REPLY] 🤖 Menyusun konfirmasi faktur #${invoiceNo} untuk ${parsed.customer.customerName}...`);
             const replyText = this.wavisEngine.formatPoConfirmation({

@@ -33,7 +33,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.371'; // v3.3.348 - Selaraskan Target Stok Awal ERP produk induk tanpa varian & status rekonsiliasi KLOP terhadap stok fisik real gudang
+const GATEWAY_VERSION = '3.3.410'; // v3.3.410 - Role guard KANTOR-only untuk Auto-PO & konfirmasi faktur + anti-screenshot UI aplikasi Lucifax-PFS
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
@@ -460,6 +460,8 @@ function isInteractiveAllowed(senderPhone, rawJidDigits) {
   return false;
 }
 autoPoProcessor.setIsInteractiveChecker((phone, jid) => isInteractiveAllowed(phone, jid));
+autoPoProcessor.setRoleChecker((phone, jid) => getContactRole(phone, jid));
+const generalGreetingCooldown = new Map();
 
 async function sendTransferPaymentConfirmationIfOffice({
   invoiceNo,
@@ -575,9 +577,18 @@ function _looksLikeNonPoReportOrCalc(t) {
   return false;
 }
 
-// Helper: Deteksi apakah teks OCR adalah screenshot terminal / log / kode program
-// Mencegah foto screenshot terminal (yang mengandung kata produk di dalam log) diproses sebagai pesanan
+// Helper: Deteksi apakah teks OCR adalah screenshot terminal / log / kode program / UI Aplikasi Lucifax-PFS
+// Mencegah foto screenshot terminal atau Detail Invoice aplikasi diproses sebagai pesanan baru
 function _looksLikeScreenshot(t) {
+  const str = String(t || '').toLowerCase();
+  if (!str) return false;
+
+  // Judul layar eksklusif UI Lucifax-PFS yang tidak pernah muncul pada chat order asli
+  if (/(?:detail\s+invoice\s*#?\d+|preview\s+skim\s+barang\s+datang|kelola\s+nomor\s+whitelist)/i.test(str)) {
+    console.log('[SCREENSHOT FILTER] 📱 Teks terdeteksi sebagai screenshot UI aplikasi Lucifax-PFS. Diabaikan sebagai bukan pesanan.');
+    return true;
+  }
+
   const indicators = [
     '[autonomous po]', '[buffer wa', '[chat masuk]', '[firebase]',
     '[update check]', '[settings sync]', '[cache init]', '[baileys]',
@@ -593,10 +604,16 @@ function _looksLikeScreenshot(t) {
     'autonomous po success', 'menunggu 120 detik',
     'strict filter blocked', 'role check', 'kartu_piutang_',
     'onnx', 'notif fcm', 'bank-slip-parser', 'onnx-visual-matcher',
+    // Indikator UI Aplikasi Lucifax-PFS (Web & Android/iOS)
+    'detail invoice', 'status kirim', 'status bayar', 'daftar barang',
+    'grandtotal karton', 'update status kirim', 'update kirim',
+    'edit transaksi', 'kunci invoice', 'siapkan ke odoo',
+    'cetak / print', 'download pdf', 'harga unit', 'total karton',
+    'tgl invoice', 'tgl kirim', 'tgl paid', 'tgl erp',
   ];
-  const matchCount = indicators.filter(ind => t.includes(ind)).length;
+  const matchCount = indicators.filter(ind => str.includes(ind)).length;
   if (matchCount >= 2) {
-    console.log(`[SCREENSHOT FILTER] 🖼️ Teks terdeteksi sebagai screenshot terminal/log (${matchCount} indikator). Diabaikan sebagai bukan pesanan.`);
+    console.log(`[SCREENSHOT FILTER] 🖼️ Teks terdeteksi sebagai screenshot terminal/aplikasi (${matchCount} indikator). Diabaikan sebagai bukan pesanan.`);
     return true;
   }
   return false;
@@ -683,6 +700,9 @@ async function flushMessageBuffer(bufferKey) {
   const isGroupChat = (buf.senderJid && buf.senderJid.endsWith('@g.us')) || (chatPayload.senderJid && chatPayload.senderJid.endsWith('@g.us'));
   const isInteractive = !isGroupChat && isInteractiveAllowed(buf.senderPhone, buf.senderJid);
 
+  const senderRoleAtFlush = getContactRole(buf.senderPhone, buf.senderJid);
+  const isOfficeAtFlush = (senderRoleAtFlush === 'OFFICE');
+
   let interactiveIntent = 'UNKNOWN';
   const hasPhotoInBuf = !!buf.hasImage;
   const interactiveQueryText = hasPhotoInBuf
@@ -694,9 +714,9 @@ async function flushMessageBuffer(bufferKey) {
     console.log(`[L-W.A.V.I.S CLASSIFY] 🧠 Intent dari ${buf.senderName}: ${interactiveIntent}`);
 
     // Jika pesan terklasifikasi sebagai interaksi L-W.A.V.I.S, cegah agar TIDAK dianggap sebagai ORDER_PO!
-    // KECUALI jika intent adalah GREETING_MENU / SMART_FALLBACK dan pesan aslinya mengandung order (ORDER_PO)
+    // KECUALI untuk kontak KANTOR saat intent adalah GREETING_MENU / SMART_FALLBACK dan pesan aslinya mengandung order (ORDER_PO)
     if (interactiveIntent !== 'UNKNOWN') {
-      if (['GREETING_MENU', 'SMART_FALLBACK'].includes(interactiveIntent) && (buf.isOrderDetected || chatPayload.isOrderDetected)) {
+      if (isOfficeAtFlush && ['GREETING_MENU', 'SMART_FALLBACK'].includes(interactiveIntent) && (buf.isOrderDetected || chatPayload.isOrderDetected)) {
         console.log(`[L-W.A.V.I.S GUARD] 🛡️ Pesan dari ${buf.senderName} mengandung pesanan (ORDER_PO), abaikan intent ${interactiveIntent} agar pesanan tidak dibajak!`);
         interactiveIntent = 'UNKNOWN';
       } else {
@@ -706,11 +726,14 @@ async function flushMessageBuffer(bufferKey) {
     }
   }
 
-  // Autonomous Auto-PO execution (khusus Termux saat laptop kasir mati / background)
+  // Untuk kontak UMUM (non-KANTOR): JANGAN pernah menjalankan Auto-PO otonom!
+  if (!isOfficeAtFlush && chatPayload.messageType === 'ORDER_PO') {
+    console.log(`[ROLE GUARD] 🛡️ Pesan ORDER_PO dari ${buf.senderName} (+${buf.senderPhone || buf.senderJid}) ditahan karena peran [GENERAL/UMUM] (Auto-PO khusus KANTOR).`);
+  }
+
+  // Autonomous Auto-PO execution (khusus Termux saat laptop kasir mati / background & HANYA kontak KANTOR/OFFICE)
   // DELAY 2 MENIT: Beri kesempatan Flutter (web/mobile) untuk proses duluan.
-  // Jika Flutter sudah handle (status = processed), Termux SKIP.
-  // Jika setelah 2 menit masih pending, Termux buat PO sendiri (dengan customer history pricing).
-  if (autoPoEnabled && chatPayload.messageType === 'ORDER_PO' && !chatPayload.isQuotedReply) {
+  if (autoPoEnabled && isOfficeAtFlush && chatPayload.messageType === 'ORDER_PO' && !chatPayload.isQuotedReply) {
     const DELAY_MS = 2 * 60 * 1000; // 2 menit
     console.log(`[AUTONOMOUS PO] ⏱️ Menunggu ${DELAY_MS / 1000} detik sebelum proses PO otonom (memberi prioritas Flutter)...`);
     setTimeout(async () => {
@@ -719,8 +742,8 @@ async function flushMessageBuffer(bufferKey) {
         const chatDoc = await firebaseAdapter.getChatDocument(savedId);
         if (chatDoc && chatDoc.status === 'processed') {
           console.log(`[AUTONOMOUS PO] ⏭️ Chat ${savedId} sudah diproses oleh Flutter (Invoice #${chatDoc.createdInvoiceNo || '?'}).`);
-          // Cek apakah konfirmasi L-W.A.V.I.S perlu dikirim (jika belum pernah dikirim)
-          if (!chatDoc.isReplySent && isInteractiveAllowed(chatPayload.senderPhone, chatPayload.senderJid)) {
+          // Cek apakah konfirmasi L-W.A.V.I.S perlu dikirim (HANYA jika KANTOR & I: ON & belum terkirim)
+          if (!chatDoc.isReplySent && isInteractiveAllowed(chatPayload.senderPhone, chatPayload.senderJid) && getContactRole(chatPayload.senderPhone, chatPayload.senderJid) === 'OFFICE') {
             try {
               const uniqueInvoices = Array.from(new Set(String(chatDoc.createdInvoiceNo || '').match(/\d+/g) || []));
               if (uniqueInvoices.length > 0) {
@@ -764,7 +787,37 @@ async function flushMessageBuffer(bufferKey) {
   }
 
   // EKSEKUSI JAWABAN INTERAKTIF L-W.A.V.I.S
-  if (isInteractive && !isTransfer && interactiveIntent !== 'UNKNOWN') {
+  if (isInteractive && !isTransfer) {
+    const contactRole = senderRoleAtFlush;
+    const isOffice = isOfficeAtFlush;
+
+    // Jika kontak UMUM (GENERAL) dengan I: ON mengirim pesan bukan-query spesifik (misal chat order / foto / obrolan baru),
+    // JANGAN proses PO maupun bocorkan menu — cukup balas sapaan umum sekali (anti-spam cooldown 2 menit).
+    if (!isOffice && interactiveIntent === 'UNKNOWN') {
+      const msgAgeMs = Date.now() - (buf.receivedAt ? buf.receivedAt.getTime() : Date.now());
+      const lastGreetAt = generalGreetingCooldown.get(buf.senderJid) || 0;
+      if (msgAgeMs <= 45000 && (Date.now() - lastGreetAt > 120000)) {
+        generalGreetingCooldown.set(buf.senderJid, Date.now());
+        console.log(`[ROLE CHECK] 👤 ${buf.senderName} (+${buf.senderPhone || buf.senderJid}) [GENERAL] → Kirim sapaan umum saja (Non-PO / Non-Internal).`);
+        setTimeout(async () => {
+          try {
+            const res = `🤖 *[L-W.A.V.I.S]*\n_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+              `Halo ${buf.senderName}! 👋\n\n` +
+              `Admin / Developer saat ini sedang tidak standby di tempat.\n` +
+              `Namun jangan khawatir! Selagi menunggu beliau online, pesan Anda sudah kami terima dan beliau akan membalas segera setelah aktif kembali ya! 😊`;
+            await wavisEngine.sendReply(buf.senderJid, res, null, buf.senderPhone);
+          } catch (err) {
+            console.warn('[L-W.A.V.I.S GENERAL GREETING ERROR]', err.message);
+          }
+        }, 1500);
+      }
+      return;
+    }
+
+    if (interactiveIntent === 'UNKNOWN') {
+      return;
+    }
+
     // Anti-replay: Jangan membalas sapaan / fallback otomatis untuk pesan lama (> 45 detik lalu)
     if (['GREETING_MENU', 'SMART_FALLBACK'].includes(interactiveIntent)) {
       const msgAgeMs = Date.now() - (buf.receivedAt ? buf.receivedAt.getTime() : Date.now());
@@ -774,8 +827,6 @@ async function flushMessageBuffer(bufferKey) {
       }
     }
 
-    const contactRole = getContactRole(buf.senderPhone, buf.senderJid);
-    const isOffice = (contactRole === 'OFFICE');
     console.log(`[ROLE CHECK] 👤 ${buf.senderName} (+${buf.senderPhone || buf.senderJid}) terdeteksi sebagai: [${contactRole}] [Intent: ${interactiveIntent}]`);
 
     // 1. FILTER PRIVASI & KEAMANAN: JIKA KONTAK BERPERAN UMUM / ORANG LUAR (NON-KANTOR)
@@ -1121,6 +1172,12 @@ async function handleProcessedChatConfirmation(chatData) {
   if (!senderJid) return;
 
   if (!isInteractiveAllowed(senderPhone, senderJid)) {
+    return;
+  }
+
+  const contactRole = getContactRole(senderPhone, senderJid);
+  if (contactRole !== 'OFFICE') {
+    console.log(`[L-W.A.V.I.S AUTO-CONFIRM SKIP] 🛡️ Pengirim ${chatData.senderName || senderPhone} berstatus [${contactRole}] (Umum). Rincian faktur tidak dikirim.`);
     return;
   }
 
@@ -2565,9 +2622,9 @@ async function startBaileys() {
           }
         }
 
-        // Autonomous Auto-PO execution untuk pesan forwarded pesanan (khusus Termux saat laptop kasir mati)
-        // DELAY 2 MENIT: Sama seperti pesan biasa, beri prioritas Flutter dulu.
-        if (autoPoEnabled && bypassPayload.messageType === 'ORDER_PO' && !bypassPayload.isQuotedReply) {
+        // Autonomous Auto-PO execution untuk pesan forwarded pesanan (khusus Termux saat laptop kasir mati & HANYA kontak KANTOR/OFFICE)
+        const forwardedRole = getContactRole(senderPhone, remoteJid);
+        if (autoPoEnabled && forwardedRole === 'OFFICE' && bypassPayload.messageType === 'ORDER_PO' && !bypassPayload.isQuotedReply) {
           const DELAY_MS = 2 * 60 * 1000;
           console.log(`[AUTONOMOUS PO] ⏱️ Forwarded order: Menunggu ${DELAY_MS / 1000}s sebelum proses PO otonom...`);
           setTimeout(async () => {
@@ -2583,6 +2640,23 @@ async function startBaileys() {
               console.warn('[AUTONOMOUS PO BG ERROR]', err.message);
             }
           }, DELAY_MS);
+        } else if (forwardedRole !== 'OFFICE') {
+          console.log(`[ROLE GUARD] 🛡️ Pesan forwarded dari ${senderName} (+${senderPhone}) berstatus [${forwardedRole}]. Auto-PO diblokir.`);
+          if (!isQuotedReply && isInteractiveAllowed(senderPhone, remoteJid) && !bankResult?.isBankSlip && !_looksLikeScreenshot(cleanText.toLowerCase())) {
+            const lastGreetAt = generalGreetingCooldown.get(remoteJid) || 0;
+            if (Date.now() - lastGreetAt > 120000) {
+              generalGreetingCooldown.set(remoteJid, Date.now());
+              setTimeout(async () => {
+                try {
+                  const res = `🤖 *[L-W.A.V.I.S]*\n_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+                    `Halo ${senderName}! 👋\n\n` +
+                    `Admin / Developer saat ini sedang tidak standby di tempat.\n` +
+                    `Namun jangan khawatir! Selagi menunggu beliau online, pesan Anda sudah kami terima dan beliau akan membalas segera setelah aktif kembali ya! 😊`;
+                  await wavisEngine.sendReply(remoteJid, res, null, senderPhone);
+                } catch (_) {}
+              }, 1500);
+            }
+          }
         }
         return; // Selesai! Langsung keluar agar tidak masuk buffer
       }
