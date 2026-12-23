@@ -3114,8 +3114,11 @@ class WavisInteractiveEngine {
   /**
    * Menyusun Pesan Konfirmasi Bukti Transfer + Info Sisa Piutang Customer
    */
-  async buildPaymentConfirmationMessage({ invoiceNo, amount = 0, bank = 'TRANSFER', isPartial = false, remaining = 0, senderName = 'Kak' } = {}) {
-    const invClean = String(invoiceNo || '').replace(/\D/g, '').trim();
+  async buildPaymentConfirmationMessage({ invoiceNo, invoiceNos = null, amount = 0, bank = 'TRANSFER', isPartial = false, remaining = 0, senderName = 'Kak' } = {}) {
+    const cleanInvList = Array.isArray(invoiceNos) && invoiceNos.length > 0
+      ? invoiceNos.map(n => String(n || '').replace(/\D/g, '').trim()).filter(Boolean)
+      : (String(invoiceNo || '').split(/[,\s]+/).map(n => n.replace(/\D/g, '').trim()).filter(Boolean));
+    const invClean = cleanInvList[0] || '';
     if (!invClean) return null;
 
     const db = this.firebaseAdapter?.db || this.firebaseAdapter?.clientDb;
@@ -3225,9 +3228,11 @@ class WavisInteractiveEngine {
       }
     };
 
+    const isMultiInvoice = cleanInvList.length > 1;
+    const invLabel = cleanInvList.map(n => `#${n}`).join(', ');
     const statusStr = isPartial
-      ? `⏳ CICILAN (Sisa Faktur #${invClean}: ${fmtRp(remaining)})`
-      : `✅ LUNAS PENUH`;
+      ? `⏳ CICILAN (Sisa Faktur #${cleanInvList[cleanInvList.length - 1]}: ${fmtRp(remaining)})`
+      : (isMultiInvoice ? `✅ ${cleanInvList.length} FAKTUR LUNAS PENUH` : `✅ LUNAS PENUH`);
 
     let text = `🤖 *[KONFIRMASI BUKTI TRANSFER: L-W.A.V.I.S]*\n`;
     text += `_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n`;
@@ -3235,7 +3240,7 @@ class WavisInteractiveEngine {
     text += `Halo ${senderName}! Bukti transfer telah diverifikasi & diterapkan:\n\n`;
     text += `🏦 *Bank:* ${bank || 'TRANSFER'}\n`;
     text += `💰 *Nominal:* ${fmtRp(amount)}\n`;
-    text += `📄 *Faktur:* #${invClean} — ${custDisplay}\n`;
+    text += `📄 *Faktur:* ${invLabel} — ${custDisplay}\n`;
     text += `📌 *Status Faktur:* ${statusStr}\n\n`;
     text += `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
 

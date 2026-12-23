@@ -1618,5 +1618,89 @@ REVISI
   console.log('  ✓ 28A PASSED: Auto-PO otonom memblokir kontak berstatus GENERAL/UMUM sebelum pembuatan faktur!');
   console.log('✅ Test 28 PASSED!');
 
+  // --- Test 29: Multi-Invoice Subset-Sum Opsi 1 & Konfirmasi WA Gabungan ---
+  console.log('\n--- Test 29: Multi-Invoice Subset-Sum (Opsi 1 Smart Hybrid) & Konfirmasi Gabungan ---');
+  const fbAdapterSingleton = require('./firebase-adapter');
+  const FirebaseAdapterClass = fbAdapterSingleton.constructor;
+  const mockTransactionsData = [
+    { id: '664', data: () => ({ invoiceNo: '664', customerId: 'cust-aw', customerName: 'AW FROZEN FOOD', aliasName: 'AW FF', grandTotal: 16865078, paidAmount: 0, statusTransfer: 'UNPAID', date: new Date('2026-09-20') }) },
+    { id: '665', data: () => ({ invoiceNo: '665', customerId: 'cust-aw', customerName: 'AW FROZEN FOOD', aliasName: 'AW FF', grandTotal: 14182350, paidAmount: 0, statusTransfer: 'UNPAID', date: new Date('2026-09-21') }) },
+    { id: '663', data: () => ({ invoiceNo: '663', customerId: 'cust-ms', customerName: 'MISTER SOSIS (BLORA)', aliasName: 'MISTER SOSIS', grandTotal: 19544756, paidAmount: 0, statusTransfer: 'UNPAID', date: new Date('2026-09-22') }) },
+    { id: '679', data: () => ({ invoiceNo: '679', customerId: 'cust-ms', customerName: 'MISTER SOSIS (BLORA)', aliasName: 'MISTER SOSIS', grandTotal: 18150000, paidAmount: 0, statusTransfer: 'UNPAID', date: new Date('2026-10-15') }) },
+    { id: '700', data: () => ({ invoiceNo: '700', customerId: 'cust-ms', customerName: 'MISTER SOSIS (BLORA)', aliasName: 'MISTER SOSIS', grandTotal: 17846850, paidAmount: 0, statusTransfer: 'UNPAID', date: new Date('2026-11-26') }) },
+  ];
+  const mockDb = {
+    collection: (name) => {
+      if (name === 'transactions') {
+        return {
+          get: async () => ({ docs: mockTransactionsData }),
+          doc: (docId) => ({
+            get: async () => {
+              const found = mockTransactionsData.find(d => d.id === docId);
+              return found ? { exists: true, data: found.data } : { exists: false };
+            }
+          }),
+          where: (field, op, val) => ({
+            get: async () => ({
+              docs: mockTransactionsData.filter(d => d.data()[field] === val)
+            })
+          })
+        };
+      }
+      return {
+        get: async () => ({ docs: [], forEach: () => {} }),
+        where: () => ({ get: async () => ({ docs: [], forEach: () => {}, empty: true }), limit: () => ({ get: async () => ({ docs: [], empty: true }) }) })
+      };
+    }
+  };
+  const mockFbAdapter = new FirebaseAdapterClass();
+  mockFbAdapter.mode = 'admin';
+  mockFbAdapter.isAuthenticated = true;
+  mockFbAdapter.db = mockDb;
+  mockFbAdapter.customerProfiles = new Map();
+
+  // 29A: Struk KlikBCA polos Rp 31.047.428 + konteks chat Admin ("update AW ... 664 dan 665") -> Auto-Match Eligible (#664 + #665)
+  const awMatch = await mockFbAdapter.findMatchingReceivable(
+    'Pak Joko',
+    31047428,
+    'KlikBCA Tanggal 17/12/2026 Jumlah Rp. 31.047.428,00 Berita - Jenis Transfer TRANSFER SEKARANG',
+    null,
+    '95011202612172256455946',
+    { outgoingContextHint: 'assalammualikum pak joko untuk update AW apakah sudah ada transfernya yang 664 dan 665?', rawDate: '17/12/2026' }
+  );
+  assert(awMatch && awMatch.isMultiMatch === true, 'Harus terdeteksi sebagai multi-match');
+  assert.strictEqual(awMatch.isAutoMatchEligible, true, 'Dengan konteks chat AW + 664 + 665, Opsi 1 harus Auto-Match Eligible');
+  assert.deepStrictEqual(awMatch.invoiceNos, ['664', '665'], 'Faktur gabungan harus #664 + #665');
+  console.log('  ✓ 29A PASSED: Struk KlikBCA Rp 31.047.428 + konteks chat Admin auto-match ke AW FF (#664 + #665)!');
+
+  // 29B: Struk polos total Rp 37.694.756 tanpa nama/berita/konteks -> Ditahan Opsi 1 + Rekomendasi #663 + #679 (MISTER SOSIS)
+  const msMatch = await mockFbAdapter.findMatchingReceivable(
+    'Pak Joko',
+    37694756,
+    'KlikBCA Tanggal 18/12/2026 Jumlah Rp. 37.694.756,00 Berita -',
+    null,
+    '999888777666555444',
+    { outgoingContextHint: '', rawDate: '18/12/2026' }
+  );
+  assert(msMatch && msMatch.isMultiMatch === true, 'Harus menemukan kandidat gabungan MISTER SOSIS');
+  assert.strictEqual(msMatch.isAutoMatchEligible, false, 'Struk 100% polos wajib ditahan untuk konfirmasi Admin (Opsi 1)');
+  assert(Array.isArray(msMatch.suggestedMultiMatches) && msMatch.suggestedMultiMatches.length >= 1, 'Harus menyertakan suggestedMultiMatches');
+  assert.deepStrictEqual(msMatch.suggestedMultiMatches[0].invoiceNos, ['663', '679'], 'Kandidat gabungan harus #663 + #679');
+  console.log('  ✓ 29B PASSED: Struk polos Rp 37.694.756 ditahan (Opsi 1) dengan rekomendasi MISTER SOSIS (#663 + #679)!');
+
+  // 29C: Pesan konfirmasi WA gabungan 1x kirim untuk #664 + #665
+  const confirmEngine = new WavisInteractiveEngine(mockFbAdapter, null);
+  const combinedConfirmText = await confirmEngine.buildPaymentConfirmationMessage({
+    invoiceNo: '664',
+    invoiceNos: ['664', '665'],
+    amount: 31047428,
+    bank: 'BCA',
+    senderName: 'Pak Joko'
+  });
+  assert(combinedConfirmText && combinedConfirmText.includes('#664, #665'), 'Konfirmasi WA harus menampilkan #664, #665');
+  assert(combinedConfirmText.includes('2 FAKTUR LUNAS PENUH'), 'Status harus 2 FAKTUR LUNAS PENUH');
+  console.log('  ✓ 29C PASSED: Konfirmasi WA gabungan terformat 1 pesan untuk #664, #665!');
+  console.log('✅ Test 29 PASSED!');
+
   console.log('\n🎉 SEMUA PENGUJIAN UNIT WavisInteractiveEngine LULUS 100%! 🚀');
 })();

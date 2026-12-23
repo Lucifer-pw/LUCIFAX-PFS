@@ -33,7 +33,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.410'; // v3.3.410 - Role guard KANTOR-only untuk Auto-PO & konfirmasi faktur + anti-screenshot UI aplikasi Lucifax-PFS
+const GATEWAY_VERSION = '3.3.411'; // v3.3.411 - Smart Hybrid Opsi 1 multi-invoice transfer matching + konteks chat Admin + konfirmasi WA gabungan
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
@@ -463,8 +463,51 @@ autoPoProcessor.setIsInteractiveChecker((phone, jid) => isInteractiveAllowed(pho
 autoPoProcessor.setRoleChecker((phone, jid) => getContactRole(phone, jid));
 const generalGreetingCooldown = new Map();
 
+// Konteks chat keluar Admin terakhir per kontak (maks 12 jam) untuk membantu pencocokan bukti transfer polos
+const recentOutgoingContextMap = new Map();
+const OUTGOING_CTX_TTL_MS = 12 * 60 * 60 * 1000;
+
+function recordOutgoingContext(remoteJid, phone, text, tsMs = Date.now()) {
+  const cleanTxt = String(text || '').trim();
+  if (!cleanTxt || cleanTxt.length < 3) return;
+  // Jangan rekam balasan otomatis bot L-W.A.V.I.S sendiri atau screenshot terminal
+  if (cleanTxt.startsWith('🤖 *[') || _looksLikeScreenshot(cleanTxt.toLowerCase())) return;
+  const keys = [];
+  if (remoteJid) keys.push(String(remoteJid).trim());
+  const cp = cleanPhone(phone);
+  if (cp && cp.length >= 7) keys.push(cp);
+  const now = Date.now();
+  for (const k of keys) {
+    const prev = (recentOutgoingContextMap.get(k) || []).filter(item => (now - item.ts) <= OUTGOING_CTX_TTL_MS);
+    prev.push({ text: cleanTxt.slice(0, 400), ts: tsMs || now });
+    if (prev.length > 4) prev.shift();
+    recentOutgoingContextMap.set(k, prev);
+  }
+}
+
+function getOutgoingContextHint(remoteJid, phone) {
+  const now = Date.now();
+  const seen = new Set();
+  const texts = [];
+  const keys = [];
+  if (remoteJid) keys.push(String(remoteJid).trim());
+  const cp = cleanPhone(phone);
+  if (cp && cp.length >= 7) keys.push(cp);
+  for (const k of keys) {
+    const items = (recentOutgoingContextMap.get(k) || []).filter(item => (now - item.ts) <= OUTGOING_CTX_TTL_MS);
+    for (const it of items) {
+      if (!seen.has(it.text)) {
+        seen.add(it.text);
+        texts.push(it.text);
+      }
+    }
+  }
+  return texts.join(' ');
+}
+
 async function sendTransferPaymentConfirmationIfOffice({
   invoiceNo,
+  invoiceNos = null,
   amount = 0,
   bank = 'TRANSFER',
   isPartial = false,
@@ -475,7 +518,7 @@ async function sendTransferPaymentConfirmationIfOffice({
 } = {}) {
   try {
     if (isStandby || gatewayStatus !== 'CONNECTED' || !currentSock) return false;
-    if (!invoiceNo) return false;
+    if (!invoiceNo && (!Array.isArray(invoiceNos) || invoiceNos.length === 0)) return false;
     if (senderJid && String(senderJid).endsWith('@g.us')) return false;
 
     const cleanP = cleanPhone(senderPhone);
@@ -496,6 +539,7 @@ async function sendTransferPaymentConfirmationIfOffice({
 
     const replyText = await wavisEngine.buildPaymentConfirmationMessage({
       invoiceNo,
+      invoiceNos,
       amount,
       bank,
       isPartial,
@@ -1612,6 +1656,23 @@ async function startBaileys() {
       }
       if (m.key?.fromMe) {
         wavisEngine.recordAdminActivity();
+        try {
+          const outTxt = extractText(m.message);
+          if (outTxt) {
+            let outPhone = '';
+            if (m.key.remoteJidAlt && !m.key.remoteJidAlt.endsWith('@lid')) {
+              outPhone = cleanPhone(m.key.remoteJidAlt.split('@')[0].split(':')[0]);
+            } else if (!preRemoteJid.endsWith('@lid')) {
+              outPhone = cleanPhone(preRemoteJid.split('@')[0].split(':')[0]);
+            } else {
+              const lidDigits = preRemoteJid.split('@')[0].split(':')[0].replace(/\D/g, '');
+              if (lidToPhoneMap.has(lidDigits)) outPhone = lidToPhoneMap.get(lidDigits);
+            }
+            const rawOutTs = m.messageTimestamp;
+            const outTsSec = typeof rawOutTs === 'number' ? rawOutTs : (rawOutTs?.low || (typeof rawOutTs?.toNumber === 'function' ? rawOutTs.toNumber() : 0));
+            recordOutgoingContext(preRemoteJid, outPhone, outTxt, outTsSec > 0 ? outTsSec * 1000 : Date.now());
+          }
+        } catch (_) {}
         return;
       }
 
@@ -2025,14 +2086,39 @@ async function startBaileys() {
                 if (!bankResult.invoiceNo && bankResult.amount > 0) {
                   try {
                     const combinedHint = [bankResult.customerHint, bankResult.senderNameFromSlip, bankResult.senderAccount, bankResult.berita, senderName].filter(Boolean).join(' ');
-                    const matchRec = await firebaseAdapter.findMatchingReceivable(combinedHint, bankResult.amount, ocrText, visualFeatures, bankResult.refNo);
+                    const outgoingContextHint = getOutgoingContextHint(remoteJid, senderPhone);
+                    if (outgoingContextHint) {
+                      console.log(`[OUTGOING CTX] 💬 Membawa konteks chat Admin terakhir: "${outgoingContextHint.substring(0, 80)}..."`);
+                    }
+                    const matchRec = await firebaseAdapter.findMatchingReceivable(
+                      combinedHint,
+                      bankResult.amount,
+                      ocrText,
+                      visualFeatures,
+                      bankResult.refNo,
+                      { outgoingContextHint, rawDate: bankResult.rawDate || '' }
+                    );
                     if (matchRec?.isDuplicateProof) {
                       bankResult.isDuplicateProof = true;
                       bankResult.duplicateInvoiceNo = matchRec.duplicateInvoiceNo;
                       console.log(`[ANTI-DOUBLE-PAY] ⛔ Bukti transfer terdeteksi duplikat dari Faktur #${matchRec.duplicateInvoiceNo}. Auto-settle dibatalkan!`);
+                    } else if (matchRec?.isMultiMatch && matchRec.isAutoMatchEligible && Array.isArray(matchRec.invoices) && matchRec.invoices.length > 1) {
+                      bankResult.isMultiMatch = true;
+                      bankResult.invoiceNos = matchRec.invoiceNos || matchRec.invoices.map(x => x.noInvoice);
+                      bankResult.matchedInvoices = matchRec.invoices;
+                      bankResult.invoiceNo = bankResult.invoiceNos.join(', #');
+                      bankResult.isAutoMatched = true;
+                      bankResult.matchedToko = matchRec.toko;
+                      bankResult.matchedCustomerId = matchRec.customerId || '';
+                      bankResult.confidenceScore = matchRec.confidenceScore || 0;
+                      bankResult.matchReasons = matchRec.matchReasons || [];
+                      bankResult.suggestedMultiMatches = matchRec.suggestedMultiMatches || [];
+                      console.log(`[AUTO-MATCH MULTI-PIUTANG] 🎯 Berhasil dicocokkan ke ${bankResult.invoiceNos.length} Faktur (${bankResult.invoiceNos.map(n => `#${n}`).join(' + ')}) [${matchRec.toko}] - Nominal: Rp ${bankResult.amount.toLocaleString('id-ID')} (Skor: ${bankResult.confidenceScore})`);
                     } else if (matchRec?.ambiguous) {
                       bankResult.suggestedCandidates = matchRec.candidates || [];
-                      console.log(`[AUTO-MATCH AMBIGUOUS] ⚠️ Ada beberapa kandidat skor mirip, ditahan untuk konfirmasi manual.`);
+                      bankResult.suggestedMultiMatches = matchRec.suggestedMultiMatches || [];
+                      bankResult.isMultiMatchCandidate = Boolean(matchRec.isMultiMatch || (bankResult.suggestedMultiMatches && bankResult.suggestedMultiMatches.length > 0));
+                      console.log(`[AUTO-MATCH AMBIGUOUS] ⚠️ Kandidat perlu konfirmasi manual (Multi-rekomendasi: ${bankResult.suggestedMultiMatches?.length || 0}, Single: ${bankResult.suggestedCandidates?.length || 0}).`);
                     } else if (matchRec) {
                       bankResult.invoiceNo = matchRec.noInvoice;
                       bankResult.isAutoMatched = true;
@@ -2100,25 +2186,38 @@ async function startBaileys() {
         let isAutoSettled = false;
         let isPartial = false;
         let remainingAmount = 0;
-        // OPSI B: Jika autoSettle aktif dan nomor faktur teridentifikasi (bukan duplikat) -> LUNASI / CICIL SEKETIKA!
+        // OPSI B / SMART HYBRID: Jika autoSettle aktif dan nomor faktur teridentifikasi (tunggal atau gabungan multi-faktur, bukan duplikat) -> LUNASI SEKETIKA!
         if (autoSettleTransferSlips && bankResult.invoiceNo && !bankResult.isDuplicateProof) {
           try {
-            const settleRes = await firebaseAdapter.settleInvoicePayment(bankResult.invoiceNo, {
-              amount: bankResult.amount,
-              bank: bankResult.bank,
-              imageUrl: imageUrl,
-              berita: bankResult.berita,
-              refNo: bankResult.refNo,
-              rawDate: bankResult.rawDate,
-              rawOcrText: ocrText,
-              receivedAt: new Date(msgTimeMs),
-              senderName: bankResult.matchedToko || senderName,
-              proofDHash: bankResult._visualFeatures?.dHash || ''
-            });
-            if (settleRes) {
-              isAutoSettled = (settleRes.success === true || settleRes === true);
-              isPartial = (settleRes.isLunas === false);
-              remainingAmount = settleRes.remaining || 0;
+            if (bankResult.isMultiMatch && Array.isArray(bankResult.matchedInvoices) && bankResult.matchedInvoices.length > 1) {
+              let settledCount = 0;
+              let remainingPool = Number(bankResult.amount) || 0;
+              for (let idx = 0; idx < bankResult.matchedInvoices.length; idx++) {
+                const mInv = bankResult.matchedInvoices[idx];
+                const isLast = idx === bankResult.matchedInvoices.length - 1;
+                const portion = isLast
+                  ? (Math.abs(remainingPool - mInv.nominal) <= 150 ? mInv.nominal : Math.max(0, remainingPool))
+                  : Math.min(remainingPool, mInv.nominal);
+                const settleRes = await firebaseAdapter.settleInvoicePayment(mInv.noInvoice, {
+                  amount: portion,
+                  bank: bankResult.bank,
+                  imageUrl: imageUrl,
+                  berita: bankResult.berita,
+                  refNo: bankResult.refNo,
+                  rawDate: bankResult.rawDate,
+                  rawOcrText: ocrText,
+                  receivedAt: new Date(msgTimeMs),
+                  senderName: bankResult.matchedToko || senderName,
+                  proofDHash: bankResult._visualFeatures?.dHash || ''
+                });
+                if (settleRes && (settleRes.success === true || settleRes === true)) {
+                  settledCount++;
+                  remainingPool = Math.max(0, remainingPool - portion);
+                  isPartial = (settleRes.isLunas === false);
+                  remainingAmount = settleRes.remaining || 0;
+                }
+              }
+              isAutoSettled = settledCount > 0;
               if (isAutoSettled && bankResult._visualFeatures?.embedding) {
                 firebaseAdapter.learnCustomerTransferProof({
                   customerId: bankResult.matchedCustomerId || '',
@@ -2127,8 +2226,37 @@ async function startBaileys() {
                   bankHint: bankResult.bank || '',
                   keywords: [bankResult.berita].filter(Boolean),
                   imageUrl: imageUrl || '',
-                  invoiceNo: bankResult.invoiceNo || '',
+                  invoiceNo: bankResult.invoiceNos?.[0] || '',
                 }).catch(() => {});
+              }
+            } else {
+              const settleRes = await firebaseAdapter.settleInvoicePayment(bankResult.invoiceNo, {
+                amount: bankResult.amount,
+                bank: bankResult.bank,
+                imageUrl: imageUrl,
+                berita: bankResult.berita,
+                refNo: bankResult.refNo,
+                rawDate: bankResult.rawDate,
+                rawOcrText: ocrText,
+                receivedAt: new Date(msgTimeMs),
+                senderName: bankResult.matchedToko || senderName,
+                proofDHash: bankResult._visualFeatures?.dHash || ''
+              });
+              if (settleRes) {
+                isAutoSettled = (settleRes.success === true || settleRes === true);
+                isPartial = (settleRes.isLunas === false);
+                remainingAmount = settleRes.remaining || 0;
+                if (isAutoSettled && bankResult._visualFeatures?.embedding) {
+                  firebaseAdapter.learnCustomerTransferProof({
+                    customerId: bankResult.matchedCustomerId || '',
+                    customerName: bankResult.matchedToko || senderName,
+                    embedding: bankResult._visualFeatures.embedding,
+                    bankHint: bankResult.bank || '',
+                    keywords: [bankResult.berita].filter(Boolean),
+                    imageUrl: imageUrl || '',
+                    invoiceNo: bankResult.invoiceNo || '',
+                  }).catch(() => {});
+                }
               }
             }
           } catch (setErr) {
@@ -2195,6 +2323,7 @@ async function startBaileys() {
           });
           await sendTransferPaymentConfirmationIfOffice({
             invoiceNo: bankResult.invoiceNo,
+            invoiceNos: bankResult.invoiceNos || null,
             amount: bankResult.amount,
             bank: bankResult.bank,
             isPartial,
@@ -3161,6 +3290,7 @@ firebaseAdapter.listenToCommands(async (cmd, data) => {
   } else if (cmd === 'SEND_PAYMENT_CONFIRMATION') {
     await sendTransferPaymentConfirmationIfOffice({
       invoiceNo: data?.invoiceNo,
+      invoiceNos: Array.isArray(data?.invoiceNos) ? data.invoiceNos : null,
       amount: Number(data?.amount) || 0,
       bank: data?.bank || 'TRANSFER',
       isPartial: Boolean(data?.isPartial),

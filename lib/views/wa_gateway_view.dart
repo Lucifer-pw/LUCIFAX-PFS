@@ -3090,219 +3090,288 @@ Kirim besok pagi ya pak bc''';
   }
 
   Future<void> _confirmTransferPayment(IncomingPoChat chat, String invoiceNo) async {
-    final invClean = invoiceNo.replaceAll('#', '').trim();
-    if (invClean.isEmpty) return;
+    await _confirmTransferPayments(chat, [invoiceNo]);
+  }
+
+  Future<void> _confirmTransferPayments(IncomingPoChat chat, List<String> invoiceNos) async {
+    final invList = invoiceNos
+        .map((e) => e.replaceAll('#', '').trim())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList();
+    if (invList.isEmpty) return;
 
     try {
-      final trDoc = await FirebaseFirestore.instance.collection('transactions').doc(invClean).get();
-      final recSnap = await FirebaseFirestore.instance.collection('receivables').where('noInvoice', isEqualTo: invClean).get();
-
-      if (!trDoc.exists && recSnap.docs.isEmpty) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Faktur #$invClean tidak ditemukan di database transaksi maupun piutang.'),
-              backgroundColor: Colors.redAccent,
-            ),
-          );
-        }
-        return;
-      }
-
-      final trData = trDoc.exists ? (trDoc.data() ?? {}) : <String, dynamic>{};
-      String custName = '';
-      if (trDoc.exists) {
-        custName = (trData['aliasName'] != null && trData['aliasName'].toString().isNotEmpty)
-            ? trData['aliasName'].toString()
-            : (trData['customerName'] ?? 'Pelanggan').toString();
-      }
-      if (custName.isEmpty && recSnap.docs.isNotEmpty) {
-        custName = (recSnap.docs.first.data()['toko'] ?? 'Pelanggan').toString();
-      }
-
-      // 1. Ambil data piutang untuk perhitungan cicilan vs lunas
-      double effectiveNominal = ((trData['grandTotal'] ?? 0) as num).toDouble();
-      double currentPaid = 0.0;
-      DocumentReference? targetRecRef;
-
-      if (recSnap.docs.isNotEmpty) {
-        final recDoc = recSnap.docs.first;
-        targetRecRef = recDoc.reference;
-        final recData = recDoc.data();
-        effectiveNominal = ((recData['nominal'] ?? recData['totalTagihan'] ?? effectiveNominal) as num).toDouble();
-        if (recData['paidAmount'] != null) {
-          currentPaid = ((recData['paidAmount']) as num).toDouble();
-        } else if (recData['payments'] is List) {
-          final list = recData['payments'] as List;
-          currentPaid = list.fold<double>(0.0, (sum, p) => sum + (((p as Map)['amount'] as num?)?.toDouble() ?? 0.0));
-        }
-      }
-
       final transferDateTime = _extractTransferDateTime(chat);
       final double totalPayFromSlip = ((chat.transferInfo?['amount'] as num?) ?? 0).toDouble();
-      final double unpaidOnThisInv = (effectiveNominal - currentPaid).clamp(0.0, double.infinity);
-      double effectivePay = 0.0;
-      double excessBalance = 0.0;
-      if (totalPayFromSlip > 0) {
-        if (totalPayFromSlip >= unpaidOnThisInv && unpaidOnThisInv > 0) {
-          effectivePay = unpaidOnThisInv;
-          excessBalance = totalPayFromSlip - unpaidOnThisInv;
-        } else {
-          effectivePay = totalPayFromSlip;
-          excessBalance = 0.0;
-        }
-      } else {
-        effectivePay = unpaidOnThisInv;
-        excessBalance = 0.0;
-      }
-      final double newPaidAmount = currentPaid + effectivePay;
-      final bool willBeLunas = newPaidAmount >= (effectiveNominal - 1.0);
-      final double remainingAfter = willBeLunas ? 0.0 : (effectiveNominal - newPaidAmount);
-
       final bankName = (chat.transferInfo?['bank'] ?? 'Transfer').toString();
       final currencyFormatter = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
 
-      final paymentItem = {
-        'id': 'pay_${DateTime.now().millisecondsSinceEpoch}',
-        'amount': effectivePay,
-        'date': Timestamp.fromDate(transferDateTime),
-        'note': willBeLunas
-            ? 'Pelunasan manual via WA Gateway ($bankName)'
-            : 'Cicilan manual via WA Gateway ($bankName) - Sisa ${currencyFormatter.format(remainingAfter)}',
-        'paymentMethod': 'Transfer $bankName',
-        'receiptUrl': chat.imageUrl ?? '',
-        'createdAt': Timestamp.now(),
-      };
+      double remainingPool = totalPayFromSlip;
+      double totalAppliedPay = 0.0;
+      double excessBalance = 0.0;
+      final List<String> settledInvs = [];
+      final List<Map<String, dynamic>> newAllocations = [];
+      final List<String> learnedClues = [];
+      final Set<String> learnedKeys = {};
 
-      // 2. Sinkronisasi ke koleksi receivables
-      if (targetRecRef != null) {
-        await targetRecRef.update({
-          'isLunas': willBeLunas,
-          'paidAmount': newPaidAmount,
-          'payments': FieldValue.arrayUnion([paymentItem]),
-          'updatedAt': FieldValue.serverTimestamp(),
+      String primaryCustName = '';
+      String primaryCustomerId = '';
+      bool lastWillBeLunas = true;
+      double lastRemainingAfter = 0.0;
+
+      for (int idx = 0; idx < invList.length; idx++) {
+        final invClean = invList[idx];
+        final isLast = idx == invList.length - 1;
+
+        final trDoc = await FirebaseFirestore.instance.collection('transactions').doc(invClean).get();
+        final recSnap = await FirebaseFirestore.instance.collection('receivables').where('noInvoice', isEqualTo: invClean).get();
+
+        if (!trDoc.exists && recSnap.docs.isEmpty) {
+          if (invList.length == 1 && mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('Faktur #$invClean tidak ditemukan di database transaksi maupun piutang.'),
+                backgroundColor: Colors.redAccent,
+              ),
+            );
+            return;
+          }
+          continue;
+        }
+
+        final trData = trDoc.exists ? (trDoc.data() ?? {}) : <String, dynamic>{};
+        String custName = '';
+        if (trDoc.exists) {
+          custName = (trData['aliasName'] != null && trData['aliasName'].toString().isNotEmpty)
+              ? trData['aliasName'].toString()
+              : (trData['customerName'] ?? 'Pelanggan').toString();
+        }
+        if (custName.isEmpty && recSnap.docs.isNotEmpty) {
+          custName = (recSnap.docs.first.data()['toko'] ?? 'Pelanggan').toString();
+        }
+        if (primaryCustName.isEmpty && custName.isNotEmpty) primaryCustName = custName;
+        if (primaryCustomerId.isEmpty && (trData['customerId'] ?? '').toString().isNotEmpty) {
+          primaryCustomerId = trData['customerId'].toString();
+        }
+
+        // 1. Ambil data piutang untuk perhitungan cicilan vs lunas
+        double effectiveNominal = ((trData['grandTotal'] ?? 0) as num).toDouble();
+        final double returnAmt = ((trData['returnAmount'] ?? 0) as num).toDouble();
+        if (returnAmt > 0 && effectiveNominal > returnAmt) {
+          effectiveNominal = effectiveNominal - returnAmt;
+        }
+        double currentPaid = 0.0;
+        DocumentReference? targetRecRef;
+
+        if (recSnap.docs.isNotEmpty) {
+          final recDoc = recSnap.docs.first;
+          targetRecRef = recDoc.reference;
+          final recData = recDoc.data();
+          effectiveNominal = ((recData['nominal'] ?? recData['totalTagihan'] ?? effectiveNominal) as num).toDouble();
+          if (recData['paidAmount'] != null) {
+            currentPaid = ((recData['paidAmount']) as num).toDouble();
+          } else if (recData['payments'] is List) {
+            final list = recData['payments'] as List;
+            currentPaid = list.fold<double>(0.0, (acc, p) => acc + (((p as Map)['amount'] as num?)?.toDouble() ?? 0.0));
+          }
+        }
+
+        final double unpaidOnThisInv = (effectiveNominal - currentPaid).clamp(0.0, double.infinity);
+        double effectivePay = 0.0;
+
+        if (totalPayFromSlip > 0) {
+          if (invList.length == 1) {
+            if (totalPayFromSlip >= unpaidOnThisInv && unpaidOnThisInv > 0) {
+              effectivePay = unpaidOnThisInv;
+              excessBalance = totalPayFromSlip - unpaidOnThisInv;
+            } else {
+              effectivePay = totalPayFromSlip;
+              excessBalance = 0.0;
+            }
+          } else {
+            if (remainingPool <= 0 && idx > 0) break;
+            if (!isLast) {
+              effectivePay = (remainingPool >= unpaidOnThisInv && unpaidOnThisInv > 0)
+                  ? unpaidOnThisInv
+                  : remainingPool;
+            } else {
+              if (remainingPool >= unpaidOnThisInv && unpaidOnThisInv > 0) {
+                effectivePay = unpaidOnThisInv;
+                final double rawExcess = remainingPool - unpaidOnThisInv;
+                excessBalance = rawExcess > 150 ? rawExcess : 0.0;
+              } else {
+                // Jika selisih pembulatan <= Rp 150 pada faktur terakhir batch gabungan, anggap klop lunas
+                effectivePay = (unpaidOnThisInv - remainingPool).abs() <= 150 ? unpaidOnThisInv : remainingPool;
+                excessBalance = 0.0;
+              }
+            }
+            remainingPool = (remainingPool - effectivePay).clamp(0.0, double.infinity);
+          }
+        } else {
+          effectivePay = unpaidOnThisInv;
+          excessBalance = 0.0;
+        }
+
+        final double newPaidAmount = currentPaid + effectivePay;
+        final bool willBeLunas = newPaidAmount >= (effectiveNominal - 1.0);
+        final double remainingAfter = willBeLunas ? 0.0 : (effectiveNominal - newPaidAmount);
+        lastWillBeLunas = willBeLunas;
+        lastRemainingAfter = remainingAfter;
+        totalAppliedPay += effectivePay;
+
+        final paymentItem = {
+          'id': 'pay_${DateTime.now().millisecondsSinceEpoch}_$idx',
+          'amount': effectivePay,
+          'date': Timestamp.fromDate(transferDateTime),
+          'note': willBeLunas
+              ? 'Pelunasan manual via WA Gateway ($bankName)'
+              : 'Cicilan manual via WA Gateway ($bankName) - Sisa ${currencyFormatter.format(remainingAfter)}',
+          'paymentMethod': 'Transfer $bankName',
+          'receiptUrl': chat.imageUrl ?? '',
+          'createdAt': Timestamp.now(),
+        };
+
+        // 2. Sinkronisasi ke koleksi receivables
+        if (targetRecRef != null) {
+          await targetRecRef.update({
+            'isLunas': willBeLunas,
+            'paidAmount': newPaidAmount,
+            'payments': FieldValue.arrayUnion([paymentItem]),
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+        }
+
+        // 3. Update koleksi transactions jika dokumen transaksi ada
+        if (trDoc.exists) {
+          await FirebaseFirestore.instance.collection('transactions').doc(invClean).update({
+            'statusTransfer': willBeLunas ? 'PAID' : 'PARTIAL',
+            if (willBeLunas) 'transferDate': Timestamp.fromDate(transferDateTime),
+            if (chat.imageUrl != null) 'transferReceiptUrl': chat.imageUrl,
+            'transferBankDetails': {
+              if (chat.transferInfo != null) ...chat.transferInfo!,
+              'amount': effectivePay,
+              'isPartial': !willBeLunas,
+              'remaining': remainingAfter,
+              'totalPaid': newPaidAmount,
+              'totalTagihan': effectiveNominal,
+              'transferDate': transferDateTime.toIso8601String(),
+              'settledAt': DateTime.now().toIso8601String(),
+              'settleSource': invList.length > 1 ? 'WA_GATEWAY_MULTI_LINK' : 'WA_GATEWAY_MANUAL_LINK',
+            },
+          });
+        }
+
+        settledInvs.add(invClean);
+        newAllocations.add({
+          'invoiceNo': invClean,
+          'amount': effectivePay,
+          'settledAt': DateTime.now().toIso8601String(),
         });
+
+        // 5. 🧠 ENGINE SELF-LEARNING (ESL): Pelajari identitas perbankan pengirim secara terstruktur & aman
+        try {
+          final info = chat.transferInfo ?? {};
+          final senderSlip = (info['senderNameFromSlip'] ?? '').toString().trim();
+          final senderAcc = (info['senderAccount'] ?? info['penyetorId'] ?? '').toString().trim();
+          final bankNameFromSlip = (info['bank'] ?? 'TRANSFER').toString().trim();
+
+          final bool isSenderValid = senderSlip.isNotEmpty &&
+              senderSlip.length >= 3 &&
+              !_isBankBlacklisted(senderSlip) &&
+              !RegExp(r'^\d+$').hasMatch(senderSlip) &&
+              senderSlip.toUpperCase() != custName.toUpperCase();
+
+          final String cleanAccDigits = senderAcc.replaceAll(RegExp(r'\D'), '');
+          final bool isAccValid = cleanAccDigits.length >= 3 && !cleanAccDigits.contains('2306039099');
+
+          if (isSenderValid || isAccValid) {
+            final String ruleKeyword = isSenderValid ? senderSlip.toUpperCase() : cleanAccDigits;
+            final String dedupKey = '$custName|$ruleKeyword';
+            if (!learnedKeys.contains(dedupKey)) {
+              learnedKeys.add(dedupKey);
+              final rulesCol = FirebaseFirestore.instance.collection('ai_knowledge_rules');
+              final existingSnap = await rulesCol
+                  .where('mappedValue', isEqualTo: custName)
+                  .where('keyword', isEqualTo: ruleKeyword)
+                  .limit(1)
+                  .get();
+
+              if (existingSnap.docs.isEmpty) {
+                await rulesCol.add({
+                  'type': 'bank_transfer_profile',
+                  'keyword': ruleKeyword,
+                  'mappedValue': custName,
+                  'targetId': trData['customerId'] ?? '',
+                  'bankName': bankNameFromSlip,
+                  'accountNumber': isAccValid ? cleanAccDigits : null,
+                  'status': 'approved',
+                  'createdAt': FieldValue.serverTimestamp(),
+                  'updatedBy': 'ESL_LEARNER_CONFIRMED',
+                  'metadata': {
+                    'sourceSlip': bankNameFromSlip,
+                    'sourceInvoice': invClean,
+                    'learnedAt': DateTime.now().toIso8601String(),
+                  }
+                });
+                learnedClues.add(ruleKeyword);
+                debugPrint('[ESL BANK PROFILE] 🏛️ Profil transfer dipelajari: "$ruleKeyword" (${isAccValid ? cleanAccDigits : "-"}) -> "$custName"');
+              }
+            }
+          }
+        } catch (eslErr) {
+          debugPrint('[ESL LEARNER WARNING] $eslErr');
+        }
       }
 
-      // 3. Update koleksi transactions jika dokumen transaksi ada
-      if (trDoc.exists) {
-        await FirebaseFirestore.instance.collection('transactions').doc(invClean).update({
-          'statusTransfer': willBeLunas ? 'PAID' : 'PARTIAL',
-          if (willBeLunas) 'transferDate': Timestamp.fromDate(transferDateTime),
-          if (chat.imageUrl != null) 'transferReceiptUrl': chat.imageUrl,
-          'transferBankDetails': {
-            if (chat.transferInfo != null) ...chat.transferInfo!,
-            'isPartial': !willBeLunas,
-            'remaining': remainingAfter,
-            'totalPaid': newPaidAmount,
-            'totalTagihan': effectiveNominal,
-            'transferDate': transferDateTime.toIso8601String(),
-            'settledAt': DateTime.now().toIso8601String(),
-            'settleSource': 'WA_GATEWAY_MANUAL_LINK',
-          },
-        });
-      }
+      if (settledInvs.isEmpty) return;
 
-      // 4. Update koleksi incoming_po_chats
+      // 4. Update koleksi incoming_po_chats ONCE
       final updatedTransferInfo = Map<String, dynamic>.from(chat.transferInfo ?? {});
       if (excessBalance > 0) {
         updatedTransferInfo['amount'] = excessBalance;
         updatedTransferInfo['originalAmount'] = totalPayFromSlip;
         updatedTransferInfo['allocatedInvoices'] = [
           ...((chat.transferInfo?['allocatedInvoices'] as List?) ?? []),
-          {
-            'invoiceNo': invClean,
-            'amount': effectivePay,
-            'settledAt': DateTime.now().toIso8601String(),
-          }
+          ...newAllocations,
         ];
       }
       final bool isSlipFullyUsed = excessBalance <= 0;
+      final String matchedDisplay = settledInvs.join(', #');
       await FirebaseFirestore.instance.collection('incoming_po_chats').doc(chat.id).update({
         'status': isSlipFullyUsed ? 'processed' : 'pending',
         'isPaymentApplied': isSlipFullyUsed,
         'messageType': 'TRANSFER_SLIP',
-        'matchedInvoiceNo': isSlipFullyUsed ? invClean : null,
-        'isPartialPayment': !willBeLunas,
-        'remainingAmount': isSlipFullyUsed ? remainingAfter : excessBalance,
-        if (excessBalance > 0) 'transferInfo': updatedTransferInfo,
+        'matchedInvoiceNo': isSlipFullyUsed ? matchedDisplay : null,
+        if (settledInvs.length > 1) 'matchedInvoiceNos': settledInvs,
+        'isPartialPayment': !lastWillBeLunas,
+        'remainingAmount': isSlipFullyUsed ? lastRemainingAfter : excessBalance,
+        if (excessBalance > 0 || settledInvs.length > 1) 'transferInfo': updatedTransferInfo,
         'processedAt': FieldValue.serverTimestamp(),
       });
 
-      // 4b. Kirim konfirmasi WA + info sisa piutang customer ke pengirim (jika OFFICE)
+      // 4b. Kirim 1 konfirmasi WA gabungan + info sisa piutang customer ke pengirim (jika OFFICE)
       if (chat.senderPhone.isNotEmpty || chat.senderJid.isNotEmpty) {
         try {
           final slipBank = (chat.transferInfo?['bank'] ?? 'TRANSFER').toString();
           await FirebaseFirestore.instance.collection('wa_bot_session').doc('gateway_command').set({
             'command': 'SEND_PAYMENT_CONFIRMATION',
-            'invoiceNo': invClean,
-            'amount': effectivePay,
+            'invoiceNo': settledInvs.first,
+            'invoiceNos': settledInvs,
+            'amount': totalAppliedPay > 0 ? totalAppliedPay : totalPayFromSlip,
             'bank': slipBank,
-            'isPartial': !willBeLunas,
-            'remaining': remainingAfter,
+            'isPartial': !lastWillBeLunas,
+            'remaining': lastRemainingAfter,
             'senderJid': chat.senderJid,
             'senderPhone': chat.senderPhone,
             'senderName': chat.senderName,
             'imageUrl': chat.imageUrl ?? chat.quotedImageUrl ?? '',
-            'customerId': trData['customerId'] ?? '',
-            'customerName': custName,
+            'customerId': primaryCustomerId,
+            'customerName': primaryCustName,
             'executed': false,
             'createdAt': FieldValue.serverTimestamp(),
           });
         } catch (_) {}
-      }
-
-      // 5. 🧠 ENGINE SELF-LEARNING (ESL): Pelajari identitas perbankan pengirim secara terstruktur & aman
-      final List<String> learnedClues = [];
-      try {
-        final info = chat.transferInfo ?? {};
-        final senderSlip = (info['senderNameFromSlip'] ?? '').toString().trim();
-        final senderAcc = (info['senderAccount'] ?? info['penyetorId'] ?? '').toString().trim();
-        final bankNameFromSlip = (info['bank'] ?? 'TRANSFER').toString().trim();
-
-        // VALIDASI BLACKLIST KETAT: Tolak istilah perbankan umum
-        final bool isSenderValid = senderSlip.isNotEmpty &&
-            senderSlip.length >= 3 &&
-            !_isBankBlacklisted(senderSlip) &&
-            !RegExp(r'^\d+$').hasMatch(senderSlip) &&
-            senderSlip.toUpperCase() != custName.toUpperCase();
-
-        final String cleanAccDigits = senderAcc.replaceAll(RegExp(r'\D'), '');
-        final bool isAccValid = cleanAccDigits.length >= 3 && !cleanAccDigits.contains('2306039099');
-
-        if (isSenderValid || isAccValid) {
-          final rulesCol = FirebaseFirestore.instance.collection('ai_knowledge_rules');
-          final String ruleKeyword = isSenderValid ? senderSlip.toUpperCase() : cleanAccDigits;
-
-          final existingSnap = await rulesCol
-              .where('mappedValue', isEqualTo: custName)
-              .where('keyword', isEqualTo: ruleKeyword)
-              .limit(1)
-              .get();
-
-          if (existingSnap.docs.isEmpty) {
-            await rulesCol.add({
-              'type': 'bank_transfer_profile',
-              'keyword': ruleKeyword,
-              'mappedValue': custName,
-              'targetId': trData['customerId'] ?? '',
-              'bankName': bankNameFromSlip,
-              'accountNumber': isAccValid ? cleanAccDigits : null,
-              'status': 'approved',
-              'createdAt': FieldValue.serverTimestamp(),
-              'updatedBy': 'ESL_LEARNER_CONFIRMED',
-              'metadata': {
-                'sourceSlip': bankNameFromSlip,
-                'sourceInvoice': invClean,
-                'learnedAt': DateTime.now().toIso8601String(),
-              }
-            });
-            learnedClues.add(ruleKeyword);
-            debugPrint('[ESL BANK PROFILE] 🏛️ Profil transfer dipelajari: "$ruleKeyword" (${isAccValid ? cleanAccDigits : "-"}) -> "$custName"');
-          }
-        }
-      } catch (eslErr) {
-        debugPrint('[ESL LEARNER WARNING] $eslErr');
       }
 
       if (excessBalance > 0 && mounted) {
@@ -3313,10 +3382,10 @@ Kirim besok pagi ya pak bc''';
         _showExcessBalanceDialog(
           context,
           nextChat,
-          invClean,
-          effectivePay,
+          settledInvs.last,
+          totalAppliedPay,
           excessBalance,
-          custName,
+          primaryCustName,
         );
       }
 
@@ -3324,10 +3393,19 @@ Kirim besok pagi ya pak bc''';
         final eslMsg = learnedClues.isNotEmpty
             ? '\n🧠 [ESL] ${learnedClues.length} pola transfer (${learnedClues.take(3).join(', ')}${learnedClues.length > 3 ? '...' : ''}) otomatis disimpan ke memori AI.'
             : '';
-        if (willBeLunas) {
+        if (settledInvs.length > 1) {
+          final invTags = settledInvs.map((e) => '#$e').join(' + ');
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('🎉 Pembayaran Faktur #$invClean ($custName) LUNAS PENUH! Bukti transfer tersimpan.$eslMsg'),
+              content: Text('🎉 ${settledInvs.length} Faktur ($invTags) milik $primaryCustName berhasil dilunasi! Total: ${currencyFormatter.format(totalAppliedPay)}.$eslMsg'),
+              backgroundColor: const Color(0xFF059669),
+              duration: const Duration(seconds: 4),
+            ),
+          );
+        } else if (lastWillBeLunas) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('🎉 Pembayaran Faktur #${settledInvs.first} ($primaryCustName) LUNAS PENUH! Bukti transfer tersimpan.$eslMsg'),
               backgroundColor: const Color(0xFF059669),
               duration: const Duration(seconds: 4),
             ),
@@ -3335,7 +3413,7 @@ Kirim besok pagi ya pak bc''';
         } else {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('💳 Pembayaran Cicilan ${currencyFormatter.format(effectivePay)} dicatat ke Faktur #$invClean ($custName). Sisa Tagihan: ${currencyFormatter.format(remainingAfter)}$eslMsg'),
+              content: Text('💳 Pembayaran Cicilan ${currencyFormatter.format(totalAppliedPay)} dicatat ke Faktur #${settledInvs.first} ($primaryCustName). Sisa Tagihan: ${currencyFormatter.format(lastRemainingAfter)}$eslMsg'),
               backgroundColor: const Color(0xFF0284C7),
               duration: const Duration(seconds: 4),
             ),
@@ -3505,7 +3583,33 @@ Kirim besok pagi ya pak bc''';
         ? chat.matchedInvoiceNo!
         : detectedHint;
     final searchCtrl = TextEditingController(text: initialQuery);
-    String selectedInv = chat.matchedInvoiceNo ?? '';
+    final Set<String> selectedInvs = {};
+    if (chat.matchedInvoiceNo != null && chat.matchedInvoiceNo!.isNotEmpty) {
+      for (final part in chat.matchedInvoiceNo!.split(RegExp(r'[,+\s]+'))) {
+        final clean = part.replaceAll('#', '').trim();
+        if (clean.isNotEmpty) selectedInvs.add(clean);
+      }
+    }
+
+    final List<Map<String, dynamic>> wavisMultiMatches = [];
+    final rawSuggestedMulti = chat.transferInfo?['suggestedMultiMatches'];
+    if (rawSuggestedMulti is List) {
+      for (final item in rawSuggestedMulti) {
+        if (item is Map) {
+          wavisMultiMatches.add(Map<String, dynamic>.from(item));
+        }
+      }
+    }
+    if (selectedInvs.isEmpty && wavisMultiMatches.isNotEmpty) {
+      final firstNos = wavisMultiMatches.first['invoiceNos'];
+      if (firstNos is List) {
+        for (final no in firstNos) {
+          final clean = no.toString().replaceAll('#', '').trim();
+          if (clean.isNotEmpty) selectedInvs.add(clean);
+        }
+      }
+    }
+
     double targetAmount = ((chat.transferInfo?['amount'] as num?) ?? 0).toDouble();
     if (targetAmount <= 0 && chat.quotedOcrText != null && chat.quotedOcrText!.isNotEmpty) {
       final amtMatch = RegExp(r'Rp\s*([0-9.,]+)', caseSensitive: false).firstMatch(chat.quotedOcrText!);
@@ -3609,7 +3713,7 @@ Kirim besok pagi ya pak bc''';
                     onChanged: (_) => setDialogState(() {}),
                   ),
                   const SizedBox(height: 12),
-                  const Text('Pilih faktur tertunggak untuk dilunasi:', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12)),
+                  const Text('Pilih 1 atau beberapa faktur tertunggak untuk dilunasi:', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12)),
                   const SizedBox(height: 8),
                   Expanded(
                     child: Consumer2<ReceivableProvider, TransactionProvider>(
@@ -3663,6 +3767,67 @@ Kirim besok pagi ya pak bc''';
                           return const Center(child: CircularProgressIndicator(color: Color(0xFF38BDF8)));
                         }
 
+                        // Hitung fallback rekomendasi gabungan live di Flutter jika struk lama belum membawa suggestedMultiMatches dari W.A.V.I.S
+                        final List<Map<String, dynamic>> activeMultiMatches = List<Map<String, dynamic>>.from(wavisMultiMatches);
+                        if (activeMultiMatches.isEmpty && targetAmount > 0 && !candidateMap.values.any((c) => c.isExactMatch)) {
+                          final Map<String, List<_InvoiceLinkCandidate>> byCustomer = {};
+                          for (final c in candidateMap.values) {
+                            final key = c.customerName.toUpperCase().replaceAll(RegExp(r'\([^)]*\)'), '').replaceAll(RegExp(r'\s+'), ' ').trim();
+                            if (key.isEmpty) continue;
+                            byCustomer.putIfAbsent(key, () => []).add(c);
+                          }
+                          for (final entry in byCustomer.entries) {
+                            final list = entry.value;
+                            if (list.length < 2) continue;
+                            list.sort((a, b) => (a.date ?? DateTime(2000)).compareTo(b.date ?? DateTime(2000)));
+                            final pool = list.take(20).toList();
+                            // Cari pasangan 2 faktur terlebih dahulu, lalu 3 faktur
+                            bool found2 = false;
+                            for (int i = 0; i < pool.length && activeMultiMatches.length < 3; i++) {
+                              for (int j = i + 1; j < pool.length; j++) {
+                                final sum2 = pool[i].remainingAmount + pool[j].remainingAmount;
+                                if ((sum2 - targetAmount).abs() <= 150) {
+                                  activeMultiMatches.add({
+                                    'toko': pool[i].customerName,
+                                    'invoiceNos': [pool[i].invoiceNo, pool[j].invoiceNo],
+                                    'totalNominal': sum2,
+                                  });
+                                  found2 = true;
+                                  break;
+                                }
+                              }
+                            }
+                            if (!found2 && pool.length >= 3 && activeMultiMatches.length < 3) {
+                              for (int i = 0; i < pool.length && activeMultiMatches.length < 3; i++) {
+                                for (int j = i + 1; j < pool.length && activeMultiMatches.length < 3; j++) {
+                                  for (int k = j + 1; k < pool.length; k++) {
+                                    final sum3 = pool[i].remainingAmount + pool[j].remainingAmount + pool[k].remainingAmount;
+                                    if ((sum3 - targetAmount).abs() <= 150) {
+                                      activeMultiMatches.add({
+                                        'toko': pool[i].customerName,
+                                        'invoiceNos': [pool[i].invoiceNo, pool[j].invoiceNo, pool[k].invoiceNo],
+                                        'totalNominal': sum3,
+                                      });
+                                      break;
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+
+                        final Set<String> topRecommendedSet = {};
+                        if (activeMultiMatches.isNotEmpty) {
+                          final nos = activeMultiMatches.first['invoiceNos'];
+                          if (nos is List) {
+                            for (final n in nos) {
+                              final clean = n.toString().replaceAll('#', '').trim();
+                              if (clean.isNotEmpty) topRecommendedSet.add(clean);
+                            }
+                          }
+                        }
+
                         final q = searchCtrl.text.trim().toLowerCase();
                         final filtered = candidateMap.values.where((c) {
                           if (q.isEmpty) return true;
@@ -3672,10 +3837,16 @@ Kirim besok pagi ya pak bc''';
                         }).toList();
 
                         // Urutkan:
-                        // 1. Nominal Cocok Tepat (Exact Match) paling atas
-                        // 2. Faktur Belum Lunas (Unpaid) diutamakan
-                        // 3. Tanggal / Nomor Faktur terbaru
+                        // 1. Faktur yang sedang tercentang / masuk rekomendasi gabungan paling atas
+                        // 2. Nominal Cocok Tepat (Exact Match)
+                        // 3. Faktur Belum Lunas (Unpaid)
+                        // 4. Tanggal / Nomor Faktur terbaru
                         filtered.sort((a, b) {
+                          final aRec = topRecommendedSet.contains(a.invoiceNo) || selectedInvs.contains(a.invoiceNo);
+                          final bRec = topRecommendedSet.contains(b.invoiceNo) || selectedInvs.contains(b.invoiceNo);
+                          if (aRec && !bRec) return -1;
+                          if (!aRec && bRec) return 1;
+
                           if (a.isExactMatch && !b.isExactMatch) return -1;
                           if (!a.isExactMatch && b.isExactMatch) return 1;
 
@@ -3694,152 +3865,283 @@ Kirim besok pagi ya pak bc''';
                           return b.invoiceNo.compareTo(a.invoiceNo);
                         });
 
-                        // Auto-select match terbaik jika belum dipilih dan cocok tepat
-                        if (selectedInv.isEmpty && filtered.isNotEmpty && filtered.first.isExactMatch) {
+                        // Auto-select match tunggal terbaik jika belum ada yang terpilih dan cocok tepat
+                        if (selectedInvs.isEmpty && filtered.isNotEmpty && filtered.first.isExactMatch) {
                           WidgetsBinding.instance.addPostFrameCallback((_) {
-                            if (selectedInv.isEmpty && dialogCtx.mounted) {
+                            if (selectedInvs.isEmpty && dialogCtx.mounted) {
                               setDialogState(() {
-                                selectedInv = filtered.first.invoiceNo;
+                                selectedInvs.add(filtered.first.invoiceNo);
                               });
                             }
                           });
                         }
 
-                        if (filtered.isEmpty) {
-                          return Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(16),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(Icons.search_off_rounded, color: Color(0xFF64748B), size: 40),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    q.isNotEmpty
-                                        ? 'Tidak ada faktur yang cocok dengan "$q".'
-                                        : 'Tidak ada faktur piutang yang ditemukan.',
-                                    style: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
-                                    textAlign: TextAlign.center,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                        }
+                        final double selectedTotal = selectedInvs.fold<double>(
+                          0.0,
+                          (acc, no) => acc + (candidateMap[no]?.remainingAmount ?? 0.0),
+                        );
+                        final double diffAmt = targetAmount > 0 ? (targetAmount - selectedTotal) : 0.0;
+                        final bool isKlop = targetAmount > 0 && selectedInvs.isNotEmpty && diffAmt.abs() <= 150;
 
-                        return ListView.separated(
-                          itemCount: filtered.length,
-                          separatorBuilder: (_, __) => const SizedBox(height: 6),
-                          itemBuilder: (ctx, i) {
-                            final cand = filtered[i];
-                            final isSel = selectedInv == cand.invoiceNo;
-                            final isExact = cand.isExactMatch;
-
-                            return InkWell(
-                              onTap: () => setDialogState(() => selectedInv = cand.invoiceNo),
-                              borderRadius: BorderRadius.circular(8),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (activeMultiMatches.isNotEmpty) ...[
+                              Container(
+                                margin: const EdgeInsets.only(bottom: 8),
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                                 decoration: BoxDecoration(
-                                  color: isSel
-                                      ? const Color(0xFF0284C7).withOpacity(0.25)
-                                      : (isExact ? const Color(0xFF064E3B).withOpacity(0.35) : const Color(0xFF1E293B)),
+                                  color: const Color(0xFF064E3B).withOpacity(0.35),
                                   borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(
-                                    color: isSel
-                                        ? const Color(0xFF38BDF8)
-                                        : (isExact
-                                            ? const Color(0xFF10B981)
-                                            : (cand.isUnpaid ? Colors.amber.withOpacity(0.3) : const Color(0xFF334155))),
-                                    width: isExact ? 1.5 : 1.0,
-                                  ),
+                                  border: Border.all(color: const Color(0xFF10B981).withOpacity(0.7)),
                                 ),
-                                child: Row(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Icon(
-                                      isSel ? Icons.radio_button_checked : Icons.radio_button_off,
-                                      color: isSel
-                                          ? const Color(0xFF38BDF8)
-                                          : (isExact ? const Color(0xFF10B981) : const Color(0xFF64748B)),
-                                      size: 18,
+                                    const Row(
+                                      children: [
+                                        Icon(Icons.auto_awesome_rounded, color: Color(0xFF34D399), size: 14),
+                                        SizedBox(width: 6),
+                                        Text(
+                                          'Rekomendasi Gabungan Faktur (KLOP):',
+                                          style: TextStyle(color: Color(0xFF6EE7B7), fontWeight: FontWeight.bold, fontSize: 11),
+                                        ),
+                                      ],
                                     ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Row(
-                                            children: [
-                                              Expanded(
-                                                child: Text(
-                                                  'Faktur #${cand.invoiceNo} - ${cand.customerName}${cand.city != null && cand.city!.isNotEmpty ? " (${cand.city})" : ""}',
-                                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
-                                                  overflow: TextOverflow.ellipsis,
-                                                ),
-                                              ),
-                                              if (isExact)
-                                                Container(
-                                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                  decoration: BoxDecoration(
-                                                    color: const Color(0xFF059669),
-                                                    borderRadius: BorderRadius.circular(4),
-                                                  ),
-                                                  child: const Row(
-                                                    mainAxisSize: MainAxisSize.min,
-                                                    children: [
-                                                      Icon(Icons.stars_rounded, color: Colors.white, size: 12),
-                                                      SizedBox(width: 4),
-                                                      Text('NOMINAL COCOK', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
-                                                    ],
-                                                  ),
-                                                ),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 3),
-                                          Text(
-                                            'Total: ${currencyFormatter.format(cand.totalAmount)}'
-                                            '${cand.remainingAmount > 0 && cand.remainingAmount < cand.totalAmount ? " (Sisa: ${currencyFormatter.format(cand.remainingAmount)})" : ""}'
-                                            '${cand.date != null ? " • Tgl: ${DateFormat('dd-MM-yyyy').format(cand.date!)}" : ""}'
-                                            ' | Status: ${cand.isUnpaid ? "Belum Lunas (UNPAID)" : "Lunas (PAID)"}',
-                                            style: TextStyle(
-                                              color: isExact
-                                                  ? const Color(0xFF6EE7B7)
-                                                  : (cand.isUnpaid ? Colors.amber : const Color(0xFF34D399)),
-                                              fontSize: 11,
+                                    const SizedBox(height: 6),
+                                    Wrap(
+                                      spacing: 6,
+                                      runSpacing: 6,
+                                      children: activeMultiMatches.map((m) {
+                                        final List<String> nos = ((m['invoiceNos'] as List?) ?? [])
+                                            .map((e) => e.toString().replaceAll('#', '').trim())
+                                            .where((e) => e.isNotEmpty)
+                                            .toList();
+                                        final toko = (m['toko'] ?? '').toString();
+                                        final tot = ((m['totalNominal'] as num?) ?? 0).toDouble();
+                                        final bool isCurrentlyApplied = nos.isNotEmpty &&
+                                            nos.every((n) => selectedInvs.contains(n)) &&
+                                            selectedInvs.length == nos.length;
+                                        return InkWell(
+                                          onTap: () {
+                                            setDialogState(() {
+                                              selectedInvs
+                                                ..clear()
+                                                ..addAll(nos);
+                                            });
+                                          },
+                                          borderRadius: BorderRadius.circular(6),
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                            decoration: BoxDecoration(
+                                              color: isCurrentlyApplied ? const Color(0xFF059669) : const Color(0xFF0F172A),
+                                              borderRadius: BorderRadius.circular(6),
+                                              border: Border.all(color: const Color(0xFF34D399)),
+                                            ),
+                                            child: Text(
+                                              '$toko: ${nos.map((n) => '#$n').join(' + ')} (${currencyFormatter.format(tot)})',
+                                              style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
                                             ),
                                           ),
-                                        ],
-                                      ),
+                                        );
+                                      }).toList(),
                                     ),
                                   ],
                                 ),
                               ),
-                            );
-                          },
+                            ],
+                            Expanded(
+                              child: filtered.isEmpty
+                                  ? Center(
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(16),
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(Icons.search_off_rounded, color: Color(0xFF64748B), size: 40),
+                                            const SizedBox(height: 8),
+                                            Text(
+                                              q.isNotEmpty
+                                                  ? 'Tidak ada faktur yang cocok dengan "$q".'
+                                                  : 'Tidak ada faktur piutang yang ditemukan.',
+                                              style: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
+                                              textAlign: TextAlign.center,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    )
+                                  : ListView.separated(
+                                      itemCount: filtered.length,
+                                      separatorBuilder: (_, __) => const SizedBox(height: 6),
+                                      itemBuilder: (ctx, i) {
+                                        final cand = filtered[i];
+                                        final isSel = selectedInvs.contains(cand.invoiceNo);
+                                        final isExact = cand.isExactMatch;
+                                        final isMultiRec = topRecommendedSet.contains(cand.invoiceNo);
+
+                                        return InkWell(
+                                          onTap: () => setDialogState(() {
+                                            if (isSel) {
+                                              selectedInvs.remove(cand.invoiceNo);
+                                            } else {
+                                              selectedInvs.add(cand.invoiceNo);
+                                            }
+                                          }),
+                                          borderRadius: BorderRadius.circular(8),
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                            decoration: BoxDecoration(
+                                              color: isSel
+                                                  ? const Color(0xFF0284C7).withOpacity(0.25)
+                                                  : ((isExact || isMultiRec) ? const Color(0xFF064E3B).withOpacity(0.35) : const Color(0xFF1E293B)),
+                                              borderRadius: BorderRadius.circular(8),
+                                              border: Border.all(
+                                                color: isSel
+                                                    ? const Color(0xFF38BDF8)
+                                                    : ((isExact || isMultiRec)
+                                                        ? const Color(0xFF10B981)
+                                                        : (cand.isUnpaid ? Colors.amber.withOpacity(0.3) : const Color(0xFF334155))),
+                                                width: (isExact || isMultiRec) ? 1.5 : 1.0,
+                                              ),
+                                            ),
+                                            child: Row(
+                                              children: [
+                                                Icon(
+                                                  isSel ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
+                                                  color: isSel
+                                                      ? const Color(0xFF38BDF8)
+                                                      : ((isExact || isMultiRec) ? const Color(0xFF10B981) : const Color(0xFF64748B)),
+                                                  size: 20,
+                                                ),
+                                                const SizedBox(width: 10),
+                                                Expanded(
+                                                  child: Column(
+                                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                                    children: [
+                                                      Row(
+                                                        children: [
+                                                          Expanded(
+                                                            child: Text(
+                                                              'Faktur #${cand.invoiceNo} - ${cand.customerName}${cand.city != null && cand.city!.isNotEmpty ? " (${cand.city})" : ""}',
+                                                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                                                              overflow: TextOverflow.ellipsis,
+                                                            ),
+                                                          ),
+                                                          if (isExact || isMultiRec)
+                                                            Container(
+                                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                              decoration: BoxDecoration(
+                                                                color: const Color(0xFF059669),
+                                                                borderRadius: BorderRadius.circular(4),
+                                                              ),
+                                                              child: Row(
+                                                                mainAxisSize: MainAxisSize.min,
+                                                                children: [
+                                                                  const Icon(Icons.stars_rounded, color: Colors.white, size: 12),
+                                                                  const SizedBox(width: 4),
+                                                                  Text(
+                                                                    isExact ? 'NOMINAL COCOK' : 'SARAN GABUNGAN',
+                                                                    style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                                                                  ),
+                                                                ],
+                                                              ),
+                                                            ),
+                                                        ],
+                                                      ),
+                                                      const SizedBox(height: 3),
+                                                      Text(
+                                                        'Total: ${currencyFormatter.format(cand.totalAmount)}'
+                                                        '${cand.remainingAmount > 0 && cand.remainingAmount < cand.totalAmount ? " (Sisa: ${currencyFormatter.format(cand.remainingAmount)})" : ""}'
+                                                        '${cand.date != null ? " • Tgl: ${DateFormat('dd-MM-yyyy').format(cand.date!)}" : ""}'
+                                                        ' | Status: ${cand.isUnpaid ? "Belum Lunas (UNPAID)" : "Lunas (PAID)"}',
+                                                        style: TextStyle(
+                                                          color: (isExact || isMultiRec)
+                                                              ? const Color(0xFF6EE7B7)
+                                                              : (cand.isUnpaid ? Colors.amber : const Color(0xFF34D399)),
+                                                          fontSize: 11,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                            ),
+                            if (selectedInvs.isNotEmpty) ...[
+                              const SizedBox(height: 10),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: isKlop ? const Color(0xFF064E3B).withOpacity(0.4) : const Color(0xFF1E293B),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: isKlop ? const Color(0xFF10B981) : const Color(0xFF38BDF8).withOpacity(0.5),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        'Terpilih (${selectedInvs.length} Faktur): ${currencyFormatter.format(selectedTotal)}',
+                                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    if (targetAmount > 0)
+                                      Text(
+                                        isKlop
+                                            ? '✅ KLOP (Selisih Rp 0)'
+                                            : (diffAmt > 0
+                                                ? 'Sisa: ${currencyFormatter.format(diffAmt)}'
+                                                : 'Kurang: ${currencyFormatter.format(diffAmt.abs())}'),
+                                        style: TextStyle(
+                                          color: isKlop ? const Color(0xFF34D399) : (diffAmt > 0 ? Colors.amberAccent : const Color(0xFF38BDF8)),
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 11,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 12),
+                            SizedBox(
+                              width: double.infinity,
+                              height: 44,
+                              child: ElevatedButton.icon(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: selectedInvs.isNotEmpty ? const Color(0xFF10B981) : const Color(0xFF334155),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                ),
+                                onPressed: selectedInvs.isNotEmpty
+                                    ? () {
+                                        final chosen = selectedInvs.toList()
+                                          ..sort((a, b) => (int.tryParse(a) ?? 0).compareTo(int.tryParse(b) ?? 0));
+                                        Navigator.pop(dialogCtx);
+                                        _confirmTransferPayments(chat, chosen);
+                                      }
+                                    : null,
+                                icon: const Icon(Icons.check_circle_rounded, color: Colors.white, size: 18),
+                                label: Text(
+                                  selectedInvs.isEmpty
+                                      ? 'Pilih Faktur Dahulu'
+                                      : (selectedInvs.length == 1
+                                          ? 'Konfirmasi Pembayaran Faktur #${selectedInvs.first}'
+                                          : 'Konfirmasi ${selectedInvs.length} Faktur (${selectedInvs.map((e) => "#$e").join(" + ")})'),
+                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                          ],
                         );
                       },
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 44,
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: selectedInv.isNotEmpty ? const Color(0xFF10B981) : const Color(0xFF334155),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                      ),
-                      onPressed: selectedInv.isNotEmpty
-                          ? () {
-                              Navigator.pop(dialogCtx);
-                              _confirmTransferPayment(chat, selectedInv);
-                            }
-                          : null,
-                      icon: const Icon(Icons.check_circle_rounded, color: Colors.white, size: 18),
-                      label: Text(
-                        selectedInv.isNotEmpty ? 'Konfirmasi Pembayaran Faktur #$selectedInv' : 'Pilih Faktur Dahulu',
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-                      ),
                     ),
                   ),
                 ],
@@ -4304,6 +4606,37 @@ Kirim besok pagi ya pak bc''';
                                 ),
                               ],
                             ),
+                            if (chat.transferInfo?['suggestedMultiMatches'] is List &&
+                                (chat.transferInfo!['suggestedMultiMatches'] as List).isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Builder(builder: (_) {
+                                final firstMatch = Map<String, dynamic>.from((chat.transferInfo!['suggestedMultiMatches'] as List).first as Map);
+                                final tokoName = (firstMatch['toko'] ?? '').toString();
+                                final nos = ((firstMatch['invoiceNos'] as List?) ?? []).map((e) => '#$e').join(' + ');
+                                return Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF064E3B).withOpacity(0.45),
+                                    borderRadius: BorderRadius.circular(4),
+                                    border: Border.all(color: const Color(0xFF10B981).withOpacity(0.6)),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(Icons.auto_awesome_rounded, color: Color(0xFF34D399), size: 11),
+                                      const SizedBox(width: 4),
+                                      Flexible(
+                                        child: Text(
+                                          'Saran Gabungan: $tokoName ($nos)',
+                                          style: const TextStyle(color: Color(0xFF6EE7B7), fontSize: 10, fontWeight: FontWeight.bold),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }),
+                            ],
                           ],
                         ],
                       ),

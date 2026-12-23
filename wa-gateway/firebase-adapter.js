@@ -937,10 +937,11 @@ class FirebaseAdapter {
     }
   }
 
-  async findMatchingReceivable(customerHint, amount, rawOcrText = '', visualFeatures = null, referenceNo = '') {
+  async findMatchingReceivable(customerHint, amount, rawOcrText = '', visualFeatures = null, referenceNo = '', options = {}) {
     if (!amount || amount <= 0) return null;
     const cleanHint = (customerHint || '').toUpperCase().trim();
     const upperOcr = (rawOcrText || '').toUpperCase();
+    const cleanOutgoing = (options?.outgoingContextHint || '').toUpperCase().trim();
     const cleanRef = (referenceNo || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
     const incomingDHash = visualFeatures?.dHash || '';
     const incomingEmbedding = visualFeatures?.embedding || null;
@@ -1036,8 +1037,11 @@ class FirebaseAdapter {
 
         if (filteredHint.includes(cleanToko) || cleanToko.includes(filteredHint)) return true;
         if (filteredHint === tokoInitials || hintInitials === filteredHint || tokoInitials === hintInitials) return true;
-        const hintWords = filteredHint.split(/\s+/).filter(w => w.length >= 3 && !['CV', 'PT', 'TOKO', 'WARUNG', 'MARKET', 'DAN', 'NOV', 'DES', 'JAN', 'FEB', 'MAR', 'APR', 'MEI', 'JUN', 'JUL', 'AGU', 'SEP', 'OKT'].includes(w));
-        if (hintWords.some(w => cleanToko.includes(w))) return true;
+        const stopTokens = new Set(['CV', 'PT', 'UD', 'PD', 'FA', 'TOKO', 'WARUNG', 'MARKET', 'FROZEN', 'FOOD', 'FF', 'DAN', 'YANG', 'DARI', 'UNTUK', 'SUDAH', 'ADA', 'YANG', 'NOV', 'DES', 'JAN', 'FEB', 'MAR', 'APR', 'MEI', 'JUN', 'JUL', 'AGU', 'SEP', 'OKT']);
+        const hintWords = filteredHint.split(/\s+/).filter(w => w.length >= 2 && !stopTokens.has(w));
+        const tokoWords = cleanToko.replace(/[()]/g, ' ').split(/\s+/).filter(w => w.length >= 2 && !stopTokens.has(w));
+        if (hintWords.some(w => w.length >= 3 && cleanToko.includes(w))) return true;
+        if (tokoWords.some(tw => tw.length >= 2 && hintWords.includes(tw))) return true;
 
         return false;
       };
@@ -1069,8 +1073,27 @@ class FirebaseAdapter {
         if (d) explicitInvNums.add(d[1]);
       }
 
+      // Extract invoice numbers mentioned in outgoing Admin context (e.g. "yang 664 dan 665?")
+      const outgoingInvNums = new Set();
+      if (cleanOutgoing) {
+        const outTagMatches = cleanOutgoing.match(/(?:#|INV(?:OICE)?\s*[:#-]?\s*|FAKTUR\s*#?\s*)(\d{2,5})\b/gi) || [];
+        for (const im of outTagMatches) {
+          const d = im.match(/(\d{2,5})$/);
+          if (d) outgoingInvNums.add(d[1]);
+        }
+        const standaloneNums = cleanOutgoing.match(/\b(\d{3,4})\b/g) || [];
+        for (const numStr of standaloneNums) {
+          const n = parseInt(numStr, 10);
+          if (n >= 100 && n <= 9999 && (n < 2020 || n > 2035)) {
+            outgoingInvNums.add(numStr);
+          }
+        }
+      }
+
       const exactAmountUnpaidList = [];
       const allUnpaidCandidates = [];
+      const allOpenInvoices = [];
+      const tokoToCustomerId = new Map();
 
       // 1. PRIORITAS UTAMA: Periksa transaksi & receivables
       let trDocs = [];
@@ -1114,24 +1137,37 @@ class FirebaseAdapter {
         const remaining = Math.max(0, total - paid);
         const targetAmt = remaining > 0 ? remaining : total;
 
-        const amountDiff = Math.abs(targetAmt - amount);
-        const isAmountMatch = amountDiff <= 150 || (targetAmt > 1000000 && amount > 10000 && Math.abs(Math.floor(targetAmt / 1000) - amount) <= 1);
-        if (!isAmountMatch) return;
-
         let trDate = null;
         if (d.date && typeof d.date.toDate === 'function') trDate = d.date.toDate();
         else if (d.date) trDate = new Date(d.date);
 
+        const custId = String(d.customerId || '').trim();
+        if (custId && toko) {
+          tokoToCustomerId.set(toko.replace(/\([^)]*\)/g, '').trim(), custId);
+          if (fullCust) tokoToCustomerId.set(fullCust.replace(/\([^)]*\)/g, '').trim(), custId);
+          if (fullAlias) tokoToCustomerId.set(fullAlias.replace(/\([^)]*\)/g, '').trim(), custId);
+        }
+
         const item = {
           noInvoice,
           toko,
-          customerId: d.customerId || '',
+          fullCust,
+          customerId: custId,
           nominal: targetAmt,
           isLunas: false,
           docId: id,
           fromTransaction: true,
           trDate,
         };
+
+        if (noInvoice && targetAmt > 0) {
+          allOpenInvoices.push(item);
+        }
+
+        const amountDiff = Math.abs(targetAmt - amount);
+        const isAmountMatch = amountDiff <= 150 || (targetAmt > 1000000 && amount > 10000 && Math.abs(Math.floor(targetAmt / 1000) - amount) <= 1);
+        if (!isAmountMatch) return;
+
         exactAmountUnpaidList.push(item);
         allUnpaidCandidates.push(item);
       });
@@ -1149,31 +1185,45 @@ class FirebaseAdapter {
           const d = doc.data();
           if (d.isLunas) return;
           const noInvoice = String(d.noInvoice || d.invoiceNo || '').replace(/\D/g, '');
-          if (allUnpaidCandidates.some(c => c.noInvoice === noInvoice)) return;
           const toko = (d.toko || d.customerName || '').toUpperCase();
           const nominal = Number(d.nominal || d.totalTagihan || d.total || 0);
-          const paid = Number(d.paidAmount || 0);
+          const paid = Number(d.paidAmount || (Array.isArray(d.payments) ? d.payments.reduce((s, p) => s + (Number(p.amount) || 0), 0) : 0));
           const remaining = Math.max(0, nominal - paid);
           const targetAmt = remaining > 0 ? remaining : nominal;
-
-          const amountDiff = Math.abs(targetAmt - amount);
-          const isAmountMatch = amountDiff <= 150 || (targetAmt > 1000000 && amount > 10000 && Math.abs(Math.floor(targetAmt / 1000) - amount) <= 1);
-          if (!isAmountMatch) return;
 
           let trDate = null;
           if (d.tanggal && typeof d.tanggal.toDate === 'function') trDate = d.tanggal.toDate();
           else if (d.tanggal) trDate = new Date(d.tanggal);
 
+          const resolvedCustId = String(d.customerId || tokoToCustomerId.get(toko.replace(/\([^)]*\)/g, '').trim()) || '').trim();
           const item = {
             noInvoice,
             toko,
-            customerId: d.customerId || '',
+            fullCust: toko,
+            customerId: resolvedCustId,
             nominal: targetAmt,
             isLunas: false,
             docId: doc.id,
             fromTransaction: false,
             trDate,
           };
+
+          // Update exact remaining balance in allOpenInvoices if receivables has more accurate partial paidAmount
+          if (noInvoice && targetAmt > 0) {
+            const existingOpen = allOpenInvoices.find(x => x.noInvoice === noInvoice);
+            if (existingOpen) {
+              existingOpen.nominal = targetAmt;
+            } else {
+              allOpenInvoices.push(item);
+            }
+          }
+
+          if (allUnpaidCandidates.some(c => c.noInvoice === noInvoice)) return;
+
+          const amountDiff = Math.abs(targetAmt - amount);
+          const isAmountMatch = amountDiff <= 150 || (targetAmt > 1000000 && amount > 10000 && Math.abs(Math.floor(targetAmt / 1000) - amount) <= 1);
+          if (!isAmountMatch) return;
+
           exactAmountUnpaidList.push(item);
           allUnpaidCandidates.push(item);
         });
@@ -1187,11 +1237,17 @@ class FirebaseAdapter {
         if (explicitInvNums.has(c.noInvoice)) {
           score += 50;
           reasons.push(`No.Faktur #${c.noInvoice}`);
+        } else if (outgoingInvNums.has(c.noInvoice)) {
+          score += 35;
+          reasons.push(`Konteks Chat #${c.noInvoice}`);
         }
 
         if (isNameMatched(c.toko, cleanHint)) {
           score += 35;
           reasons.push('Nama/ESL cocok');
+        } else if (cleanOutgoing && isNameMatched(c.toko, cleanOutgoing)) {
+          score += 20;
+          reasons.push('Konteks chat toko cocok');
         }
 
         // ONNX Visual Profile lookup
@@ -1233,30 +1289,272 @@ class FirebaseAdapter {
 
       scored.sort((a, b) => (b.confidenceScore - a.confidenceScore) || (Number(b.noInvoice || 0) - Number(a.noInvoice || 0)));
 
-      if (scored.length === 0) return null;
+      if (scored.length > 0) {
+        const top1 = scored[0];
+        const top2 = scored[1] || null;
+        const isUniqueOrClearLead = !top2 || (top1.confidenceScore - top2.confidenceScore >= 15);
 
-      const top1 = scored[0];
-      const top2 = scored[1] || null;
-      const isUniqueOrClearLead = !top2 || (top1.confidenceScore - top2.confidenceScore >= 15);
+        if (top1.confidenceScore >= 45 && isUniqueOrClearLead) {
+          console.log(`[MULTI-SIGNAL MATCH] 🎯 #${top1.noInvoice} (${top1.toko}) Skor=${top1.confidenceScore} [${top1.matchReasons.join(', ')}]`);
+          try {
+            if (this.mode === 'admin' && top1.fromTransaction) {
+              const recSnapUp = await this.db.collection('receivables').where('noInvoice', '==', top1.noInvoice).get();
+              recSnapUp.forEach(rDoc => {
+                if (Math.abs(Number(rDoc.data().nominal || 0) - top1.nominal) > 100) {
+                  rDoc.ref.update({ nominal: top1.nominal });
+                }
+              });
+            }
+          } catch (_) {}
+          return { ...top1, topCandidates: scored.slice(0, 3) };
+        }
 
-      if (top1.confidenceScore >= 45 && isUniqueOrClearLead) {
-        console.log(`[MULTI-SIGNAL MATCH] 🎯 #${top1.noInvoice} (${top1.toko}) Skor=${top1.confidenceScore} [${top1.matchReasons.join(', ')}]`);
-        try {
-          if (this.mode === 'admin' && top1.fromTransaction) {
-            const recSnapUp = await this.db.collection('receivables').where('noInvoice', '==', top1.noInvoice).get();
-            recSnapUp.forEach(rDoc => {
-              if (Math.abs(Number(rDoc.data().nominal || 0) - top1.nominal) > 100) {
-                rDoc.ref.update({ nominal: top1.nominal });
-              }
-            });
-          }
-        } catch (_) {}
-        return { ...top1, topCandidates: scored.slice(0, 3) };
+        if (scored.some(s => s.confidenceScore > 0)) {
+          console.log(`[MULTI-SIGNAL AMBIGUOUS] ⚠️ Kandidat terlalu dekat/skor rendah: ${scored.slice(0, 3).map(s => `#${s.noInvoice}(${s.toko}:${s.confidenceScore})`).join(' vs ')}`);
+          return { ambiguous: true, candidates: scored.slice(0, 3) };
+        }
       }
 
-      if (scored.some(s => s.confidenceScore > 0)) {
-        console.log(`[MULTI-SIGNAL AMBIGUOUS] ⚠️ Kandidat terlalu dekat/skor rendah: ${scored.slice(0, 3).map(s => `#${s.noInvoice}(${s.toko}:${s.confidenceScore})`).join(' vs ')}`);
-        return { ambiguous: true, candidates: scored.slice(0, 3) };
+      // 3. TAHAP B: PENCARIAN GABUNGAN MULTI-FAKTUR (SUBSET-SUM PER TOKO, OPSI 1)
+      if (!options?.skipMultiMatch && allOpenInvoices.length >= 2) {
+        const customerGroups = new Map();
+        for (const inv of allOpenInvoices) {
+          const normToko = (inv.toko || inv.fullCust || '').replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+          const groupKey = inv.customerId ? `ID:${inv.customerId}` : `NAME:${normToko}`;
+          if (!normToko && !inv.customerId) continue;
+          if (!customerGroups.has(groupKey)) {
+            customerGroups.set(groupKey, {
+              groupKey,
+              toko: inv.toko || inv.fullCust || normToko,
+              customerId: inv.customerId || '',
+              invoices: [],
+            });
+          }
+          const grp = customerGroups.get(groupKey);
+          if (!grp.invoices.some(x => x.noInvoice === inv.noInvoice)) {
+            grp.invoices.push(inv);
+          }
+        }
+
+        const slipDate = this.parseSlipDateTime(options?.rawDate || '', rawOcrText, null);
+        const slipDateLimitMs = (slipDate && !isNaN(slipDate.getTime())) ? (slipDate.getTime() + 36 * 60 * 60 * 1000) : null;
+        const TOLERANCE_RP = 150;
+        const rawMatchedCombos = [];
+
+        for (const grp of customerGroups.values()) {
+          if (grp.invoices.length < 2) continue;
+
+          // Urutkan FIFO (faktur terlama ke terbaru), dahulukan yang disebut di chat jika > 22 nota
+          const sortedInvs = [...grp.invoices].sort((a, b) => {
+            const ta = a.trDate && !isNaN(a.trDate.getTime()) ? a.trDate.getTime() : 0;
+            const tb = b.trDate && !isNaN(b.trDate.getTime()) ? b.trDate.getTime() : 0;
+            if (ta !== tb) return ta - tb;
+            return (parseInt(a.noInvoice, 10) || 0) - (parseInt(b.noInvoice, 10) || 0);
+          });
+
+          let pool = sortedInvs;
+          if (pool.length > 22) {
+            const priority = pool.filter(x => explicitInvNums.has(x.noInvoice) || outgoingInvNums.has(x.noInvoice));
+            const rest = pool.filter(x => !explicitInvNums.has(x.noInvoice) && !outgoingInvNums.has(x.noInvoice));
+            pool = [...priority, ...rest].slice(0, 22);
+          }
+
+          const totalPool = pool.reduce((s, x) => s + x.nominal, 0);
+          if (totalPool + TOLERANCE_RP < amount) continue;
+
+          const byAmtDesc = [...pool].sort((a, b) => b.nominal - a.nominal);
+          const max5Sum = byAmtDesc.slice(0, Math.min(5, byAmtDesc.length)).reduce((s, x) => s + x.nominal, 0);
+          if (max5Sum + TOLERANCE_RP < amount) continue;
+
+          const foundForGroup = [];
+          const seenKeys = new Set();
+          const maxK = Math.min(5, pool.length);
+
+          // Iterative deepening k = 2..5 agar pasangan 2 faktur selalu diprioritaskan
+          for (let targetK = 2; targetK <= maxK; targetK++) {
+            const searchK = (startIdx, current, currentSum) => {
+              if (foundForGroup.length >= 3) return;
+              if (current.length === targetK) {
+                if (Math.abs(currentSum - amount) <= TOLERANCE_RP) {
+                  const key = current.map(x => x.noInvoice).sort().join(',');
+                  if (!seenKeys.has(key)) {
+                    seenKeys.add(key);
+                    foundForGroup.push({
+                      invoices: [...current],
+                      totalNominal: currentSum,
+                    });
+                  }
+                }
+                return;
+              }
+              const need = targetK - current.length;
+              if (startIdx + need > pool.length) return;
+              for (let i = startIdx; i <= pool.length - need; i++) {
+                const nextSum = currentSum + pool[i].nominal;
+                if (nextSum > amount + TOLERANCE_RP) continue;
+                searchK(i + 1, [...current, pool[i]], nextSum);
+                if (foundForGroup.length >= 3) return;
+              }
+            };
+            searchK(0, [], 0);
+            if (foundForGroup.length > 0) break;
+          }
+
+          for (const fc of foundForGroup) {
+            rawMatchedCombos.push({
+              toko: grp.toko,
+              customerId: grp.customerId,
+              invoices: fc.invoices,
+              totalNominal: fc.totalNominal,
+              oldestPoolCount: pool.length,
+              isFifoHead: fc.invoices.every((x, idx) => pool[idx] && pool[idx].noInvoice === x.noInvoice),
+            });
+          }
+        }
+
+        if (rawMatchedCombos.length > 0) {
+          const isSingleUniqueCombo = rawMatchedCombos.length === 1;
+          const scoredCombos = rawMatchedCombos.map(mc => {
+            let score = 0;
+            const reasons = [];
+
+            const ocrInvHits = mc.invoices.filter(x => explicitInvNums.has(x.noInvoice)).length;
+            const outInvHits = mc.invoices.filter(x => outgoingInvNums.has(x.noInvoice)).length;
+
+            if (ocrInvHits === mc.invoices.length) {
+              score += 55;
+              reasons.push(`No.Faktur cocok semua (#${mc.invoices.map(x => x.noInvoice).join('+#')})`);
+            } else if (ocrInvHits > 0) {
+              score += 30;
+              reasons.push(`${ocrInvHits} No.Faktur di struk cocok`);
+            }
+
+            if (outInvHits >= 2 && outInvHits === mc.invoices.length) {
+              score += 45;
+              reasons.push(`Konteks chat Admin cocok (#${mc.invoices.map(x => x.noInvoice).join('+#')})`);
+            } else if (outInvHits > 0) {
+              score += 25;
+              reasons.push(`Konteks chat Admin sebut ${outInvHits} faktur`);
+            }
+
+            const ocrNameHit = isNameMatched(mc.toko, cleanHint);
+            const outNameHit = Boolean(cleanOutgoing && isNameMatched(mc.toko, cleanOutgoing));
+            if (ocrNameHit) {
+              score += 35;
+              reasons.push('Nama/ESL toko cocok');
+            } else if (outNameHit) {
+              score += 25;
+              reasons.push('Konteks chat sebut toko');
+            }
+
+            let onnxStrongMatch = false;
+            const profileKey = (mc.customerId || mc.toko || '').toUpperCase().trim();
+            const profile = this.customerProfiles.get(profileKey) || this.customerProfiles.get(mc.toko) || null;
+            if (profile && incomingEmbedding) {
+              const { bestSim, bankMatch } = onnxMatcher.scoreCustomerVisual(profile.prototypes, incomingEmbedding, incomingBank);
+              if (bestSim >= 0.88) {
+                score += 30;
+                reasons.push(`ONNX Visual ${(bestSim * 100).toFixed(0)}%`);
+                if (bankMatch) onnxStrongMatch = true;
+              } else if (bestSim >= 0.82) {
+                score += 20;
+                reasons.push(`ONNX Visual ${(bestSim * 100).toFixed(0)}%`);
+              }
+              if (bankMatch) {
+                score += 10;
+                reasons.push(`Bank ${incomingBank}`);
+              }
+            }
+
+            let dateValid = true;
+            if (slipDateLimitMs) {
+              const hasFutureInv = mc.invoices.some(x => x.trDate && !isNaN(x.trDate.getTime()) && x.trDate.getTime() > slipDateLimitMs);
+              if (hasFutureInv) {
+                dateValid = false;
+                score -= 25;
+                reasons.push('Tanggal nota > tanggal transfer');
+              } else {
+                score += 15;
+                reasons.push('Tanggal nota valid');
+              }
+            }
+
+            if (mc.isFifoHead) {
+              score += 10;
+              reasons.push('Urutan piutang terlama (FIFO)');
+            }
+
+            if (isSingleUniqueCombo) {
+              score += 20;
+              reasons.push('Kombinasi unik 1 toko di database');
+            }
+
+            const hasOwnerEvidence = Boolean(
+              ocrInvHits > 0 ||
+              ocrNameHit ||
+              (outInvHits >= 2) ||
+              (outNameHit && outInvHits >= 1) ||
+              (outNameHit && isSingleUniqueCombo) ||
+              onnxStrongMatch
+            );
+
+            return {
+              ...mc,
+              score,
+              reasons,
+              dateValid,
+              hasOwnerEvidence,
+              invoiceNos: mc.invoices.map(x => x.noInvoice),
+            };
+          });
+
+          scoredCombos.sort((a, b) => (b.score - a.score) || (a.invoices.length - b.invoices.length));
+
+          const serializedCombos = scoredCombos.slice(0, 3).map(c => ({
+            toko: c.toko,
+            customerId: c.customerId,
+            invoiceNos: c.invoiceNos,
+            invoices: c.invoices.map(i => ({
+              noInvoice: i.noInvoice,
+              nominal: i.nominal,
+              trDate: i.trDate && !isNaN(i.trDate.getTime()) ? i.trDate.toISOString() : null,
+            })),
+            totalNominal: c.totalNominal,
+            score: c.score,
+            matchReasons: c.reasons,
+            hasOwnerEvidence: c.hasOwnerEvidence,
+          }));
+
+          const topCombo = scoredCombos[0];
+          const secondCombo = scoredCombos[1] || null;
+          const isLeadClear = !secondCombo || (topCombo.score - secondCombo.score >= 15);
+
+          if (topCombo.hasOwnerEvidence && topCombo.dateValid && topCombo.score >= 45 && isLeadClear) {
+            console.log(`[MULTI-INVOICE AUTO-MATCH] 🎯 ${topCombo.toko} [${topCombo.invoiceNos.map(n => `#${n}`).join(' + ')}] = Rp ${topCombo.totalNominal.toLocaleString('id-ID')} | Skor=${topCombo.score} [${topCombo.reasons.join(', ')}]`);
+            return {
+              isMultiMatch: true,
+              isAutoMatchEligible: true,
+              noInvoice: topCombo.invoiceNos[0],
+              invoiceNos: topCombo.invoiceNos,
+              invoices: topCombo.invoices,
+              toko: topCombo.toko,
+              customerId: topCombo.customerId,
+              isLunas: false,
+              confidenceScore: topCombo.score,
+              matchReasons: topCombo.reasons,
+              suggestedMultiMatches: serializedCombos,
+            };
+          }
+
+          console.log(`[MULTI-INVOICE RECOMMEND] 💡 Ditemukan ${serializedCombos.length} kandidat gabungan (Opsi 1 tahan untuk konfirmasi): ${serializedCombos.map(c => `${c.toko}[${c.invoiceNos.map(n => `#${n}`).join('+')}]`).join(' | ')}`);
+          return {
+            isMultiMatch: true,
+            isAutoMatchEligible: false,
+            ambiguous: true,
+            candidates: [],
+            suggestedMultiMatches: serializedCombos,
+          };
+        }
       }
 
       return null;
