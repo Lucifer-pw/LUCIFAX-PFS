@@ -469,8 +469,8 @@ class WavisInteractiveEngine {
       }
     }
 
-    // 3. Cek Pola Revisi PO / Tukar Barang / Hapus Barang / Tambah Barang
-    const revisionPattern = /\b(revisi|ubah|ganti|tambah|tambahkan|tambahan|kurang|batal|edit|tukar|hapus|buang|hilangkan|cancel|coret)\b[\s\S]*?\b(po|order|pesanan|k|karton|ktn|krton|krt|dus|box|jadi|pcs|pack|pak|bal|ball|roll|rol|dengan|ke|saja|aja)\b|\b(revisi|ubah|ganti|tukar|hapus|batalkan|tambah|tambahkan|tambahan)\s+(?:po|item|barang|orderan|tambahan)?\b|^(?:tolong\s+|mohon\s+)?(?:tambah|tambahkan|tambahan)\b|\b(?:di\s*ganti|di\s*tukar|di\s*hapus|hapus\s*saja|dihapus\s*saja|di\s*buang|buang\s*saja|dibuang\s*saja|di\s*tambah(?:kan)?)\b|\b(cuman|cuma|hanya|saja|sj|sja|harusnya)\b[\s\S]*?\b(po|order|pesanan|item|barang|k|ktn|karton|dus|box|pcs|pack|pak|bal|ball|roll|rol)\b|\b(po|order|pesanan)\b[\s\S]*?\b(cuman|cuma|hanya|saja|sj|sja|harusnya)\b/i;
+    // 3. Cek Pola Revisi PO / Tukar Barang / Hapus Barang / Tambah Barang / Pembatalan Lapangan
+    const revisionPattern = /\b(revisi|d\s*revisi|direvisi|ubah|ganti|tambah|tambahkan|tambahan|kurang|batal|d\s*batalkan|dibatalkan|edit|tukar|hapus|d\s*hapus|buang|hilangkan|cancel|coret)\b[\s\S]*?\b(po|order|pesanan|k|karton|ktn|krton|krt|dus|box|jadi|pcs|pack|pak|bal|ball|roll|rol|dengan|ke|saja|aja)\b|\b(revisi|d\s*revisi|direvisi|ubah|ganti|tukar|hapus|batalkan|d\s*batalkan|dibatalkan|tambah|tambahkan|tambahan)\s*(?:po|item|barang|orderan|tambahan)?\b|^(?:tolong\s+|mohon\s+)?(?:tambah|tambahkan|tambahan)\b|\b(?:di\s*ganti|d\s*ganti|di\s*tukar|d\s*tukar|di\s*hapus|d\s*hapus|hapus\s*saja|dihapus\s*saja|di\s*buang|buang\s*saja|dibuang\s*saja|di\s*batalkan|d\s*batalkan|di\s*tambah(?:kan)?|lupa\s+(?:tdk|tidak|gk|ga|nggak)\s+d?\s*bawakan|(?:jadi\s+)?(?:tdk|tidak|gk|ga|nggak)\s+(?:d?\s*)?(?:terkirim|kebawa))\b|\b(cuman|cuma|hanya|saja|sj|sja|harusnya)\b[\s\S]*?\b(po|order|pesanan|item|barang|k|ktn|karton|dus|box|pcs|pack|pak|bal|ball|roll|rol)\b|\b(po|order|pesanan)\b[\s\S]*?\b(cuman|cuma|hanya|saja|sj|sja|harusnya)\b/i;
     if (revisionPattern.test(clean)) {
       return 'REVISE_PO';
     }
@@ -484,7 +484,7 @@ class WavisInteractiveEngine {
     const invoicePattern = /\b(faktur|invoice|nota)\b|\b(?:data|cek|tampilkan|tapilkan|lihat|info|kirimkan)\s+po\b|\b(?:list|daftar)\s+po\b|\bpo\s*(?:no|nomor|nomer|#)?\s*\d{2,6}\b/i;
 
     if (invoicePattern.test(clean) || isPdfRequest || (isListOrRekap && hasMonth)) {
-      if (/\b(revisi|ubah|ganti|tambah|tambahkan|kurang|batal|edit|tukar|hapus|dihapus|di\s*hapus|buang|dibuang|cancel|coret|cuman|cuma|hanya|saja|sj|sja|harusnya)\b/i.test(clean)) {
+      if (/\b(revisi|d\s*revisi|direvisi|ubah|ganti|tambah|tambahkan|kurang|batal|d\s*batalkan|dibatalkan|edit|tukar|hapus|dihapus|di\s*hapus|d\s*hapus|buang|dibuang|cancel|coret|cuman|cuma|hanya|saja|sj|sja|harusnya)\b/i.test(clean)) {
         return 'REVISE_PO';
       }
 
@@ -536,6 +536,123 @@ class WavisInteractiveEngine {
     }
 
     return 'UNKNOWN';
+  }
+
+  /**
+   * Cari SEMUA Pelanggan yang Cocok dari Teks Query beserta token yang cocok (urut kemunculan)
+   */
+  matchCustomersFromQuery(text, customers) {
+    const clean = normalizeText(text);
+    if (!clean || !Array.isArray(customers) || customers.length === 0) return [];
+
+    const matches = [];
+    const seenIds = new Set();
+    const recordMatch = (c, tokenText, pos) => {
+      if (!c) return;
+      const key = c.id || normalizeText(c.customerName || c.name || c.aliasName || '');
+      if (!key) return;
+      if (seenIds.has(key)) {
+        const existing = matches.find(m => m.key === key);
+        if (existing && tokenText && !existing.matchedTokens.includes(tokenText)) {
+          existing.matchedTokens.push(tokenText);
+        }
+        return;
+      }
+      seenIds.add(key);
+      matches.push({
+        key,
+        customer: c,
+        matchedTokens: tokenText ? [tokenText] : [],
+        pos: typeof pos === 'number' && pos >= 0 ? pos : 999999,
+      });
+    };
+
+    const rules = this.autoPoProcessor?.cachedRules || [];
+    for (const rule of rules) {
+      if (rule.type === 'customer_alias') {
+        const kw = normalizeText(rule.keyword || '');
+        if (kw.length >= 2) {
+          const kwPattern = new RegExp('(^|\\s)(' + kw.replace(/\s+/g, '\\s+') + ')(?=\\s|$)', 'i');
+          const m = clean.match(kwPattern);
+          if (m) {
+            const normMapped = normalizeText(rule.mappedValue || '');
+            const mappedParts = (rule.mappedValue || '')
+              .replace(/[()]/g, ' ')
+              .split(/\s+/)
+              .map(p => normalizeText(p))
+              .filter(p => p.length >= 2 && !['ff', 'frozen', 'food', 'toko', 'cv', 'pt', 'ud'].includes(p));
+
+            const found = customers.find(c => {
+              if (rule.targetId && c.id === rule.targetId) return true;
+              const cName = normalizeText(c.customerName || c.name || '');
+              const cAlias = normalizeText(c.aliasName || c.alias || '');
+              if (cName === normMapped || cAlias === normMapped) return true;
+              if (cName.length >= 2 && (normMapped.includes(cName) || cName.includes(normMapped))) return true;
+              if (cAlias.length >= 2 && (normMapped.includes(cAlias) || cAlias.includes(normMapped))) return true;
+              for (const mp of mappedParts) {
+                if (cName.includes(mp) || cAlias.includes(mp)) return true;
+              }
+              return false;
+            });
+            if (found) recordMatch(found, m[2], m.index);
+          }
+        }
+      }
+    }
+
+    const initialsBlacklist = ['pak', 'mas', 'kak', 'bu', 'ibu', 'om', 'dan', 'ke', 'di', 'ada', 'ff', 'pt', 'cv', 'ud', 'tdk', 'd', 'yg'];
+
+    for (const c of customers) {
+      const alias = normalizeText(c.aliasName || c.alias || '');
+      const name = normalizeText(c.customerName || c.name || '');
+      const getInitials = (s) => s.split(/\s+/).filter(w => w.length > 0 && !['ff', 'frozen', 'food', 'cv', 'pt', 'toko', 'ud'].includes(w)).map(w => w[0]).join('');
+      const aliasInitials = getInitials(alias);
+      const nameInitials = getInitials(name);
+
+      if (aliasInitials.length >= 2 && !initialsBlacklist.includes(aliasInitials)) {
+        const initPat = new RegExp('(^|\\s)(' + aliasInitials + ')(?=\\s|$)', 'i');
+        const m = clean.match(initPat);
+        if (m) recordMatch(c, m[2], m.index);
+      }
+      if (nameInitials.length >= 2 && !initialsBlacklist.includes(nameInitials)) {
+        const initPat = new RegExp('(^|\\s)(' + nameInitials + ')(?=\\s|$)', 'i');
+        const m = clean.match(initPat);
+        if (m) recordMatch(c, m[2], m.index);
+      }
+    }
+
+    for (const c of customers) {
+      const alias = normalizeText(c.aliasName || c.alias || '');
+      if (alias.length >= 2) {
+        const aliasPattern = new RegExp('(^|\\s)(' + alias.replace(/\s+/g, '\\s+') + ')(?=\\s|$)', 'i');
+        const m = clean.match(aliasPattern);
+        if (m) recordMatch(c, m[2], m.index);
+
+        const rootAlias = alias.replace(/\b(ff|frozen|food)\b/g, '').trim();
+        if (rootAlias.length >= 2) {
+          const rootPattern = new RegExp('(^|\\s)(' + rootAlias.replace(/\s+/g, '\\s+') + ')(?=\\s|$)', 'i');
+          const mr = clean.match(rootPattern);
+          if (mr) recordMatch(c, mr[2], mr.index);
+        }
+      }
+    }
+
+    for (const c of customers) {
+      const name = normalizeText(c.customerName || c.name || '');
+      if (name.length >= 3) {
+        const idx = clean.indexOf(name);
+        if (idx !== -1) recordMatch(c, name, idx);
+      }
+      const rootName = name.replace(/\b(ff|frozen|food|toko|cv|pt)\b/g, '').trim();
+      if (rootName.length >= 2) {
+        const rootPattern = new RegExp('(^|\\s)(' + rootName.replace(/\s+/g, '\\s+') + ')(?=\\s|$)', 'i');
+        const mr = clean.match(rootPattern);
+        if (mr) recordMatch(c, mr[2], mr.index);
+      }
+    }
+
+    matches.sort((a, b) => a.pos - b.pos);
+    return matches;
   }
 
   /**
@@ -1731,12 +1848,70 @@ class WavisInteractiveEngine {
   }
 
   /**
-   * Menangani Revisi Pesanan PO (SOP Bisnis: PENDING revisi otomatis, DIKIRIM wajib manual kasir/admin)
+   * Memecah pesan revisi menjadi segmen per customer bila menyebut >= 2 customer berbeda (misal: "1. AW FF ... \n 2. ... MMM ...")
+   */
+  splitRevisionSegmentsByCustomer(rawText, customers) {
+    const text = String(rawText || '');
+    const allMatches = this.matchCustomersFromQuery(text, customers);
+    if (allMatches.length <= 1) {
+      return [];
+    }
+
+    const lines = text.split(/\r?\n/);
+    const segmentsByKey = new Map();
+    let currentKey = null;
+
+    const stripCustomerTokens = (line, matchedTokens) => {
+      let out = String(line || '');
+      for (const tok of (matchedTokens || [])) {
+        if (!tok) continue;
+        const escaped = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+        out = out.replace(new RegExp(`(^|\\s)${escaped}(?=\\s|$|[.,:;])`, 'gi'), '$1');
+      }
+      return out.replace(/\s+/g, ' ').trim();
+    };
+
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) continue;
+
+      const lineMatches = this.matchCustomersFromQuery(trimmed, customers);
+      if (lineMatches.length >= 1) {
+        const primary = lineMatches[0];
+        currentKey = primary.key;
+        if (!segmentsByKey.has(currentKey)) {
+          segmentsByKey.set(currentKey, {
+            customer: primary.customer,
+            lines: [],
+          });
+        }
+        const cleanedLine = stripCustomerTokens(trimmed, primary.matchedTokens);
+        if (cleanedLine && !/^[0-9]+[.)\-*+:]*$/.test(cleanedLine)) {
+          segmentsByKey.get(currentKey).lines.push(cleanedLine);
+        }
+      } else if (currentKey) {
+        // Baris lanjutan dari poin sebelumnya (misal lanjutan kalimat di poin 2), abaikan penutup generik
+        if (/^(?:mhn|mohon|tolong)\s+invoice\s+(?:d\s*revisi|di\s*revisi|direvisi)$/i.test(trimmed)) {
+          continue;
+        }
+        segmentsByKey.get(currentKey).lines.push(trimmed);
+      }
+    }
+
+    return Array.from(segmentsByKey.values())
+      .map(seg => ({
+        customer: seg.customer,
+        text: seg.lines.join('\n').trim(),
+      }))
+      .filter(seg => seg.text.length > 0);
+  }
+
+  /**
+   * Menangani Revisi Pesanan PO (SOP Bisnis: PENDING revisi otomatis, DIKIRIM/PARSIAL wajib manual kasir/admin)
+   * Mendukung revisi 1 customer maupun multi-customer dalam 1 pesan.
    */
   async handlePoRevision(payload, senderName = 'Kak') {
     const text = typeof payload === 'string' ? payload : (payload.messageText || '');
-    const clean = normalizeText(text);
-
     if (this.autoPoProcessor && typeof this.autoPoProcessor.refreshCacheIfNeeded === 'function') {
       await this.autoPoProcessor.refreshCacheIfNeeded();
     }
@@ -1744,11 +1919,99 @@ class WavisInteractiveEngine {
     const products = this.autoPoProcessor?.cachedProducts || [];
     const db = this.firebaseAdapter?.db || this.firebaseAdapter?.clientDb;
 
+    // Cek apakah pesan tidak menyebut nomor faktur eksplisit & menyebut >= 2 customer berbeda (multi-customer batch)
+    const hasExplicitInv = /(?:invoice|faktur|nota|po|#)\s*[:#.]?\s*(\d{2,6})(?!\s*(?:k|ktn|krtn|krt|karton|dus|box|pcs|pc|pack|pak|bal|ball|roll|rol|kg|gr|gram|g|item)\b)/i.test(text);
+    const hasQuoteInv = Boolean(payload && (payload.quotedStanzaId || payload.quotedInvoiceNo));
+    if (!hasExplicitInv && !hasQuoteInv && !(payload && payload.mockInvoice) && customers.length > 0) {
+      const segments = this.splitRevisionSegmentsByCustomer(text, customers);
+      if (segments.length >= 2) {
+        const segmentOutputs = [];
+        let anyUpdated = false;
+        const updatedInvNos = [];
+
+        for (let i = 0; i < segments.length; i++) {
+          const seg = segments[i];
+          const res = await this._handleSinglePoRevision(
+            { ...(typeof payload === 'object' ? payload : {}), messageText: seg.text, chatDocId: null },
+            senderName,
+            { customers, products, db, forcedCustomer: seg.customer, isBatchItem: true }
+          );
+          if (res && res._updated) {
+            anyUpdated = true;
+            if (res.invoiceNo) updatedInvNos.push(res.invoiceNo);
+          }
+          const custLabel = seg.customer.aliasName
+            ? `${seg.customer.aliasName} (${seg.customer.customerName || ''})`.replace(/\(\s*\)$/, '').trim()
+            : (seg.customer.customerName || seg.customer.name || 'Pelanggan');
+          segmentOutputs.push({
+            index: i + 1,
+            custLabel,
+            reply: typeof res === 'string' ? res : res.reply,
+            rejected: Boolean(res?._rejected),
+            updated: Boolean(res?._updated),
+            invoiceNo: res?.invoiceNo || null,
+            statusFaktur: res?.statusFaktur || null,
+          });
+        }
+
+        if (anyUpdated && payload && payload.chatDocId && this.firebaseAdapter?.updateChatDocument) {
+          try {
+            await this.firebaseAdapter.updateChatDocument(payload.chatDocId, {
+              status: 'processed',
+              createdInvoiceNo: updatedInvNos.map(n => `${n} (UPDATED)`).join(', '),
+              createdTransactionId: updatedInvNos[0] || '',
+              isReplySent: true,
+              revisionLog: `Revisi WA Multi-Toko: #${updatedInvNos.join(', #')}`,
+            });
+          } catch (_) {}
+        }
+
+        // Susun 1 balasan terpadu yang rapi untuk multi-customer
+        const allRejected = segmentOutputs.every(s => s.rejected);
+        if (allRejected) {
+          let combined = `⚠️ *[REVISI PO DITOLAK: SUDAH DIKIRIM / PARSIAL]*\n`;
+          combined += `_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n`;
+          combined += `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
+          combined += `Halo ${senderName}!\n\n`;
+          combined += `Semua faktur pada daftar revisi Anda saat ini sudah berstatus *DIKIRIM / PARSIAL* 🚚 sehingga tidak dapat direvisi otomatis:\n\n`;
+          for (const seg of segmentOutputs) {
+            combined += `${seg.index}️⃣ *${seg.custLabel}* — Faktur *#${seg.invoiceNo || '-'}* (${seg.statusFaktur || 'DIKIRIM'})\n`;
+          }
+          combined += `\n⛔ Sesuai SOP operasional, perubahan/pembatalan untuk faktur yang sudah *DIKIRIM / PARSIAL* wajib disesuaikan manual oleh Admin / Kasir (retur atau surat jalan susulan). 🙏\n`;
+          combined += `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
+          combined += this.generateSmartFooter('PO_REVISION_REJECTED', { senderName });
+          return combined;
+        }
+
+        let combined = `🤖 *[HASIL REVISI MULTI-TOKO: L-W.A.V.I.S]*\n`;
+        combined += `_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n`;
+        combined += `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
+        combined += `Halo ${senderName}! Berikut rincian proses untuk ${segmentOutputs.length} toko:\n\n`;
+        for (const seg of segmentOutputs) {
+          const cleanBody = seg.reply
+            .replace(/^[^\n]*\[[^\]]+\][^\n]*\n(?:_\([^)]+\)_\n)?━+\n/m, '')
+            .trim();
+          combined += `📌 *POIN ${seg.index} — ${seg.custLabel}${seg.invoiceNo ? ` (#${seg.invoiceNo})` : ''}:*\n${cleanBody}\n\n────────────────────\n\n`;
+        }
+        return combined.trim();
+      }
+    }
+
+    const singleRes = await this._handleSinglePoRevision(payload, senderName, { customers, products, db, isBatchItem: false });
+    return typeof singleRes === 'string' ? singleRes : singleRes.reply;
+  }
+
+  async _handleSinglePoRevision(payload, senderName = 'Kak', ctx = {}) {
+    const text = typeof payload === 'string' ? payload : (payload.messageText || '');
+    const customers = ctx.customers || this.autoPoProcessor?.cachedCustomers || [];
+    const products = ctx.products || this.autoPoProcessor?.cachedProducts || [];
+    const db = ctx.db || this.firebaseAdapter?.db || this.firebaseAdapter?.clientDb;
+    const isBatchItem = Boolean(ctx.isBatchItem);
+
     // 1. CARI NOMOR FAKTUR TARGET
     let targetInvNo = null;
 
     // A. Eksplisit dari teks (misal: "revisi PO 699", "ubah faktur #693")
-    // Abaikan angka yang diikuti satuan kuantiti (misal: "Po 35 k" = 35 karton, bukan Faktur #35)
     const explicitInvMatch = text.match(/(?:invoice|faktur|nota|po|#)\s*[:#.]?\s*(\d{2,6})(?!\s*(?:k|ktn|krtn|krt|karton|dus|box|pcs|pc|pack|pak|bal|ball|roll|rol|kg|gr|gram|g|item)\b)/i);
     if (explicitInvMatch) {
       targetInvNo = explicitInvMatch[1];
@@ -1786,7 +2049,7 @@ class WavisInteractiveEngine {
       }
     }
 
-    // C. Cek apakah ada invoice number dari quotedInvoiceNo atau quotedMessageText (misal: "No. Invoice: *#709*")
+    // C. Cek apakah ada invoice number dari quotedInvoiceNo atau quotedMessageText
     if (!targetInvNo && payload && payload.quotedInvoiceNo) {
       targetInvNo = String(payload.quotedInvoiceNo).replace(/\D/g, '') || null;
     }
@@ -1798,9 +2061,9 @@ class WavisInteractiveEngine {
       }
     }
 
-    // D. Jika belum dapat, cari customer dari quotedMessageText atau text
-    let targetCustomer = null;
-    if (payload && payload.quotedMessageText) {
+    // D. Jika belum dapat, gunakan forcedCustomer atau cari customer dari quotedMessageText / text
+    let targetCustomer = ctx.forcedCustomer || null;
+    if (!targetCustomer && payload && payload.quotedMessageText) {
       targetCustomer = this.matchCustomerFromQuery(payload.quotedMessageText, customers);
     }
     if (!targetCustomer) {
@@ -1871,46 +2134,56 @@ class WavisInteractiveEngine {
           });
       };
 
+      // Ekstrak petunjuk nama produk dari teks revisi untuk membantu memilih faktur yang paling tepat
+      const preParsedActions = this.parseAllRevisionActions(text, []);
+      const isPureAdd = preParsedActions.length > 0 && preParsedActions.every(a => a.action === 'ADD');
+      const itemHints = preParsedActions
+        .map(a => a.targetQuery || a.oldQuery || a.productQuery || '')
+        .filter(q => q && q.length >= 3);
+
+      const docMatchesItemHints = (docSnap) => {
+        if (itemHints.length === 0 || isPureAdd) return false;
+        const d = typeof docSnap.data === 'function' ? docSnap.data() : docSnap;
+        const invItems = Array.isArray(d.items) ? d.items : [];
+        if (invItems.length === 0) return false;
+        return itemHints.some(hint => this.matchItemFromList(hint, invItems) !== -1);
+      };
+
       try {
+        // Ambil SELURUH transaksi customer tanpa .limit(20) agar tidak terpotong di faktur lama!
+        let allCustomerDocs = [];
         if (this.firebaseAdapter.mode === 'admin') {
-          const qPending = await db.collection('transactions')
+          const qAll = await db.collection('transactions')
             .where('customerId', '==', targetCustomer.id)
-            .where('status', '==', 'PENDING')
-            .limit(20)
             .get();
-          const sortedPending = !qPending.empty ? sortInvoicesNewestFirst(qPending.docs) : [];
-          if (sortedPending.length > 0) {
-            invDocRef = sortedPending[0].ref;
-            invData = sortedPending[0].data();
-            targetInvNo = invData.invoiceNo || sortedPending[0].id;
-          } else {
-            const qAny = await db.collection('transactions')
-              .where('customerId', '==', targetCustomer.id)
-              .limit(20)
-              .get();
-            const sortedAny = !qAny.empty ? sortInvoicesNewestFirst(qAny.docs) : [];
-            if (sortedAny.length > 0) {
-              invDocRef = sortedAny[0].ref;
-              invData = sortedAny[0].data();
-              targetInvNo = invData.invoiceNo || sortedAny[0].id;
-            }
-          }
+          allCustomerDocs = !qAll.empty ? qAll.docs : [];
         } else if (this.firebaseAdapter.clientSdk) {
-          const { collection, query, where, getDocs, limit } = this.firebaseAdapter.clientSdk;
-          const qPending = await getDocs(query(collection(db, 'transactions'), where('customerId', '==', targetCustomer.id), where('status', '==', 'PENDING'), limit(20)));
-          const sortedPending = !qPending.empty ? sortInvoicesNewestFirst(qPending.docs) : [];
-          if (sortedPending.length > 0) {
-            invDocRef = sortedPending[0].ref;
-            invData = sortedPending[0].data();
-            targetInvNo = invData.invoiceNo || sortedPending[0].id;
-          } else {
-            const qAny = await getDocs(query(collection(db, 'transactions'), where('customerId', '==', targetCustomer.id), limit(20)));
-            const sortedAny = !qAny.empty ? sortInvoicesNewestFirst(qAny.docs) : [];
-            if (sortedAny.length > 0) {
-              invDocRef = sortedAny[0].ref;
-              invData = sortedAny[0].data();
-              targetInvNo = invData.invoiceNo || sortedAny[0].id;
-            }
+          const { collection, query, where, getDocs } = this.firebaseAdapter.clientSdk;
+          const qAll = await getDocs(query(collection(db, 'transactions'), where('customerId', '==', targetCustomer.id)));
+          allCustomerDocs = !qAll.empty ? qAll.docs : [];
+        }
+
+        const sortedAll = sortInvoicesNewestFirst(allCustomerDocs);
+        if (sortedAll.length > 0) {
+          const pendingDocs = sortedAll.filter(d => String((d.data ? d.data() : d).status || 'PENDING').toUpperCase() === 'PENDING');
+          const shippedDocs = sortedAll.filter(d => {
+            const st = String((d.data ? d.data() : d).status || '').toUpperCase();
+            return st === 'PARSIAL' || st === 'DIKIRIM';
+          });
+
+          // Prioritas 1: Faktur PENDING terbaru yang memuat barang yang dimaksud
+          let chosen = pendingDocs.find(docMatchesItemHints);
+          // Prioritas 2: Faktur PARSIAL / DIKIRIM terbaru yang memuat barang yang dimaksud
+          if (!chosen) chosen = shippedDocs.find(docMatchesItemHints);
+          // Prioritas 3: Faktur PENDING terbaru secara umum
+          if (!chosen && pendingDocs.length > 0) chosen = pendingDocs[0];
+          // Prioritas 4: Faktur terbaru apa saja (DIKIRIM / PARSIAL)
+          if (!chosen) chosen = sortedAll[0];
+
+          if (chosen) {
+            invDocRef = chosen.ref || null;
+            invData = typeof chosen.data === 'function' ? chosen.data() : chosen;
+            targetInvNo = invData.invoiceNo || chosen.id;
           }
         }
       } catch (e) {
@@ -1924,30 +2197,40 @@ class WavisInteractiveEngine {
       targetInvNo = invData.invoiceNo || 'MOCK';
     }
 
+    const wrapResult = (reply, extra = {}) => (isBatchItem ? { reply, ...extra } : reply);
+
     if (!invData || !targetInvNo) {
-      return `🤖 *[L-W.A.V.I.S]*\n` +
+      return wrapResult(
+        `🤖 *[L-W.A.V.I.S]*\n` +
         `_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n` +
         `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
         `Halo ${senderName}! Untuk merevisi pesanan, mohon sebutkan nomor fakturnya atau quote (balas) pesan PO yang ingin direvisi ya. 😊\n\n` +
         `💡 *Contoh:* \`revisi PO 699 brs merah jadi 35 karton\`\n` +
-        `Atau quote chat rincian order sebelumnya dengan ketik \`revisi brs merah jadi 35 karton\`.`;
+        `Atau quote chat rincian order sebelumnya dengan ketik \`revisi brs merah jadi 35 karton\`.`,
+        { invoiceNo: null, _rejected: false, _updated: false }
+      );
     }
 
-    // 2. SOP BISNIS MUTLAK: CEK STATUS FAKTUR (DIKIRIM VS PENDING)
+    // 2. SOP BISNIS MUTLAK: CEK STATUS FAKTUR (DIKIRIM & PARSIAL DITOLAK OTOMATIS VS PENDING)
     const statusFaktur = String(invData.status || 'PENDING').toUpperCase();
     const customerDisplay = invData.aliasName ? `${invData.aliasName} (${invData.customerName})` : (invData.customerName || 'Toko Pelanggan');
 
-    if (statusFaktur === 'DIKIRIM') {
-      return `⚠️ *[REVISI PO DITOLAK: SUDAH DIKIRIM]*\n` +
+    if (statusFaktur === 'DIKIRIM' || statusFaktur === 'PARSIAL') {
+      const statusText = statusFaktur === 'PARSIAL' ? '*PARSIAL* (sebagian barang sudah dikirim)' : '*DIKIRIM*';
+      const titleSuffix = statusFaktur === 'PARSIAL' ? 'SUDAH PARSIAL' : 'SUDAH DIKIRIM';
+      return wrapResult(
+        `⚠️ *[REVISI PO DITOLAK: ${titleSuffix}]*\n` +
         `_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n` +
         `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
         `Halo ${senderName}!\n\n` +
-        `Mohon maaf, Faktur *#${targetInvNo}* untuk *${customerDisplay}* saat ini sudah berstatus *DIKIRIM* 🚚 (barang sudah diserahkan ke armada pengiriman / logistik).\n\n` +
-        `⛔ Sesuai SOP operasional, pesanan yang sudah *DIKIRIM* tidak dapat direvisi secara otomatis oleh L-W.A.V.I.S.\n\n` +
+        `Mohon maaf, Faktur *#${targetInvNo}* untuk *${customerDisplay}* saat ini sudah berstatus ${statusText} 🚚 (barang sudah diserahkan ke armada pengiriman / logistik).\n\n` +
+        `⛔ Sesuai SOP operasional, pesanan yang sudah *DIKIRIM / PARSIAL* tidak dapat direvisi secara otomatis oleh L-W.A.V.I.S.\n\n` +
         `📞 *Tindakan Selanjutnya:*\n` +
         `Silakan hubungi Admin / Kasir secara langsung untuk penyesuaian manual (surat jalan susulan atau retur ya). 🙏\n` +
         `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-        this.generateSmartFooter('PO_REVISION_REJECTED', { senderName });
+        this.generateSmartFooter('PO_REVISION_REJECTED', { senderName }),
+        { invoiceNo: targetInvNo, statusFaktur, _rejected: true, _updated: false }
+      );
     }
 
     // 3. JIKA STATUS PENDING -> LAKUKAN PARSING & REVISI
@@ -1967,7 +2250,8 @@ class WavisInteractiveEngine {
             return `${idx + 1}. *${it.productName}* — ${ktn} Ktn (${pcs} pcs)${priceStr}`;
           }).join('\n')
         : '(Faktur belum memiliki daftar barang)';
-      return `🤖 *[L-W.A.V.I.S]*\n` +
+      return wrapResult(
+        `🤖 *[L-W.A.V.I.S]*\n` +
         `_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n` +
         `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
         `Halo ${senderName}! Perintah revisi belum terdeteksi dengan jelas pada Faktur *#${targetInvNo}*.\n\n` +
@@ -1976,12 +2260,14 @@ class WavisInteractiveEngine {
         `• Tambah Item: \`tambah brs 24 10 karton\` atau \`tambahkan sosis cocktail 5 karton\`\n` +
         `• Hapus (nama/nomor baris): \`hapus brs 13\` atau \`hapus item nomor 2\`\n` +
         `• Ubah Qty (nama/nomor baris): \`revisi brs 24 jadi 15 karton\` atau \`revisi nomor 1 jadi 40 ktn\`\n` +
-        `• Ganti Barang: \`ganti brs 13 jadi sosis cocktail 10 ktn\``;
+        `• Ganti Barang: \`ganti brs 13 jadi sosis cocktail 10 ktn\``,
+        { invoiceNo: targetInvNo, statusFaktur, _rejected: false, _updated: false }
+      );
     }
 
     const hasAddAction = actions.some(a => a.action === 'ADD');
     if (items.length === 0 && !hasAddAction) {
-      return `⚠️ Faktur #${targetInvNo} tidak memiliki daftar barang yang dapat direvisi.`;
+      return wrapResult(`⚠️ Faktur #${targetInvNo} tidak memiliki daftar barang yang dapat direvisi.`, { invoiceNo: targetInvNo, statusFaktur, _rejected: false, _updated: false });
     }
 
     const deleteIndices = [];
@@ -1994,14 +2280,57 @@ class WavisInteractiveEngine {
     const originalItemCount = items.length;
 
     for (const act of actions) {
-      if (act.action === 'DELETE') {
+      if (act.action === 'DELETE' || act.action === 'CANCEL_QTY') {
         const idx = (typeof act.targetIndex === 'number' && act.targetIndex >= 0 && act.targetIndex < items.length)
           ? act.targetIndex
           : this.matchItemFromList(act.targetQuery, items);
         if (idx !== -1) {
-          if (!deleteIndices.includes(idx)) {
-            deleteIndices.push(idx);
-            deletedItemNames.push(items[idx].productName || 'PRODUK');
+          if (act.action === 'CANCEL_QTY' && act.qty > 0) {
+            // Opsi A: Kurangi qty sebesar yang dibatalkan; jika hasilnya <= 0 baru hapus barisnya
+            const targetItem = { ...items[idx] };
+            const oldQtyPcs = Number(targetItem.qty) || 0;
+            const isiKtn = (typeof targetItem.isiKarton === 'number' && targetItem.isiKarton > 0)
+              ? targetItem.isiKarton
+              : (targetItem.cartonCount > 0 && oldQtyPcs > 0 ? Math.round(oldQtyPcs / targetItem.cartonCount) : 15);
+            const unit = (act.unit || 'karton').toLowerCase();
+            let cancelPcs = 0;
+            if (['roll', 'rol', 'pcs', 'pack', 'pak', 'pc', 'batang'].includes(unit)) {
+              cancelPcs = Math.round(act.qty);
+            } else if (['bal', 'ball'].includes(unit)) {
+              cancelPcs = Math.round(act.qty * 25);
+            } else {
+              cancelPcs = Math.round(act.qty * isiKtn);
+            }
+            const remainingPcs = oldQtyPcs - cancelPcs;
+            if (remainingPcs <= 0) {
+              if (!deleteIndices.includes(idx)) {
+                deleteIndices.push(idx);
+                deletedItemNames.push(targetItem.productName || 'PRODUK');
+              }
+            } else {
+              touchedItemIndices.add(idx);
+              const newCartonQty = isiKtn > 0 ? (remainingPcs / isiKtn) : 0;
+              const unitPrice = Number(targetItem.price) || 0;
+              const discPct = Number(targetItem.discountPercent) || 0;
+              const discAmt = Number(targetItem.discountAmount) || 0;
+              const grossTotal = remainingPcs * unitPrice;
+              const calcDiscAmt = discPct > 0 ? (grossTotal * discPct / 100) : (discAmt > 0 ? discAmt : 0);
+              targetItem.qty = remainingPcs;
+              targetItem.cartonCount = newCartonQty;
+              targetItem.subtotal = Math.round(grossTotal - calcDiscAmt);
+              if (targetItem.sizeGrams) {
+                targetItem.weightKg = Math.round((remainingPcs * Number(targetItem.sizeGrams)) / 1000 * 100) / 100;
+              }
+              targetItem._isRevised = true;
+              items[idx] = targetItem;
+              const remDisplay = (newCartonQty % 1 === 0) ? `${newCartonQty} ktn` : `${remainingPcs} pcs`;
+              revisionLogs.push(`Kurangi ${targetItem.productName} -${act.qty} ${unit} (Sisa: ${remDisplay})`);
+            }
+          } else {
+            if (!deleteIndices.includes(idx)) {
+              deleteIndices.push(idx);
+              deletedItemNames.push(items[idx].productName || 'PRODUK');
+            }
           }
         } else {
           notFoundQueries.push(act.targetQuery);
@@ -2051,11 +2380,14 @@ class WavisInteractiveEngine {
         }
 
         if (!targetNewProduct) {
-          return `🤖 *[L-W.A.V.I.S]*\n` +
+          return wrapResult(
+            `🤖 *[L-W.A.V.I.S]*\n` +
             `_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n` +
             `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
             `Halo ${senderName}! Produk pengganti (*${act.newQuery}*) tidak ditemukan dalam katalog master produk.\n\n` +
-            `Mohon periksa kembali penulisan nama produk penggantinya ya. 😊`;
+            `Mohon periksa kembali penulisan nama produk penggantinya ya. 😊`,
+            { invoiceNo: targetInvNo, statusFaktur, _rejected: false, _updated: false }
+          );
         }
 
         const oldPcsPerKtn = Number(targetOldItem.isiKarton) || 15;
@@ -2422,12 +2754,15 @@ class WavisInteractiveEngine {
     // Eksekusi penghapusan jika ada item yang ditandai hapus
     if (deleteIndices.length > 0) {
       if (items.length - deleteIndices.length <= 0) {
-        return `⚠️ *[PENGHAPUSAN ITEM DITOLAK]*\n` +
+        return wrapResult(
+          `⚠️ *[PENGHAPUSAN ITEM DITOLAK]*\n` +
           `_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n` +
           `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
           `Halo ${senderName}!\n\n` +
           `Semua barang di Faktur #${targetInvNo} tidak boleh dihapus seluruhnya hingga kosong.\n` +
-          `Faktur tidak boleh berstatus kosong. Jika ingin membatalkan seluruh pesanan Faktur #${targetInvNo}, silakan konfirmasi langsung ke Admin / Kasir ya! 🙏`;
+          `Faktur tidak boleh berstatus kosong. Jika ingin membatalkan seluruh pesanan Faktur #${targetInvNo}, silakan konfirmasi langsung ke Admin / Kasir ya! 🙏`,
+          { invoiceNo: targetInvNo, statusFaktur, _rejected: false, _updated: false }
+        );
       }
 
       deleteIndices.sort((a, b) => b - a);
@@ -2439,12 +2774,15 @@ class WavisInteractiveEngine {
 
     if (revisionLogs.length === 0 && notFoundQueries.length > 0) {
       const currentItemList = items.map((it, idx) => `${idx + 1}. ${it.productName}`).join('\n');
-      return `🤖 *[L-W.A.V.I.S]*\n` +
+      return wrapResult(
+        `🤖 *[L-W.A.V.I.S]*\n` +
         `_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n` +
         `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
         `Halo ${senderName}! Barang yang ingin direvisi/ditambahkan (*${notFoundQueries.join(', ')}*) tidak ditemukan di Faktur *#${targetInvNo}* maupun katalog produk.\n\n` +
         `*Barang yang ada di Faktur #${targetInvNo}:*\n${currentItemList}\n\n` +
-        `💡 *Contoh format:* \`tambah brs 24 10 karton\` atau \`revisi ${items[0]?.productName || 'nama barang'} jadi 10 karton\``;
+        `💡 *Contoh format:* \`tambah brs 24 10 karton\` atau \`revisi ${items[0]?.productName || 'nama barang'} jadi 10 karton\``,
+        { invoiceNo: targetInvNo, statusFaktur, _rejected: false, _updated: false }
+      );
     }
 
     // Hitung ulang grand total invoice
@@ -2508,14 +2846,15 @@ class WavisInteractiveEngine {
       }
 
       // Format balasan konfirmasi resmi revisi
-      return this.formatPoConfirmation(invData, senderName, {
+      const confReply = this.formatPoConfirmation(invData, senderName, {
         title: 'REVISI PO BERHASIL DIPROSES: L-W.A.V.I.S',
         subtitle: confSubtitle,
         isRevised: true
       });
+      return wrapResult(confReply, { invoiceNo: targetInvNo, statusFaktur, _rejected: false, _updated: true });
     } catch (err) {
       console.error('[L-W.A.V.I.S UPDATE TRANSACTION ERROR]', err.message);
-      return `⚠️ Gagal memperbarui transaksi #${targetInvNo}: ${err.message}`;
+      return wrapResult(`⚠️ Gagal memperbarui transaksi #${targetInvNo}: ${err.message}`, { invoiceNo: targetInvNo, statusFaktur, _rejected: false, _updated: false });
     }
   }
 
@@ -2773,8 +3112,8 @@ class WavisInteractiveEngine {
       }
       if (!cleanLine) continue;
 
-      // Abaikan baris pembuka percakapan / nama toko (misal "Pak mau order", "Dari MMM")
-      if (/^(?:(?:pak|bu|mas|kak|min)\s+)?(?:mau\s+order|mau\s+revisi|orderan|pesanan)$/i.test(cleanLine) ||
+      // Abaikan baris pembuka percakapan / nama toko / penutup (misal "Pak mau order", "Dari MMM", "Ada revisi...", "MHN INVOICE DREVISI")
+      if (/^(?:(?:pak|bu|mas|kak|min)\s+)?(?:mau\s+order|mau\s+revisi|orderan|pesanan|ada\s+revisi\.{0,4}|leee+\.{0,4}|mhn\s+invoice\s+(?:d\s*revisi|di\s*revisi|direvisi)|tolong\s+(?:d\s*revisi|di\s*revisi|direvisi))$/i.test(cleanLine) ||
           /^(?:dari|untuk|toko|pelanggan)\s+[a-z0-9\s]{2,30}$/i.test(cleanLine)) {
         continue;
       }
@@ -2857,14 +3196,36 @@ class WavisInteractiveEngine {
         cleanLine = inlineSwapHeaderMatch[1].trim();
       }
 
+      const fieldCancelRegexStr = '(?:(?:di\\s*|d\\s*)?(?:hapus|buang|hilangkan|batalkan|batalin|cancel|coret)|ga\\s*jadi|nggak\\s*jadi|lupa\\s+(?:tdk|tidak|gk|ga|nggak)\\s+(?:d\\s*|di\\s*)?bawakan(?:\\s*\\.?\\s*jadi\\s*(?:tdk|tidak|gk|ga|nggak)\\s*(?:terkirim|kirim))?|(?:jadi\\s+)?(?:tdk|tidak|gk|ga|nggak)\\s+(?:d\\s*|di\\s*)?(?:terkirim|kebawa|bawa)|ketinggalan)';
+      const fieldCancelPhraseRegex = new RegExp(fieldCancelRegexStr, 'gi');
+      const hasFieldCancel = (s) => new RegExp(`(?:^|\\s|\\.)(?:${fieldCancelRegexStr})(?:\\s|$|[.,])`, 'i').test(String(s || ''));
+      const hasSwapOrAddConflict = (s) => /\b(?:ganti|tukar|tambah|tambahkan|tambahan)\b/i.test(s) || /\b(?:jadi|menjadi)\s+(?!tdk\b|tidak\b|gk\b|ga\b|nggak\b|batal\b)/i.test(s);
+
       const buildDeleteAction = (rawTarget) => {
         const rowNumMatch = rawTarget.match(/\b(?:nomor|no\.?|baris|urutan)\s*#?(\d+)\b/i);
         const targetIndex = rowNumMatch ? (parseInt(rowNumMatch[1], 10) - 1) : -1;
         const cleanQ = rawTarget
           .replace(/\b(?:nomor|no\.?|baris|urutan)\s*#?\d+\b/gi, ' ')
-          .replace(/\b(?:di\s*hapus|hapus|di\s*buang|buang|di\s*hilangkan|hilangkan|di\s*batalkan|batalkan|di\s*cancel|cancel|di\s*coret|coret|ga\s*jadi|nggak\s*jadi|saja|aja|dong|ya|tolong|mohon|revisi|ubah|item|barang|produk)\b/gi, ' ')
+          .replace(fieldCancelPhraseRegex, ' ')
+          .replace(/\b(?:lupa|tdk|tidak|gk|ga|nggak|jadi|terkirim|kebawa|bawakan|d|di|saja|aja|dong|ya|tolong|mohon|revisi|ubah|item|barang|produk)\b/gi, ' ')
+          .replace(/[.,]+/g, ' ')
           .replace(/\s+/g, ' ')
           .trim();
+
+        // Opsi A: jika menyebut jumlah + satuan eksplisit (misal "ROLADE AYAM ROLL 4 BALL D BATALKAN"), kembalikan CANCEL_QTY
+        if (targetIndex < 0 && cleanQ.length > 0) {
+          const parsedCancel = this.parseSingleItemAndQty(cleanQ);
+          if (parsedCancel && parsedCancel.hasExplicitQty && parsedCancel.qty > 0 && parsedCancel.product && parsedCancel.product.length >= 2) {
+            return {
+              action: 'CANCEL_QTY',
+              targetQuery: parsedCancel.product,
+              qty: parsedCancel.qty,
+              unit: parsedCancel.unit || 'karton',
+              targetIndex: -1
+            };
+          }
+        }
+
         if (cleanQ.length > 0 || targetIndex >= 0) {
           return { action: 'DELETE', targetQuery: cleanQ || `nomor ${targetIndex + 1}`, targetIndex };
         }
@@ -2872,8 +3233,8 @@ class WavisInteractiveEngine {
       };
 
       // Deteksi baris perintah hapus multi-item murni (misal: 'hapus item barang brs 13 dan brs 7')
-      const delLineMatch = cleanLine.match(/^(?:tolong\s+|mohon\s+|revisi\s+)?(?:di\s*hapus|hapus|di\s*buang|buang|di\s*hilangkan|hilangkan|di\s*batalkan|batalkan|di\s*cancel|cancel|di\s*coret|coret)\s+(?:item\s+|barang\s+|produk\s+)?(.+)$/i);
-      if (delLineMatch && !/\b(?:jadi|menjadi|ganti|tukar|tambah|tambahkan|tambahan)\b/i.test(delLineMatch[1])) {
+      const delLineMatch = cleanLine.match(/^(?:tolong\s+|mohon\s+|revisi\s+)?(?:(?:di\s*|d\s*)?(?:hapus|buang|hilangkan|batalkan|batalin|cancel|coret))\s+(?:item\s+|barang\s+|produk\s+)?(.+)$/i);
+      if (delLineMatch && !hasSwapOrAddConflict(delLineMatch[1])) {
         const raw = delLineMatch[1]
           .replace(/\b(?:saja|aja|dong|ya|tolong|mohon)\b/gi, '')
           .replace(/\b(?:item|barang|produk)\b/gi, '')
@@ -2886,9 +3247,9 @@ class WavisInteractiveEngine {
         continue;
       }
 
-      // Deteksi baris perintah hapus suffix murni (misal: 'brs 13 dan brs 7 dihapus saja')
-      const suffixDelMatch = cleanLine.match(/^(.+?)\s+(?:di\s*hapus|hapus|di\s*buang|buang|di\s*hilangkan|hilangkan|di\s*batalkan|batalkan|di\s*cancel|cancel|di\s*coret|coret|ga\s*jadi|nggak\s*jadi)(?:\s+saja|\s+aja|\s+dong|\s+ya)?$/i);
-      if (suffixDelMatch && !/\b(?:jadi|menjadi|ganti|tukar|tambah|tambahkan|tambahan)\b/i.test(suffixDelMatch[1])) {
+      // Deteksi baris perintah hapus/batal/tidak terkirim suffix (misal: 'brs 13 dihapus saja', 'ROLADE AYAM ROLL 4 BALL D BATALKAN', 'ROLADE SAPI ROLL 1 BALL LUPA TDK D BAWAKAN. JADI TDK TERKIRIM')
+      const suffixDelMatch = cleanLine.match(new RegExp(`^(.+?)\\s*\\.?\\s*(?:${fieldCancelRegexStr})(?:\\s*\\.?\\s*(?:jadi\\s+)?(?:tdk|tidak|gk|ga|nggak)\\s*(?:terkirim|kirim))?(?:\\s+saja|\\s+aja|\\s+dong|\\s+ya)?\\.?$`, 'i'));
+      if (suffixDelMatch && !hasSwapOrAddConflict(suffixDelMatch[1])) {
         const raw = suffixDelMatch[1]
           .replace(/\b(?:revisi|ubah|tolong|mohon|item|barang|produk)\b/gi, '')
           .trim();
@@ -2937,14 +3298,15 @@ class WavisInteractiveEngine {
           swapMatch = { oldT: mSwap1[1], newT: mSwap1[2] };
         } else if (mSwap2) {
           swapMatch = { oldT: mSwap2[1], newT: mSwap2[2] };
-        } else if (mSwap3) {
+        } else if (mSwap3 && !hasFieldCancel(part)) {
           const checkNewT = mSwap3[2].trim();
+          const isCancelNegation = /^(?:tdk|tidak|gk|ga|nggak|batal|d\s*batalkan|di\s*batalkan|kosong)\b/i.test(checkNewT);
           const nonQty = checkNewT
             .replace(/\d+(?:[.,]\d+)?/g, '')
             .replace(/\b(k|karton|ktn|krton|krt|dus|box|bal|ball|pcs|pack|pak|roll|rol|pc|batang)\b/gi, '')
             .replace(/\b(saja|aja|aj|sj|ya|yaa|yah|dong|dunk|dng|deh|nih|lah|lh|mas|masnya|pak|pakbos|kak|kakak|min|mimin|admin|bos|boss|bosque|om|gan|tolong|mohon)\b/gi, '')
             .trim();
-          if (nonQty.length > 0 || currentBlockMode === 'SWAP') {
+          if (!isCancelNegation && (nonQty.length > 0 || currentBlockMode === 'SWAP')) {
             swapMatch = { oldT: mSwap3[1], newT: mSwap3[2] };
           }
         }
@@ -2975,19 +3337,11 @@ class WavisInteractiveEngine {
           continue;
         }
 
-        // B. DELETE (Hapus)
-        const isDel = /\b(?:di\s*hapus|hapus|di\s*buang|buang|di\s*hilangkan|hilangkan|di\s*batalkan|batalkan|di\s*cancel|cancel|di\s*coret|coret|ga\s*jadi|nggak\s*jadi)\b/i.test(part) || currentBlockMode === 'DELETE';
-        if (isDel && !/\b(?:jadi|menjadi|ganti|tukar|tambah|tambahkan|tambahan)\b/i.test(part)) {
-          const rowNumMatch = part.match(/\b(?:nomor|no\.?|baris|urutan)\s*#?(\d+)\b/i);
-          const targetIndex = rowNumMatch ? (parseInt(rowNumMatch[1], 10) - 1) : -1;
-          const targetQ = part
-            .replace(/\b(?:nomor|no\.?|baris|urutan)\s*#?\d+\b/gi, ' ')
-            .replace(/\b(?:di\s*hapus|hapus|di\s*buang|buang|di\s*hilangkan|hilangkan|di\s*batalkan|batalkan|di\s*cancel|cancel|di\s*coret|coret|ga\s*jadi|nggak\s*jadi|saja|aja|dong|ya|tolong|mohon|revisi|ubah|item|barang|produk)\b/gi, ' ')
-            .replace(/\s+/g, ' ')
-            .trim();
-          if (targetQ.length > 0 || targetIndex >= 0) {
-            actions.push({ action: 'DELETE', targetQuery: targetQ, targetIndex });
-          }
+        // B. DELETE / CANCEL_QTY (Hapus / Kurangi karena batal)
+        const isDel = hasFieldCancel(part) || currentBlockMode === 'DELETE';
+        if (isDel && !hasSwapOrAddConflict(part)) {
+          const act = buildDeleteAction(part);
+          if (act) actions.push(act);
           continue;
         }
 

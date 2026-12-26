@@ -1702,5 +1702,134 @@ REVISI
   console.log('  ✓ 29C PASSED: Konfirmasi WA gabungan terformat 1 pesan untuk #664, #665!');
   console.log('✅ Test 29 PASSED!');
 
+  // --- Test 30: Multi-Customer Revisi (AW FF #715 + MMM #711 vs #425), PARSIAL Guard, & Opsi A ---
+  console.log('\n--- Test 30: Multi-Customer Revisi, Anti-#425 Limit Bug, PARSIAL Guard & Opsi A ---');
+  const mockRevCustomers = [
+    { id: 'cust-aw', customerName: 'AW FROZEN FOOD', aliasName: 'AW FF' },
+    { id: 'cust-mmm', customerName: 'YURINDA ARUM PRATIWI', aliasName: 'MAJU MARKET MANDIRI' },
+  ];
+  const mockRevProducts = [
+    { id: 'p-rar', productName: 'ROLLADE AYAM ROLL 400 G', isiKarton: 50, sizeGrams: 400, price: 25000 },
+    { id: 'p-rsr', productName: 'ROLLADE SAPI ROLL 400 G', isiKarton: 50, sizeGrams: 400, price: 26194 },
+    { id: 'p-brs', productName: 'BRS MERAH 24 500G', isiKarton: 15, sizeGrams: 500, price: 36691 },
+  ];
+  // Simulasikan MMM punya 25 faktur lama (#180..#425) + #711 (09-12-2026 DIKIRIM) untuk membuktikan tidak terpotong limit(20)
+  const mockRevTx = [];
+  for (let n = 1; n <= 24; n++) {
+    const no = String(401 + n); // 402..425
+    mockRevTx.push({
+      id: no,
+      data: () => ({
+        invoiceNo: no,
+        customerId: 'cust-mmm',
+        customerName: 'YURINDA ARUM PRATIWI',
+        aliasName: 'MAJU MARKET MANDIRI',
+        status: 'DIKIRIM',
+        date: new Date('2026-06-01'),
+        items: [{ productId: 'p-brs', productName: 'BRS MERAH 24 500G', qty: 15, isiKarton: 15, cartonCount: 1, price: 36691, subtotal: 550365 }],
+        grandTotal: 550365,
+      })
+    });
+  }
+  mockRevTx.push({
+    id: '711',
+    data: () => ({
+      invoiceNo: '711',
+      customerId: 'cust-mmm',
+      customerName: 'YURINDA ARUM PRATIWI',
+      aliasName: 'MAJU MARKET MANDIRI',
+      status: 'DIKIRIM',
+      date: new Date('2026-12-09'),
+      items: [{ productId: 'p-rsr', productName: 'ROLLADE SAPI ROLL 400 G', qty: 25, isiKarton: 50, cartonCount: 0.5, price: 26194, subtotal: 540251 }],
+      grandTotal: 10021447,
+    })
+  });
+  mockRevTx.push({
+    id: '715',
+    data: () => ({
+      invoiceNo: '715',
+      customerId: 'cust-aw',
+      customerName: 'AW FROZEN FOOD',
+      aliasName: 'AW FF',
+      status: 'DIKIRIM',
+      date: new Date('2026-12-14'),
+      items: [{ productId: 'p-rar', productName: 'ROLLADE AYAM ROLL 400 G', qty: 100, isiKarton: 50, cartonCount: 2, price: 25000, subtotal: 2500000 }],
+      grandTotal: 30690990,
+    })
+  });
+
+  const mockRevDb = {
+    collection: (name) => {
+      if (name === 'transactions') {
+        const makeQ = (filters = []) => ({
+          where: (f, op, v) => makeQ([...filters, { f, v }]),
+          limit: () => makeQ(filters),
+          get: async () => {
+            const matched = mockRevTx.filter(d => filters.every(flt => d.data()[flt.f] === flt.v));
+            return { empty: matched.length === 0, docs: matched.map(m => ({ ...m, ref: { update: async () => {} } })) };
+          },
+        });
+        return {
+          where: (f, op, v) => makeQ([{ f, v }]),
+          doc: (docId) => ({
+            get: async () => {
+              const found = mockRevTx.find(d => d.id === docId);
+              return found ? { exists: true, data: found.data } : { exists: false };
+            }
+          }),
+        };
+      }
+      return { where: () => ({ limit: () => ({ get: async () => ({ empty: true, docs: [] }) }), get: async () => ({ empty: true, docs: [] }) }) };
+    }
+  };
+  const revEngine = new WavisInteractiveEngine(
+    { mode: 'admin', db: mockRevDb },
+    { cachedCustomers: mockRevCustomers, cachedProducts: mockRevProducts, cachedRules: [{ type: 'customer_alias', keyword: 'mmm', mappedValue: 'MAJU MARKET MANDIRI', targetId: 'cust-mmm' }] }
+  );
+
+  // 30A: Chat persis Pak Joko -> harus mengenai #715 (AW FF) & #711 (MMM), bukan #425!
+  const jokoMultiChat = `Leee....
+Ada revisi...
+1. AW FF ROLADE AYAM ROLL 4 BALL D BATALKAN
+2. ROLADE SAPI ROLL 1 BALL MMM LUPA TDK D BAWAKAN. JADI TDK TERKIRIM
+MHN INVOICE DREVISI`;
+  assert.strictEqual(revEngine.classifyIntent(jokoMultiChat, mockRevProducts), 'REVISE_PO', 'Chat multi-customer revisi harus masuk REVISE_PO');
+  const jokoMultiRes = await revEngine.handlePoRevision({ messageText: jokoMultiChat }, 'Pak Joko');
+  assert(jokoMultiRes.includes('#715') && jokoMultiRes.includes('AW FF'), 'Harus menampilkan penolakan SOP untuk #715 (AW FF)');
+  assert(jokoMultiRes.includes('#711') && jokoMultiRes.includes('MAJU MARKET MANDIRI'), 'Harus menampilkan penolakan SOP untuk #711 (MAJU MARKET MANDIRI)');
+  assert(!jokoMultiRes.includes('#425'), 'DILARANG memunculkan faktur lama #425!');
+  console.log('  ✓ 30A PASSED: Chat multi-customer mendeteksi #715 (AW FF) + #711 (MMM) dan bebas dari bug #425!');
+
+  // 30B: Status PARSIAL ditolak seperti DIKIRIM
+  const parsialRes = await revEngine.handlePoRevision({
+    messageText: 'AW FF ROLADE AYAM ROLL 4 BALL D BATALKAN',
+    mockInvoice: { invoiceNo: '718', customerName: 'AW FROZEN FOOD', aliasName: 'AW FF', status: 'PARSIAL', items: [{ productName: 'ROLLADE AYAM ROLL 400 G', qty: 100, isiKarton: 50, cartonCount: 2, price: 25000, subtotal: 2500000 }] }
+  }, 'Pak Joko');
+  assert(parsialRes.includes('REVISI PO DITOLAK') && parsialRes.includes('PARSIAL'), 'Faktur status PARSIAL wajib ditolak otomatis seperti DIKIRIM!');
+  console.log('  ✓ 30B PASSED: Status PARSIAL ditolak otomatis dengan instruksi manual Admin/Kasir!');
+
+  // 30C: Opsi A pada faktur PENDING -> 10 ball (250 pcs) dikurangi 4 ball (100 pcs) = sisa 6 ball (150 pcs); 1 ball (25 pcs) dihapus bila <= 1 ball
+  const pendingMockInv = {
+    invoiceNo: '722',
+    customerName: 'AW FROZEN FOOD',
+    aliasName: 'AW FF',
+    status: 'PENDING',
+    date: new Date('2026-12-26'),
+    items: [
+      { productId: 'p-rar', productName: 'ROLLADE AYAM ROLL 400 G', qty: 250, isiKarton: 50, cartonCount: 5, price: 25000, subtotal: 6250000 },
+      { productId: 'p-brs', productName: 'BRS MERAH 24 500G', qty: 15, isiKarton: 15, cartonCount: 1, price: 36691, subtotal: 550365 }
+    ],
+    grandTotal: 6800365
+  };
+  const optARes = await revEngine.handlePoRevision({
+    messageText: 'ROLADE AYAM ROLL 4 BALL D BATALKAN',
+    mockInvoice: pendingMockInv
+  }, 'Pak Joko');
+  const rarAfter = pendingMockInv.items.find(i => i.productId === 'p-rar');
+  assert(rarAfter && rarAfter.qty === 150 && rarAfter.cartonCount === 3, `Opsi A harus mengurangi 250 pcs - 100 pcs = 150 pcs (dapat: ${rarAfter?.qty})`);
+  assert(optARes.includes('REVISI PO BERHASIL'), 'Opsi A pengurangan parsial di faktur PENDING harus berhasil');
+  console.log('  ✓ 30C PASSED: Opsi A mengurangi 4 BALL (dari 10 BALL menjadi 6 BALL / 150 pcs) secara akurat!');
+  console.log('✅ Test 30 PASSED!');
+
   console.log('\n🎉 SEMUA PENGUJIAN UNIT WavisInteractiveEngine LULUS 100%! 🚀');
 })();

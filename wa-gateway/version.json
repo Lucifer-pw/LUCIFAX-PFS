@@ -1,19 +1,19 @@
 {
-  "gateway": "3.3.411",
+  "gateway": "3.3.412",
   "files": {
-    "server.js": "3.3.411",
+    "server.js": "3.3.412",
     "autonomous-po-processor.js": "3.3.410",
-    "wavis-interactive-engine.js": "3.3.411",
+    "wavis-interactive-engine.js": "3.3.412",
     "wavis-pdf-generator.js": "3.3.362",
     "firebase-adapter.js": "3.3.411",
     "notification-dispatcher.js": "3.3.272",
     "ocr-engine.js": "3.3.270",
     "bank-slip-parser.js": "3.3.397",
     "onnx-visual-matcher.js": "3.3.398",
-    "test-wavis-engine.js": "3.3.411",
+    "test-wavis-engine.js": "3.3.412",
     "update.sh": "3.3.398",
     "update.bat": "3.3.398"
   },
-  "updatedAt": "2026-12-23",
-  "changelog": "v3.3.411: Opsi 1 Smart Hybrid multi-invoice transfer matching (Subset-Sum per toko + konteks chat Admin + konfirmasi WA gabungan) & Multi-Select checkbox di Tautkan ke Faktur."
+  "updatedAt": "2026-12-26",
+  "changelog": "v3.3.412: Perbaikan revisi multi-toko dalam 1 chat (#715 AW FF & #711 MMM tanpa terpotong #425), tolak revisi otomatis untuk status PARSIAL & DIKIRIM, serta Opsi A pengurangan parsial 'X BALL D BATALKAN' di faktur PENDING."
 }

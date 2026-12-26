@@ -33,7 +33,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.411'; // v3.3.411 - Smart Hybrid Opsi 1 multi-invoice transfer matching + konteks chat Admin + konfirmasi WA gabungan
+const GATEWAY_VERSION = '3.3.412'; // v3.3.412 - Multi-customer PO revision (#715 + #711), anti-#425 limit fix, PARSIAL guard, & Opsi A partial cancel
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
