@@ -470,7 +470,7 @@ class WavisInteractiveEngine {
     }
 
     // 3. Cek Pola Revisi PO / Tukar Barang / Hapus Barang / Tambah Barang / Pembatalan Lapangan
-    const revisionPattern = /\b(revisi|d\s*revisi|direvisi|ubah|ganti|tambah|tambahkan|tambahan|kurang|batal|d\s*batalkan|dibatalkan|edit|tukar|hapus|d\s*hapus|buang|hilangkan|cancel|coret)\b[\s\S]*?\b(po|order|pesanan|k|karton|ktn|krton|krt|dus|box|jadi|pcs|pack|pak|bal|ball|roll|rol|dengan|ke|saja|aja)\b|\b(revisi|d\s*revisi|direvisi|ubah|ganti|tukar|hapus|batalkan|d\s*batalkan|dibatalkan|tambah|tambahkan|tambahan)\s*(?:po|item|barang|orderan|tambahan)?\b|^(?:tolong\s+|mohon\s+)?(?:tambah|tambahkan|tambahan)\b|\b(?:di\s*ganti|d\s*ganti|di\s*tukar|d\s*tukar|di\s*hapus|d\s*hapus|hapus\s*saja|dihapus\s*saja|di\s*buang|buang\s*saja|dibuang\s*saja|di\s*batalkan|d\s*batalkan|di\s*tambah(?:kan)?|lupa\s+(?:tdk|tidak|gk|ga|nggak)\s+d?\s*bawakan|(?:jadi\s+)?(?:tdk|tidak|gk|ga|nggak)\s+(?:d?\s*)?(?:terkirim|kebawa))\b|\b(cuman|cuma|hanya|saja|sj|sja|harusnya)\b[\s\S]*?\b(po|order|pesanan|item|barang|k|ktn|karton|dus|box|pcs|pack|pak|bal|ball|roll|rol)\b|\b(po|order|pesanan)\b[\s\S]*?\b(cuman|cuma|hanya|saja|sj|sja|harusnya)\b/i;
+    const revisionPattern = /\b(revisi|d\s*revisi|direvisi|ubah|ganti|tambah|tambahkan|tambahan|kurang|batal|d\s*batalkan|dibatalkan|edit|tukar|hapus|d\s*hapus|buang|hilangkan|cancel|coret)\b[\s\S]*?\b(po|order|pesanan|k|karton|ktn|krton|krt|dus|box|jadi|pcs|pack|pak|bal|ball|roll|rol|dengan|ke|saja|aja)\b|\b(revisi|d\s*revisi|direvisi|ubah|ganti|tukar|hapus|batalkan|d\s*batalkan|dibatalkan|tambah|tambahkan|tambahan)\s*(?:po|item|barang|orderan|tambahan)?\b|^(?:tolong\s+|mohon\s+)?(?:tambah|tambahkan|tambahan)\b|\b(?:di\s*ganti|d\s*ganti|di\s*tukar|d\s*tukar|di\s*hapus|d\s*hapus|hapus\s*saja|dihapus\s*saja|di\s*buang|buang\s*saja|dibuang\s*saja|di\s*batalkan|d\s*batalkan|di\s*tambah(?:kan)?|lupa\s+(?:tdk|tidak|gk|ga|nggak)\s+d?\s*bawakan|(?:jadi\s+)?(?:tdk|tidak|gk|ga|nggak)\s+(?:d?\s*)?(?:terkirim|kebawa|jadi)|belum\s+sempat\s+(?:d?\s*)?(?:kirim|terkirim|bawa|bawakan))\b|\b(cuman|cuma|hanya|saja|sj|sja|harusnya)\b[\s\S]*?\b(po|order|pesanan|item|barang|k|ktn|karton|dus|box|pcs|pack|pak|bal|ball|roll|rol)\b|\b(po|order|pesanan)\b[\s\S]*?\b(cuman|cuma|hanya|saja|sj|sja|harusnya)\b/i;
     if (revisionPattern.test(clean)) {
       return 'REVISE_PO';
     }
@@ -1951,6 +1951,8 @@ class WavisInteractiveEngine {
             updated: Boolean(res?._updated),
             invoiceNo: res?.invoiceNo || null,
             statusFaktur: res?.statusFaktur || null,
+            isErp: Boolean(res?._isErp),
+            missingItemNote: res?._missingItemNote || null,
           });
         }
 
@@ -1975,7 +1977,11 @@ class WavisInteractiveEngine {
           combined += `Halo ${senderName}!\n\n`;
           combined += `Semua faktur pada daftar revisi Anda saat ini sudah berstatus *DIKIRIM / PARSIAL* 🚚 sehingga tidak dapat direvisi otomatis:\n\n`;
           for (const seg of segmentOutputs) {
-            combined += `${seg.index}️⃣ *${seg.custLabel}* — Faktur *#${seg.invoiceNo || '-'}* (${seg.statusFaktur || 'DIKIRIM'})\n`;
+            const erpTag = seg.isErp ? ' • SUDAH ERP' : '';
+            combined += `${seg.index}️⃣ *${seg.custLabel}* — Faktur *#${seg.invoiceNo || '-'}* (${seg.statusFaktur || 'DIKIRIM'}${erpTag})\n`;
+            if (seg.missingItemNote) {
+              combined += `   ℹ️ _${seg.missingItemNote}_\n`;
+            }
           }
           combined += `\n⛔ Sesuai SOP operasional, perubahan/pembatalan untuk faktur yang sudah *DIKIRIM / PARSIAL* wajib disesuaikan manual oleh Admin / Kasir (retur atau surat jalan susulan). 🙏\n`;
           combined += `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
@@ -2149,6 +2155,12 @@ class WavisInteractiveEngine {
         return itemHints.some(hint => this.matchItemFromList(hint, invItems) !== -1);
       };
 
+      const isBelumErp = (docOrData) => {
+        const d = typeof docOrData?.data === 'function' ? docOrData.data() : (docOrData || {});
+        return !d.erpSyncDate && !d.erpDate && !d.erpSynced && !d.isErp;
+      };
+
+      let matchedByItem = false;
       try {
         // Ambil SELURUH transaksi customer tanpa .limit(20) agar tidak terpotong di faktur lama!
         let allCustomerDocs = [];
@@ -2166,18 +2178,22 @@ class WavisInteractiveEngine {
         const sortedAll = sortInvoicesNewestFirst(allCustomerDocs);
         if (sortedAll.length > 0) {
           const pendingDocs = sortedAll.filter(d => String((d.data ? d.data() : d).status || 'PENDING').toUpperCase() === 'PENDING');
-          const shippedDocs = sortedAll.filter(d => {
+          // Prioritas 2: Hanya periksa faktur DIKIRIM / PARSIAL yang BELUM ERP (mengabaikan status PAID/UNPAID, tanpa batas bulan)
+          const nonErpShippedDocs = sortedAll.filter(d => {
             const st = String((d.data ? d.data() : d).status || '').toUpperCase();
-            return st === 'PARSIAL' || st === 'DIKIRIM';
+            return (st === 'PARSIAL' || st === 'DIKIRIM') && isBelumErp(d);
           });
 
           // Prioritas 1: Faktur PENDING terbaru yang memuat barang yang dimaksud
           let chosen = pendingDocs.find(docMatchesItemHints);
-          // Prioritas 2: Faktur PARSIAL / DIKIRIM terbaru yang memuat barang yang dimaksud
-          if (!chosen) chosen = shippedDocs.find(docMatchesItemHints);
-          // Prioritas 3: Faktur PENDING terbaru secara umum
+          // Prioritas 2: Faktur BELUM ERP (PARSIAL / DIKIRIM) terbaru yang memuat barang yang dimaksud
+          if (!chosen) chosen = nonErpShippedDocs.find(docMatchesItemHints);
+          matchedByItem = Boolean(chosen);
+
+          // Prioritas 3 & 4 (Fallback Pilihan 1 bila barang tidak ketemu di PENDING maupun BELUM ERP):
+          // Utamakan PENDING terbaru -> BELUM ERP terbaru -> faktur terbaru apa saja (jika semua sudah ERP)
           if (!chosen && pendingDocs.length > 0) chosen = pendingDocs[0];
-          // Prioritas 4: Faktur terbaru apa saja (DIKIRIM / PARSIAL)
+          if (!chosen && nonErpShippedDocs.length > 0) chosen = nonErpShippedDocs[0];
           if (!chosen) chosen = sortedAll[0];
 
           if (chosen) {
@@ -2189,6 +2205,11 @@ class WavisInteractiveEngine {
       } catch (e) {
         console.warn('[REVISI CUSTOMER LOOKUP WARN]', e.message);
       }
+
+      var _revItemHints = itemHints;
+      var _revIsPureAdd = isPureAdd;
+      var _revMatchedByItem = matchedByItem;
+      var _revItemInChosen = invData ? docMatchesItemHints(invData) : false;
     }
 
     // Fallback untuk unit testing tanpa live db: dukung payload.mockInvoice
@@ -2214,22 +2235,36 @@ class WavisInteractiveEngine {
     // 2. SOP BISNIS MUTLAK: CEK STATUS FAKTUR (DIKIRIM & PARSIAL DITOLAK OTOMATIS VS PENDING)
     const statusFaktur = String(invData.status || 'PENDING').toUpperCase();
     const customerDisplay = invData.aliasName ? `${invData.aliasName} (${invData.customerName})` : (invData.customerName || 'Toko Pelanggan');
+    const chosenIsErp = Boolean(invData.erpSyncDate || invData.erpDate || invData.erpSynced || invData.isErp);
+    const missingItemNote = (
+      typeof _revItemHints !== 'undefined' &&
+      Array.isArray(_revItemHints) &&
+      _revItemHints.length > 0 &&
+      !_revIsPureAdd &&
+      !_revMatchedByItem &&
+      !_revItemInChosen
+    )
+      ? `Barang *${_revItemHints.join(', ')}* tidak ditemukan pada faktur PENDING maupun yang belum ERP milik ${customerDisplay}.`
+      : null;
 
     if (statusFaktur === 'DIKIRIM' || statusFaktur === 'PARSIAL') {
       const statusText = statusFaktur === 'PARSIAL' ? '*PARSIAL* (sebagian barang sudah dikirim)' : '*DIKIRIM*';
       const titleSuffix = statusFaktur === 'PARSIAL' ? 'SUDAH PARSIAL' : 'SUDAH DIKIRIM';
+      const erpInfo = chosenIsErp ? ' dan *SUDAH ERP*' : '';
+      const missingLine = missingItemNote ? `ℹ️ ${missingItemNote}\n\n` : '';
       return wrapResult(
         `⚠️ *[REVISI PO DITOLAK: ${titleSuffix}]*\n` +
         `_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n` +
         `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
         `Halo ${senderName}!\n\n` +
-        `Mohon maaf, Faktur *#${targetInvNo}* untuk *${customerDisplay}* saat ini sudah berstatus ${statusText} 🚚 (barang sudah diserahkan ke armada pengiriman / logistik).\n\n` +
+        missingLine +
+        `Faktur terbaru *#${targetInvNo}* untuk *${customerDisplay}* saat ini sudah berstatus ${statusText}${erpInfo} 🚚 (barang sudah diserahkan ke armada pengiriman / logistik).\n\n` +
         `⛔ Sesuai SOP operasional, pesanan yang sudah *DIKIRIM / PARSIAL* tidak dapat direvisi secara otomatis oleh L-W.A.V.I.S.\n\n` +
         `📞 *Tindakan Selanjutnya:*\n` +
         `Silakan hubungi Admin / Kasir secara langsung untuk penyesuaian manual (surat jalan susulan atau retur ya). 🙏\n` +
         `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
         this.generateSmartFooter('PO_REVISION_REJECTED', { senderName }),
-        { invoiceNo: targetInvNo, statusFaktur, _rejected: true, _updated: false }
+        { invoiceNo: targetInvNo, statusFaktur, _isErp: chosenIsErp, _missingItemNote: missingItemNote, _rejected: true, _updated: false }
       );
     }
 
@@ -2859,7 +2894,7 @@ class WavisInteractiveEngine {
   }
 
   /**
-   * Helper pencocokan item dari daftar produk di faktur
+   * Helper pencocokan item dari daftar produk di faktur (terhubung dengan ai_knowledge_rules)
    */
   matchItemFromList(targetQuery, items) {
     const prepDomainText = (raw) => normalizeText(
@@ -2876,8 +2911,29 @@ class WavisInteractiveEngine {
       .replace(/\s+/g, ' ')
       .trim();
 
-    const cleanQ = prepDomainText(targetQuery);
+    let cleanQ = prepDomainText(targetQuery);
     if (!cleanQ) return -1;
+
+    // 0. Konsultasi AI Knowledge Rules (ai_knowledge_rules / product_alias) sebelum pencocokan kata
+    let matchedViaKnowledgeRule = false;
+    const rules = (this.autoPoProcessor?.cachedRules || [])
+      .filter(r => r && r.type === 'product_alias' && (r.keyword || r.from) && (r.mappedValue || r.to))
+      .map(r => ({
+        kw: prepDomainText(r.keyword || r.from),
+        mapped: prepDomainText(r.mappedValue || r.to),
+      }))
+      .filter(r => r.kw.length >= 3 && r.mapped.length >= 3)
+      .sort((a, b) => b.kw.length - a.kw.length);
+
+    for (const rule of rules) {
+      const kwPat = new RegExp('(^|\\s)' + rule.kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+') + '(?=\\s|$)', 'i');
+      if (cleanQ === rule.kw || kwPat.test(cleanQ)) {
+        cleanQ = rule.mapped;
+        matchedViaKnowledgeRule = true;
+        break;
+      }
+    }
+
     const words = cleanQ.split(/\s+/).filter(w => w.length >= 1);
     const weightSet = new Set(['115', '215', '250', '400', '500', '1000']);
     const extractNumCore = (w) => {
@@ -2887,6 +2943,7 @@ class WavisInteractiveEngine {
     const packNumTokens = words
       .map(extractNumCore)
       .filter(n => n !== null && !weightSet.has(n));
+    const primaryPackNums = packNumTokens.filter(n => parseInt(n, 10) >= 5);
     const qWeightTokens = words.filter(w => weightSet.has(w));
     const qHasBrs = words.includes('brs');
     const qHasMerah = words.includes('merah');
@@ -2950,7 +3007,7 @@ class WavisInteractiveEngine {
           score += 8;
           wordsMatched++;
         } else {
-          score -= 8;
+          score -= matchedViaKnowledgeRule ? 14 : 8;
         }
       }
 
@@ -2966,14 +3023,25 @@ class WavisInteractiveEngine {
         if (!anyWeightMatch) continue;
       }
 
-      // Jika query menyebutkan seri angka isi karton (misal 24/24s, 13/13s, 7/7s), wajib cocok
-      if (packNumTokens.length > 0 && packMatched === 0) {
+      // Jika query menyebutkan seri angka isi karton (misal 24/24s, 13/13s, 7/7s), angka seri utama (>= 5) wajib cocok seluruhnya
+      if (primaryPackNums.length > 0) {
+        const allPrimaryMatched = primaryPackNums.every(pn => new RegExp('\\b' + pn + 's?\\b', 'i').test(itName));
+        if (!allPrimaryMatched) continue;
+      } else if (packNumTokens.length > 0 && packMatched === 0) {
         continue;
       }
 
       // Jika query terdiri dari beberapa kata dan tidak ada angka seri, minimal sebagian kata harus cocok
       if (words.length > 1 && packNumTokens.length === 0 && wordsMatched < Math.ceil(words.length / 2)) {
         continue;
+      }
+
+      // Jika query berasal dari rule AI Knowledge, semua kata khas (non-angka & non-gramatur) dari produk target wajib ada
+      if (matchedViaKnowledgeRule) {
+        const distinctiveWords = words.filter(w => extractNumCore(w) === null && !weightSet.has(w));
+        if (distinctiveWords.some(dw => !itWords.includes(dw) && !itName.includes(dw))) {
+          continue;
+        }
       }
 
       if (score > bestScore && score >= 5) {
@@ -3196,18 +3264,19 @@ class WavisInteractiveEngine {
         cleanLine = inlineSwapHeaderMatch[1].trim();
       }
 
-      const fieldCancelRegexStr = '(?:(?:di\\s*|d\\s*)?(?:hapus|buang|hilangkan|batalkan|batalin|cancel|coret)|ga\\s*jadi|nggak\\s*jadi|lupa\\s+(?:tdk|tidak|gk|ga|nggak)\\s+(?:d\\s*|di\\s*)?bawakan(?:\\s*\\.?\\s*jadi\\s*(?:tdk|tidak|gk|ga|nggak)\\s*(?:terkirim|kirim))?|(?:jadi\\s+)?(?:tdk|tidak|gk|ga|nggak)\\s+(?:d\\s*|di\\s*)?(?:terkirim|kebawa|bawa)|ketinggalan)';
+      const fieldCancelRegexStr = '(?:(?:di\\s*|d\\s*)?(?:hapus|buang|hilangkan|batalkan|batalin|cancel|coret)|(?:tdk|tidak|gk|ga|nggak)\\s*jadi|lupa\\s+(?:tdk|tidak|gk|ga|nggak)\\s+(?:d\\s*|di\\s*)?bawakan(?:\\s*\\.?\\s*jadi\\s*(?:tdk|tidak|gk|ga|nggak)\\s*(?:terkirim|kirim))?|(?:jadi\\s+)?(?:tdk|tidak|gk|ga|nggak)\\s+(?:d\\s*|di\\s*)?(?:terkirim|kebawa|bawa)|belum\\s+sempat\\s+(?:d\\s*|di\\s*)?(?:kirim|terkirim|bawa|bawakan)|ketinggalan)';
       const fieldCancelPhraseRegex = new RegExp(fieldCancelRegexStr, 'gi');
       const hasFieldCancel = (s) => new RegExp(`(?:^|\\s|\\.)(?:${fieldCancelRegexStr})(?:\\s|$|[.,])`, 'i').test(String(s || ''));
       const hasSwapOrAddConflict = (s) => /\b(?:ganti|tukar|tambah|tambahkan|tambahan)\b/i.test(s) || /\b(?:jadi|menjadi)\s+(?!tdk\b|tidak\b|gk\b|ga\b|nggak\b|batal\b)/i.test(s);
 
       const buildDeleteAction = (rawTarget) => {
-        const rowNumMatch = rawTarget.match(/\b(?:nomor|no\.?|baris|urutan)\s*#?(\d+)\b/i);
+        const strippedReason = String(rawTarget || '').replace(/\s+\b(?:karena|krn|soalnya|sebab)\b[\s\S]*$/i, ' ');
+        const rowNumMatch = strippedReason.match(/\b(?:nomor|no\.?|baris|urutan)\s*#?(\d+)\b/i);
         const targetIndex = rowNumMatch ? (parseInt(rowNumMatch[1], 10) - 1) : -1;
-        const cleanQ = rawTarget
+        const cleanQ = strippedReason
           .replace(/\b(?:nomor|no\.?|baris|urutan)\s*#?\d+\b/gi, ' ')
           .replace(fieldCancelPhraseRegex, ' ')
-          .replace(/\b(?:lupa|tdk|tidak|gk|ga|nggak|jadi|terkirim|kebawa|bawakan|d|di|saja|aja|dong|ya|tolong|mohon|revisi|ubah|item|barang|produk)\b/gi, ' ')
+          .replace(/\b(?:lupa|tdk|tidak|gk|ga|nggak|jadi|terkirim|kebawa|bawakan|kirim|sempat|belum|blm|nya|d|di|saja|aja|dong|ya|tolong|mohon|revisi|ubah|item|barang|produk)\b/gi, ' ')
           .replace(/[.,]+/g, ' ')
           .replace(/\s+/g, ' ')
           .trim();
@@ -3247,8 +3316,8 @@ class WavisInteractiveEngine {
         continue;
       }
 
-      // Deteksi baris perintah hapus/batal/tidak terkirim suffix (misal: 'brs 13 dihapus saja', 'ROLADE AYAM ROLL 4 BALL D BATALKAN', 'ROLADE SAPI ROLL 1 BALL LUPA TDK D BAWAKAN. JADI TDK TERKIRIM')
-      const suffixDelMatch = cleanLine.match(new RegExp(`^(.+?)\\s*\\.?\\s*(?:${fieldCancelRegexStr})(?:\\s*\\.?\\s*(?:jadi\\s+)?(?:tdk|tidak|gk|ga|nggak)\\s*(?:terkirim|kirim))?(?:\\s+saja|\\s+aja|\\s+dong|\\s+ya)?\\.?$`, 'i'));
+      // Deteksi baris perintah hapus/batal/tidak terkirim suffix (misal: 'brs 13 dihapus saja', 'ROLADE AYAM ROLL 4 BALL D BATALKAN', 'rollade sapi roll nya tidak jadi karena belum sempat kirim')
+      const suffixDelMatch = cleanLine.match(new RegExp(`^(.+?)\\s*\\.?\\s*(?:${fieldCancelRegexStr})(?:[\\s\\S]*)$`, 'i'));
       if (suffixDelMatch && !hasSwapOrAddConflict(suffixDelMatch[1])) {
         const raw = suffixDelMatch[1]
           .replace(/\b(?:revisi|ubah|tolong|mohon|item|barang|produk)\b/gi, '')

@@ -1831,5 +1831,117 @@ MHN INVOICE DREVISI`;
   console.log('  ✓ 30C PASSED: Opsi A mengurangi 4 BALL (dari 10 BALL menjadi 6 BALL / 150 pcs) secara akurat!');
   console.log('✅ Test 30 PASSED!');
 
+  // --- Test 31: AI Knowledge Rollade Rules, Filter BELUM ERP (Tanpa Batas Bulan & Bebas Status PAID), Fallback Pilihan 1 ---
+  console.log('\n--- Test 31: AI Knowledge Match, BELUM ERP Tanpa Batas Bulan & Fallback Pilihan 1 ---');
+  const mockErpTx = [
+    // MMM: #711 (09 Des, SUDAH ERP, tidak ada rollade sapi roll), #697 (17 Nov, SUDAH ERP, ROLLADE SAPI 215 G)
+    {
+      id: '711',
+      data: () => ({
+        invoiceNo: '711',
+        customerId: 'cust-mmm',
+        customerName: 'YURINDA ARUM PRATIWI',
+        aliasName: 'MAJU MARKET MANDIRI',
+        status: 'DIKIRIM',
+        statusTransfer: 'UNPAID',
+        erpSyncDate: new Date('2026-12-24'),
+        date: new Date('2026-12-09'),
+        items: [{ productId: 'p-brs', productName: 'BRS MERAH 24 500G', qty: 75, isiKarton: 15, cartonCount: 5, price: 36691, subtotal: 2683029 }],
+        grandTotal: 10021447,
+      })
+    },
+    {
+      id: '697',
+      data: () => ({
+        invoiceNo: '697',
+        customerId: 'cust-mmm',
+        customerName: 'YURINDA ARUM PRATIWI',
+        aliasName: 'MAJU MARKET MANDIRI',
+        status: 'DIKIRIM',
+        statusTransfer: 'PAID',
+        erpSyncDate: new Date('2026-11-20'),
+        date: new Date('2026-11-17'),
+        items: [{ productId: 'p-rs215', productName: 'ROLLADE SAPI 215 G', qty: 30, isiKarton: 30, cartonCount: 1, price: 16376, subtotal: 405306 }],
+        grandTotal: 11417966,
+      })
+    },
+    // AW FF: #715 (14 Des, BELUM ERP, tidak ada rollade sapi roll), #678 (13 Okt, BELUM ERP, PAID, ada ROLLADE SAPI ROLL 2 400G)
+    {
+      id: '715',
+      data: () => ({
+        invoiceNo: '715',
+        customerId: 'cust-aw',
+        customerName: 'AW FROZEN FOOD',
+        aliasName: 'AW FF',
+        status: 'DIKIRIM',
+        statusTransfer: 'UNPAID',
+        erpSyncDate: null,
+        date: new Date('2026-12-14'),
+        items: [{ productId: 'p-brs', productName: 'BRS MERAH 24S 500G', qty: 600, isiKarton: 15, cartonCount: 40, price: 34549, subtotal: 20729400 }],
+        grandTotal: 30690990,
+      })
+    },
+    {
+      id: '678',
+      data: () => ({
+        invoiceNo: '678',
+        customerId: 'cust-aw',
+        customerName: 'AW FROZEN FOOD',
+        aliasName: 'AW FF',
+        status: 'DIKIRIM',
+        statusTransfer: 'PAID',
+        erpSyncDate: null,
+        date: new Date('2026-10-13'),
+        items: [{ productId: 'p-rsr', productName: 'ROLLADE SAPI ROLL 2 400G', qty: 100, isiKarton: 50, cartonCount: 2, price: 20753, subtotal: 2075300 }],
+        grandTotal: 20951835,
+      })
+    }
+  ];
+  const mockErpDb = {
+    collection: (name) => {
+      if (name === 'transactions') {
+        const makeQ = (filters = []) => ({
+          where: (f, op, v) => makeQ([...filters, { f, v }]),
+          limit: () => makeQ(filters),
+          get: async () => {
+            const matched = mockErpTx.filter(d => filters.every(flt => d.data()[flt.f] === flt.v));
+            return { empty: matched.length === 0, docs: matched.map(m => ({ ...m, ref: { update: async () => {} } })) };
+          },
+        });
+        return { where: (f, op, v) => makeQ([{ f, v }]) };
+      }
+      return { where: () => ({ limit: () => ({ get: async () => ({ empty: true, docs: [] }) }), get: async () => ({ empty: true, docs: [] }) }) };
+    }
+  };
+  const erpEngine = new WavisInteractiveEngine(
+    { mode: 'admin', db: mockErpDb },
+    {
+      cachedCustomers: mockRevCustomers,
+      cachedProducts: mockRevProducts,
+      cachedRules: [
+        { type: 'customer_alias', keyword: 'mmm', mappedValue: 'MAJU MARKET MANDIRI', targetId: 'cust-mmm' },
+        { type: 'product_alias', keyword: 'ROLADE SAPI ROLL', mappedValue: 'ROLLADE SAPI ROLL 400 G', targetId: null },
+        { type: 'product_alias', keyword: 'ROLADE AYAM ROLL', mappedValue: 'ROLLADE AYAM ROLL 400 G', targetId: null },
+      ]
+    }
+  );
+
+  // 31A: AI Knowledge Rules + BELUM ERP (PAID tetap ikut) tanpa batas bulan menemukan #678
+  const awRollSapiChat = 'revisi AW FF rollade sapi roll nya tidak jadi karena belum sempat kirim';
+  assert.strictEqual(erpEngine.classifyIntent(awRollSapiChat, mockRevProducts), 'REVISE_PO');
+  const awRollSapiRes = await erpEngine.handlePoRevision({ messageText: awRollSapiChat }, 'Pak Joko');
+  assert(awRollSapiRes.includes('#678'), `Harus menemukan #678 (BELUM ERP meski dari Okt & PAID), dapat: ${awRollSapiRes}`);
+  assert(!awRollSapiRes.includes('#715'), 'Tidak boleh salah pilih #715 yang tidak ada ROLLADE SAPI ROLL');
+  console.log('  ✓ 31A PASSED: Pencarian BELUM ERP tanpa batas bulan + AI Knowledge menemukan #678 (Okt, PAID, BELUM ERP)!');
+
+  // 31B: AI Knowledge menolak ROLLADE SAPI 215 G (#697 SUDAH ERP) & fallback jujur ke #711 (SUDAH ERP)
+  const mmmMissingChat = 'revisi MMM rollade sapi roll 1 ball lupa tdk d bawakan';
+  const mmmMissingRes = await erpEngine.handlePoRevision({ messageText: mmmMissingChat }, 'Pak Joko');
+  assert(!mmmMissingRes.includes('#697'), 'DILARANG menarik #697 (SUDAH ERP & ROLLADE SAPI 215 G bukan ROLL 400 G)!');
+  assert(mmmMissingRes.includes('#711') && mmmMissingRes.includes('SUDAH ERP'), `Harus fallback jujur ke #711 (SUDAH ERP), dapat: ${mmmMissingRes}`);
+  assert(mmmMissingRes.includes('tidak ditemukan pada faktur PENDING maupun yang belum ERP'), 'Harus menyertakan catatan jujur bahwa barang tidak ada di faktur PENDING/BELUM ERP');
+  console.log('  ✓ 31B PASSED: #697 tidak salah tertarik; fallback jujur menyebut #711 (SUDAH ERP) + info barang tidak ditemukan!');
+  console.log('✅ Test 31 PASSED!');
+
   console.log('\n🎉 SEMUA PENGUJIAN UNIT WavisInteractiveEngine LULUS 100%! 🚀');
 })();

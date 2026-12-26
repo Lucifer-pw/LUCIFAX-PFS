@@ -33,7 +33,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.412'; // v3.3.412 - Multi-customer PO revision (#715 + #711), anti-#425 limit fix, PARSIAL guard, & Opsi A partial cancel
+const GATEWAY_VERSION = '3.3.413'; // v3.3.413 - AI Knowledge di pencocokan item revisi, filter BELUM ERP tanpa batas bulan, & fallback faktur terbaru jujur
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
