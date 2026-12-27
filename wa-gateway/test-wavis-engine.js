@@ -1943,5 +1943,21 @@ MHN INVOICE DREVISI`;
   console.log('  ✓ 31B PASSED: #697 tidak salah tertarik; fallback jujur menyebut #711 (SUDAH ERP) + info barang tidak ditemukan!');
   console.log('✅ Test 31 PASSED!');
 
+  // --- Test 32: Anti-Screenshot Odoo ERP (Bu Silvi Stock Update) ---
+  console.log('\n--- Test 32: Anti-Screenshot Odoo ERP (Odoo stock.quant tidak boleh jadi PO) ---');
+  const odooProc = new AutonomousPoProcessor({ getCustomerProductMemory: async () => [] });
+  odooProc.cachedCustomers = mockRevCustomers;
+  odooProc.cachedProducts = mockRevProducts;
+  odooProc.cachedRules = [{ type: 'product_alias', keyword: 'ROLADE SAPI ROLL', mappedValue: 'ROLLADE SAPI ROLL 400 G' }];
+  const odooScreenshotOcr = `ini stok jateng segitu
+erpfivafood.co.id:8069/web#action=338&model=stock.quant
+Products / [PRODUK LK] Rolade Sapi Roll LK / Update Quantity
+Location On Hand Quantity Available Quantity Unit of Measure Value Company
+sebelum input segitu ga mas?`;
+  const odooPoRes = await odooProc.parseOrderChat(odooScreenshotOcr, '6282114513410', 'Bu Silvi');
+  assert.strictEqual(odooPoRes, null, 'Screenshot Odoo ERP wajib ditolak oleh parseOrderChat!');
+  console.log('  ✓ 32A PASSED: Screenshot Odoo ERP ("Rolade Sapi Roll LK / Update Quantity") ditolak total dan tidak menjadi PO!');
+  console.log('✅ Test 32 PASSED!');
+
   console.log('\n🎉 SEMUA PENGUJIAN UNIT WavisInteractiveEngine LULUS 100%! 🚀');
 })();

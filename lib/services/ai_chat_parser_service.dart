@@ -59,6 +59,15 @@ class AiChatParserService {
       return drafts;
     }
 
+    // Guard 4: Deteksi screenshot layar Odoo ERP / aplikasi Lucifax-PFS / log terminal (Bukan PO penjualan)
+    if (RegExp(
+      r'(?:detail\s+invoice\s*#?\d+|preview\s+skim\s+barang\s+datang|kelola\s+nomor\s+whitelist|erpfivafood|stock\.quant|on\s+hand\s+quantity|available\s+quantity|update\s+quantity|unit\s+of\s+measure|physical\s+locations|partner\s+locations|view_type=list|\[produk\s+lk\])',
+      caseSensitive: false,
+    ).hasMatch(lowerChat)) {
+      debugPrint('[AI PARSER] 🖥️ Terdeteksi screenshot Odoo ERP / UI aplikasi. Skip pembuatan draft PO.');
+      return drafts;
+    }
+
     // 1. Separate rules by type
     final customerRules = rules.where((r) => r.type == 'customer_alias').toList();
     final productRules = rules.where((r) => r.type == 'product_alias').toList();
@@ -1087,6 +1096,13 @@ class AiChatParserService {
       return null;
     }
 
+    // Guard baris URL / tab browser / UI breadcrumb / pertanyaan obrolan (bukan baris barang PO)
+    if (RegExp(r'(?:https?://|:8069|/web#|view_type=|\[produk\s+lk\]|on\s+hand|update\s+quantity|type\s+here\s+to\s+search|ask\s+gemini)', caseSensitive: false).hasMatch(cleanLine) ||
+        cleanLine.contains('|') ||
+        (cleanLine.contains('?') && !_extractQuantityAndUnit(cleanLine, unitRules).hadExplicitQty)) {
+      return null;
+    }
+
     // Extract quantity and unit
     _QtyUnitResolution qtyInfo = _extractQuantityAndUnit(cleanLine, unitRules);
 
@@ -1161,8 +1177,11 @@ class AiChatParserService {
         final rKw = rule.keyword.trim().toLowerCase();
         if (rKw.isEmpty) continue;
         final pTextLower = productText.toLowerCase();
-        bool isMatch = pTextLower == rKw || pTextLower.contains(rKw) || rKw.contains(pTextLower);
-        if (!isMatch) {
+        // Jika baris tidak punya kuantiti eksplisit, hanya terima jika teks cocok tepat/utuh (bukan substring di tengah kalimat panjang)
+        bool isMatch = qtyInfo.hadExplicitQty
+            ? (pTextLower == rKw || pTextLower.contains(rKw) || rKw.contains(pTextLower))
+            : (pTextLower == rKw);
+        if (!isMatch && qtyInfo.hadExplicitQty) {
           final rTokens = rKw.split(RegExp(r'\s+')).where((w) => w.length >= 2 || RegExp(r'^\d+$').hasMatch(w)).toList();
           if (rTokens.length >= 2) {
             isMatch = rTokens.every((t) => pTextLower.contains(t));

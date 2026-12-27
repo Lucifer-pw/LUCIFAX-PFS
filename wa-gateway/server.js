@@ -33,7 +33,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.413'; // v3.3.413 - AI Knowledge di pencocokan item revisi, filter BELUM ERP tanpa batas bulan, & fallback faktur terbaru jujur
+const GATEWAY_VERSION = '3.3.414'; // v3.3.414 - Anti-screenshot Odoo ERP & perbaikan sinkronisasi buffer pesan gambar/teks
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
@@ -621,15 +621,15 @@ function _looksLikeNonPoReportOrCalc(t) {
   return false;
 }
 
-// Helper: Deteksi apakah teks OCR adalah screenshot terminal / log / kode program / UI Aplikasi Lucifax-PFS
-// Mencegah foto screenshot terminal atau Detail Invoice aplikasi diproses sebagai pesanan baru
+// Helper: Deteksi apakah teks OCR adalah screenshot terminal / log / kode program / UI Aplikasi Lucifax-PFS / Odoo ERP
+// Mencegah foto screenshot terminal, Detail Invoice aplikasi, atau layar Odoo ERP diproses sebagai pesanan baru
 function _looksLikeScreenshot(t) {
   const str = String(t || '').toLowerCase();
   if (!str) return false;
 
-  // Judul layar eksklusif UI Lucifax-PFS yang tidak pernah muncul pada chat order asli
-  if (/(?:detail\s+invoice\s*#?\d+|preview\s+skim\s+barang\s+datang|kelola\s+nomor\s+whitelist)/i.test(str)) {
-    console.log('[SCREENSHOT FILTER] 📱 Teks terdeteksi sebagai screenshot UI aplikasi Lucifax-PFS. Diabaikan sebagai bukan pesanan.');
+  // Judul layar eksklusif UI Lucifax-PFS atau Odoo ERP yang tidak pernah muncul pada chat order asli
+  if (/(?:detail\s+invoice\s*#?\d+|preview\s+skim\s+barang\s+datang|kelola\s+nomor\s+whitelist|erpfivafood|stock\.quant|update\s+quantity|on\s+hand\s+quantity|available\s+quantity)/i.test(str)) {
+    console.log('[SCREENSHOT FILTER] 📱 Teks terdeteksi sebagai screenshot UI aplikasi / Odoo ERP. Diabaikan sebagai bukan pesanan.');
     return true;
   }
 
@@ -654,10 +654,16 @@ function _looksLikeScreenshot(t) {
     'edit transaksi', 'kunci invoice', 'siapkan ke odoo',
     'cetak / print', 'download pdf', 'harga unit', 'total karton',
     'tgl invoice', 'tgl kirim', 'tgl paid', 'tgl erp',
+    // Indikator UI Odoo ERP & Browser/Desktop Screenshot
+    'erpfivafood', 'stock.quant', 'inventory overview', 'unit of measure',
+    'on hand quantity', 'available quantity', 'physical locations',
+    'partner locations', 'cv fivafood', 'fivafood and meat supply',
+    'type here to search', 'ask gemini', 'view_type=list', '[produk lk]',
+    'reporting configuration', 'group by', 'favorites',
   ];
   const matchCount = indicators.filter(ind => str.includes(ind)).length;
   if (matchCount >= 2) {
-    console.log(`[SCREENSHOT FILTER] 🖼️ Teks terdeteksi sebagai screenshot terminal/aplikasi (${matchCount} indikator). Diabaikan sebagai bukan pesanan.`);
+    console.log(`[SCREENSHOT FILTER] 🖼️ Teks terdeteksi sebagai screenshot terminal/aplikasi/Odoo (${matchCount} indikator). Diabaikan sebagai bukan pesanan.`);
     return true;
   }
   return false;
@@ -2880,6 +2886,14 @@ async function startBaileys() {
         buf.texts.push(cleanText);
         if (msgId) buf.messageIds.push(msgId);
         buf.isOrderDetected = buf.isOrderDetected || isOrderDetected;
+        if (buf.isOrderDetected && buf.messageType === 'CASUAL_CHAT') {
+          buf.messageType = 'ORDER_PO';
+        }
+        if (isImageMessage) {
+          buf.hasImage = true;
+          if (!buf.imageUrl && imageUrl) buf.imageUrl = imageUrl;
+          if (ocrText) buf.rawOcrText = buf.rawOcrText ? `${buf.rawOcrText}\n${ocrText}` : ocrText;
+        }
         buf.lastReceivedAt = now;
         // Preserve quotedInvoiceNo from first message that has it
         if (!buf.quotedInvoiceNo && quotedInvoiceNo) {

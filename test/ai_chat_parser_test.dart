@@ -1748,4 +1748,34 @@ PLUS HADIAH PROGRAM DAN ALATNYA
     );
     expect(drafts.isEmpty, isTrue, reason: 'Info urutan muatan mobil box tidak boleh menjadi PO!');
   });
+
+  test('Odoo ERP stock screenshot OCR ("erpfivafood", "Products / [PRODUK LK] Rolade Sapi Roll LK / Update Quantity") produces 0 drafts even with product rule', () async {
+    final parser = AiChatParserService();
+    final products = [
+      Product(id: 'P03', name: 'ROLLADE SAPI ROLL 400 G', price: 26194, stock: 100, isiKarton: 50, sizeGrams: 400),
+    ];
+    final rules = [
+      AiKnowledgeRule(id: 'r1', type: 'product_alias', keyword: 'ROLADE SAPI ROLL', mappedValue: 'ROLLADE SAPI ROLL 400 G', createdAt: DateTime.now()),
+    ];
+
+    const odooScreenshotChat = '''
+ini stok jateng segitu
+v (O)WhatsA. | ® S58909-Fi | ® Reguestsfc | ® Fivafoode | ® INV2026/) | + 4 Ask Gemini - x
+€ > CG Ahotseure erpfivafood.co.id:8069/web#action=338&active_id=21358model=stock.quant8view_type=list&icids=1&menu_id=187 Q
+= Inventory Overview Operations Products Reporting Configuration ® CvFvaloodandMeat Supply
+Products / [PRODUK LK] Rolade Sapi Roll LK / Update Quantity [don Hand X] search a
+[J Location On Hand Quantity Available Quantity Unit of Measure Value Company i
+LC) Physica LocatonsFFSBY/Surabaya 7.18 7513 Unis Rp0 CV Fivaiood and Meat Supply
+LC) Potosi ikon Tengah 1572 1572 nts Rp0 CV Fvcfood and Meat Supply
+sebelum input segitu ga mas?
+''';
+    final drafts = await parser.parseChatOrders(
+      rawChat: odooScreenshotChat,
+      products: products,
+      customers: [],
+      rules: rules,
+      senderPhone: '6282114513410',
+    );
+    expect(drafts.isEmpty, isTrue, reason: 'Screenshot Odoo ERP stok gudang tidak boleh dibuat menjadi draft PO!');
+  });
 }

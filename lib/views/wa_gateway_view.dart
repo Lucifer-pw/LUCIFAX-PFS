@@ -483,6 +483,7 @@ class _WaGatewayViewState extends State<WaGatewayView> {
     final t = raw.toLowerCase();
     if (t.trim().isEmpty) return false;
     if (RegExp(r'detail\s+invoice\s*#?\d+', caseSensitive: false).hasMatch(t) ||
+        RegExp(r'(?:erpfivafood|stock\.quant|on\s+hand\s+quantity|available\s+quantity|update\s+quantity)', caseSensitive: false).hasMatch(t) ||
         t.contains('preview skim barang datang') ||
         t.contains('kelola nomor whitelist')) {
       return true;
@@ -507,6 +508,21 @@ class _WaGatewayViewState extends State<WaGatewayView> {
       '[l-w.a.v.i.s',
       'strict filter blocked',
       'role check',
+      // Indikator UI Odoo ERP & Browser/Desktop Screenshot
+      'erpfivafood',
+      'stock.quant',
+      'inventory overview',
+      'unit of measure',
+      'on hand quantity',
+      'available quantity',
+      'physical locations',
+      'partner locations',
+      'cv fivafood',
+      'fivafood and meat supply',
+      'type here to search',
+      'ask gemini',
+      'view_type=list',
+      '[produk lk]',
     ];
     final hits = indicators.where((ind) => t.contains(ind)).length;
     return hits >= 2;
@@ -548,7 +564,7 @@ class _WaGatewayViewState extends State<WaGatewayView> {
 
         // PENTING: Auto-PO HANYA memproses pesan yang benar-benar terdeteksi sebagai ORDER_PO!
         // Jangan auto-proses CASUAL_CHAT, konfirmasi transfer/bayar, atau obrolan santai!
-        if (!chat.isOrderDetected && chat.messageType != 'ORDER_PO') {
+        if (!chat.isOrderDetected || chat.messageType != 'ORDER_PO') {
           continue;
         }
 

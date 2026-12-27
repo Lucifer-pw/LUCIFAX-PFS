@@ -807,6 +807,12 @@ class AutonomousPoProcessor {
       return null;
     }
 
+    // Guard 4: Deteksi screenshot Odoo ERP / UI Aplikasi / Terminal
+    if (/(?:erpfivafood|stock\.quant|on\s+hand\s+quantity|available\s+quantity|update\s+quantity|unit\s+of\s+measure|physical\s+locations|detail\s+invoice\s*#?\d+|preview\s+skim\s+barang\s+datang)/i.test(lowerChat)) {
+      console.log('[AUTONOMOUS PO] 🖥️ Terdeteksi screenshot Odoo ERP / UI aplikasi. Bukan PO penjualan. Skip.');
+      return null;
+    }
+
     const customer = this.resolveCustomer(lines, senderPhone, pushName);
     if (!customer) {
       console.log(`[AUTONOMOUS PO] ⚠️ Customer belum dapat dipastikan dari pengirim (+${senderPhone}). Menunggu konfirmasi kasir.`);
