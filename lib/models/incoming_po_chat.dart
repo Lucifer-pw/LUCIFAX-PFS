@@ -30,6 +30,7 @@ class IncomingPoChat {
   final bool isForwarded;
   final bool isQuotedReply;
   final String? rawOcrText;
+  final Map<String, dynamic>? clarificationData;
 
   IncomingPoChat({
     required this.id,
@@ -61,7 +62,10 @@ class IncomingPoChat {
     this.isForwarded = false,
     this.isQuotedReply = false,
     this.rawOcrText,
+    this.clarificationData,
   });
+
+  bool get isAwaitingClarification => status == 'awaiting_clarification';
 
   bool get isTransferSlip => messageType == 'TRANSFER_SLIP' || messageType == 'TRANSFER_SLIP_REPLY' || transferInfo != null;
   bool get isExpense => transferInfo?['isExpense'] == true;
@@ -115,6 +119,7 @@ class IncomingPoChat {
       isForwarded: map['isForwarded'] == true,
       isQuotedReply: map['isQuotedReply'] == true,
       rawOcrText: (map['rawOcrText'] ?? tInfo?['rawOcrText'] ?? map['quotedOcrText'])?.toString(),
+      clarificationData: map['clarificationData'] is Map ? Map<String, dynamic>.from(map['clarificationData']) : null,
     );
   }
 
@@ -148,6 +153,7 @@ class IncomingPoChat {
       'isForwarded': isForwarded,
       'isQuotedReply': isQuotedReply,
       'rawOcrText': rawOcrText,
+      if (clarificationData != null) 'clarificationData': clarificationData,
     };
   }
 
@@ -174,6 +180,7 @@ class IncomingPoChat {
     bool? isForwarded,
     bool? isQuotedReply,
     String? rawOcrText,
+    Map<String, dynamic>? clarificationData,
   }) {
     return IncomingPoChat(
       id: id,
@@ -205,6 +212,7 @@ class IncomingPoChat {
       isForwarded: isForwarded ?? this.isForwarded,
       isQuotedReply: isQuotedReply ?? this.isQuotedReply,
       rawOcrText: rawOcrText ?? this.rawOcrText,
+      clarificationData: clarificationData ?? this.clarificationData,
     );
   }
 }

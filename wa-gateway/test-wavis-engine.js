@@ -1959,5 +1959,85 @@ sebelum input segitu ga mas?`;
   console.log('  ✓ 32A PASSED: Screenshot Odoo ERP ("Rolade Sapi Roll LK / Update Quantity") ditolak total dan tidak menjadi PO!');
   console.log('✅ Test 32 PASSED!');
 
+  // --- Test 33: Strict Category Guard + Dynamic Clarification Loop (PARIS FF & Katalog Dinamis) ---
+  console.log('\n--- Test 33: Strict Category Guard & Klarifikasi Varian Dinamis ---');
+  const parisCatalog = [
+    { id: 'P_RS_ROLL', name: 'ROLLADE SAPI ROLL 400 G', price: 26194, isiKarton: 50, sizeGrams: 400 },
+    { id: 'P_RS_1000', name: 'ROLLADE SAPI 1000 G ( MBG )', price: 47000, isiKarton: 10, sizeGrams: 1000 },
+    { id: 'P_RA_ROLL', name: 'ROLLADE AYAM ROLL 400 G', price: 24797, isiKarton: 50, sizeGrams: 400 },
+    { id: 'P_RA_1000', name: 'ROLLADE AYAM 1000 G ( MBG )', price: 37500, isiKarton: 10, sizeGrams: 1000 },
+    { id: 'P_KAL', name: 'KORNET AYAM LOYANG 400 G', price: 19363, isiKarton: 20, sizeGrams: 400 },
+    { id: 'P_KLUN', name: 'KORNET AYAM LUNCHEON 400 G', price: 21000, isiKarton: 20, sizeGrams: 400 },
+    { id: 'P_BRS_M', name: 'BRS MERAH 24 500G', price: 36691, isiKarton: 15, sizeGrams: 500 },
+    { id: 'P_BW_ORI', name: 'BRATWURST SAPI ORI 500 G', price: 45838, isiKarton: 15, sizeGrams: 500 },
+    { id: 'P_BW_MINI', name: 'BRATWURST SAPI MINI 500 G', price: 45838, isiKarton: 15, sizeGrams: 500 },
+    { id: 'P_BAKSO_250', name: 'BAKSO SAPI 250 G', price: 16000, isiKarton: 30, sizeGrams: 250 },
+    { id: 'P_BAKSO_1000', name: 'BAKSO SAPI 1000 G', price: 55000, isiKarton: 10, sizeGrams: 1000 },
+    { id: 'P_SOS_AY', name: 'SOSIS AYAM 250 G', price: 14000, isiKarton: 30, sizeGrams: 250 },
+    { id: 'P_SOS_CK', name: 'SOSIS COCKTAIL 250 G', price: 22000, isiKarton: 20, sizeGrams: 250 },
+  ];
+  const parisHistory = [
+    { productId: 'P_RS_ROLL', productName: 'ROLLADE SAPI ROLL 400 G', price: 26194, discountPercent: 17.5, purchaseCount: 30, invoiceNo: '699' },
+    { productId: 'P_RS_1000', productName: 'ROLLADE SAPI 1000 G ( MBG )', price: 47000, discountPercent: 0, purchaseCount: 1, invoiceNo: '690' },
+    { productId: 'P_RA_ROLL', productName: 'ROLLADE AYAM ROLL 400 G', price: 24797, discountPercent: 17.5, purchaseCount: 21, invoiceNo: '699' },
+    { productId: 'P_RA_1000', productName: 'ROLLADE AYAM 1000 G ( MBG )', price: 37500, discountPercent: 0, purchaseCount: 2, invoiceNo: '680' },
+    { productId: 'P_KAL', productName: 'KORNET AYAM LOYANG 400 G', price: 19363, discountPercent: 17.5, purchaseCount: 21, invoiceNo: '699' },
+  ];
+  const clarifyProc = new AutonomousPoProcessor({ getCustomerProductMemory: async () => parisHistory });
+  clarifyProc.cachedCustomers = [{ id: 'AB002', customerName: 'PARIS FOOD', aliasName: 'PARIS FF', city: 'YOGYAKARTA' }];
+  clarifyProc.cachedProducts = parisCatalog;
+  clarifyProc.cachedRules = [
+    { type: 'product_alias', keyword: 'Beres coktail merah', mappedValue: 'BRS MERAH 24 500G', targetId: 'P_BRS_M' }
+  ];
+
+  // 33A: Strict Category Guard — Fiva rolade ayam 200 tidak boleh jadi KORNET AYAM LOYANG
+  const resolvedRollAyam = await clarifyProc.resolveProductWithHistory('Fiva rolade ayam 200', parisHistory, clarifyProc.cachedCustomers[0]);
+  assert(resolvedRollAyam && resolvedRollAyam.productName.includes('ROLLADE AYAM'),
+    `Harus tetap di kategori ROLLADE AYAM, bukan KORNET! Dapat: ${resolvedRollAyam?.productName}`);
+  const resolvedBcm = await clarifyProc.resolveProductWithHistory('Beres coktail merah 10k', parisHistory, clarifyProc.cachedCustomers[0]);
+  assert(resolvedBcm && resolvedBcm.productName === 'BRS MERAH 24 500G',
+    `Kamus AI Beres coktail merah harus jadi BRS MERAH 24 500G! Dapat: ${resolvedBcm?.productName}`);
+  console.log('  ✓ 33A PASSED: Strict Category Guard menjaga Rolade tetap di Rollade & Beres coktail merah tetap ke BRS MERAH!');
+
+  // 33B: Deteksi item ambigu pada chat PARIS FF + anti-cerewet pada item yg jelas (kornet loyang, Kamus AI, sosis ayam)
+  const parisChatRaw = `Fiva rolade sapi 350
+Fiva rolade ayam 200
+Fiva kornet loyang 6k
+Beres coktail merah 10k
+Fiva sosis ayam 5k
+Po paris ff yogyakarta
+Krm bsk pagi`;
+  const ambCheck = await clarifyProc.detectAmbiguousOrderItems(parisChatRaw, '628111', 'Pak Joko', { skipRefresh: true });
+  assert.strictEqual(ambCheck.ambiguousItems.length, 2, `Hanya 2 rolade yg ambigu (kornet loyang, Beres coktail merah, sosis ayam JANGAN ditanya)! Dapat: ${ambCheck.ambiguousItems.length}`);
+  assert.strictEqual(ambCheck.ambiguousItems[0].originalLine, 'Fiva rolade sapi 350');
+  assert.strictEqual(ambCheck.ambiguousItems[1].originalLine, 'Fiva rolade ayam 200');
+  const qText = clarifyProc.formatClarificationQuestion(ambCheck.customerName, ambCheck.ambiguousItems, 'Pak Joko');
+  assert(qText.includes('BUTUH KLARIFIKASI VARIAN') && qText.includes('semua roll'), 'Pertanyaan klarifikasi harus rapi & mencantumkan contoh balas cepat');
+  console.log('  ✓ 33B PASSED: Deteksi tepat 2 item Rolade ambigu, tanpa mengganggu Kornet Loyang / Beres Coktail Merah / Sosis Ayam!');
+
+  // 33C: Balasan "semua roll" otomatis menuntaskan kedua Rolade menjadi ROLL 400 G (350 pcs = 7 Ktn & 200 pcs = 4 Ktn)
+  const appliedAll = clarifyProc.applyClarificationReply(parisChatRaw, 'semua roll', ambCheck.ambiguousItems);
+  assert.strictEqual(appliedAll.resolvedCount, 2);
+  assert(appliedAll.clarifiedText.includes('Fiva rolade sapi roll 350'));
+  assert(appliedAll.clarifiedText.includes('Fiva rolade ayam roll 200'));
+  const postAmb = await clarifyProc.detectAmbiguousOrderItems(appliedAll.clarifiedText, '628111', 'Pak Joko', { skipRefresh: true });
+  assert.strictEqual(postAmb.ambiguousItems.length, 0, 'Setelah dibalas "semua roll", tidak boleh masih ambigu!');
+  const parsedPost = await clarifyProc.parseOrderChat(appliedAll.clarifiedText, '628111', 'Pak Joko');
+  assert(parsedPost && parsedPost.items.some(i => i.productName === 'ROLLADE SAPI ROLL 400 G' && i.qty === 350), 'Item 1 harus ROLLADE SAPI ROLL 400 G qty 350 pcs!');
+  assert(parsedPost && parsedPost.items.some(i => i.productName === 'ROLLADE AYAM ROLL 400 G' && i.qty === 200), 'Item 2 harus ROLLADE AYAM ROLL 400 G qty 200 pcs!');
+  console.log('  ✓ 33C PASSED: Balasan "semua roll" langsung membentuk ROLLADE SAPI ROLL 400 G (350 pcs) & ROLLADE AYAM ROLL 400 G (200 pcs)!');
+
+  // 33D: Deteksi dinamis produk non-Rollade (Bratwurst tanpa ori/mini, Bakso tanpa 250/1000) & balasan per nomor ("1. mini, 2. 250g")
+  const mixedOtherChat = `Fiva bratwurst sapi 5k
+Fiva bakso sapi 10k
+Po paris ff yogyakarta`;
+  const ambMixed = await clarifyProc.detectAmbiguousOrderItems(mixedOtherChat, '628111', 'Pak Joko', { skipRefresh: true });
+  assert.strictEqual(ambMixed.ambiguousItems.length, 2, 'Bratwurst tanpa ori/mini & Bakso tanpa 250/1000 juga harus terdeteksi dinamis!');
+  const appliedMix = clarifyProc.applyClarificationReply(mixedOtherChat, '1. mini, 2. 250g', ambMixed.ambiguousItems);
+  assert(appliedMix.clarifiedText.includes('Fiva bratwurst sapi mini 5k'));
+  assert(appliedMix.clarifiedText.includes('Fiva bakso sapi 250g 10k'));
+  console.log('  ✓ 33D PASSED: Klarifikasi dinamis & balasan bernomor ("1. mini, 2. 250g") bekerja untuk Bratwurst & Bakso!');
+  console.log('✅ Test 33 PASSED!');
+
   console.log('\n🎉 SEMUA PENGUJIAN UNIT WavisInteractiveEngine LULUS 100%! 🚀');
 })();

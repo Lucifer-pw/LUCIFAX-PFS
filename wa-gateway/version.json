@@ -1,19 +1,19 @@
 {
-  "gateway": "3.3.414",
+  "gateway": "3.3.415",
   "files": {
-    "server.js": "3.3.414",
-    "autonomous-po-processor.js": "3.3.414",
+    "server.js": "3.3.415",
+    "autonomous-po-processor.js": "3.3.415",
     "wavis-interactive-engine.js": "3.3.413",
     "wavis-pdf-generator.js": "3.3.362",
-    "firebase-adapter.js": "3.3.411",
+    "firebase-adapter.js": "3.3.415",
     "notification-dispatcher.js": "3.3.272",
     "ocr-engine.js": "3.3.270",
     "bank-slip-parser.js": "3.3.397",
     "onnx-visual-matcher.js": "3.3.398",
-    "test-wavis-engine.js": "3.3.414",
+    "test-wavis-engine.js": "3.3.415",
     "update.sh": "3.3.398",
     "update.bat": "3.3.398"
   },
-  "updatedAt": "2026-12-27",
-  "changelog": "v3.3.414: Blokir screenshot Odoo ERP (stock.quant, Update Quantity, On Hand Quantity), sinkronisasi flag buffer pesan gambar/teks di server.js, & perketat guard Auto-PO serta AiChatParserService."
+  "updatedAt": "2026-12-28",
+  "changelog": "v3.3.415: Strict Category Guard (cegah Rolade menyeberang ke Kornet/produk beda kategori + lindungi 'Beres coktail merah'), perbaikan deteksi qty tanpa satuan (>50 pcs) & baris awalan 'Fiva ', serta Klarifikasi Varian Dinamis via WhatsApp sebelum pembuatan PO otomatis."
 }

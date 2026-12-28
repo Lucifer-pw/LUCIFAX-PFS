@@ -62,6 +62,40 @@ function isFuzzyWordMatch(qWord, targetWord) {
   return false;
 }
 
+function extractProductCategories(text) {
+  const s = (text || '').toLowerCase();
+  const cats = new Set();
+  const hasBrs = /\b(brs|beres|beras)\b/.test(s);
+  if (hasBrs) cats.add('brs');
+  if (/\b(rollade|rolade|rolad)\b/.test(s)) cats.add('rollade');
+  if (/\b(kornet|cornet|corned)\b/.test(s)) cats.add('kornet');
+  if (/\b(bratwurst|bratwust|bratwurs|bratwrust)\b/.test(s)) cats.add('bratwurst');
+  if (/\b(bakso|baso)\b/.test(s)) cats.add('bakso');
+  // Slang Fiva: "Beres coktail merah" / "Beres sosis merah" tetap mengarah ke BRS, bukan Sosis Cocktail
+  if (!hasBrs) {
+    if (/\b(sosis)\b/.test(s)) cats.add('sosis');
+    if (/\b(cocktail|coktail|coctail|cooktail)\b/.test(s)) cats.add('cocktail');
+  }
+  if (/\b(nugget|tempura|siomay|otak|scallop|miniku|burger|patty|dimsum)\b/.test(s)) {
+    cats.add('other_frozen');
+  }
+  return cats;
+}
+
+function hasCategoryConflict(qCats, cCats) {
+  if (!qCats || qCats.size === 0) return false;
+  let shared = false;
+  for (const c of qCats) {
+    if (cCats.has(c)) {
+      shared = true;
+      break;
+    }
+  }
+  if (!shared) return true;
+  if (qCats.has('cocktail') && !cCats.has('cocktail')) return true;
+  return false;
+}
+
 class AutonomousPoProcessor {
   constructor(firebaseAdapter, notificationDispatcher = null) {
     this.firebaseAdapter = firebaseAdapter;
@@ -322,11 +356,11 @@ class AutonomousPoProcessor {
         qtyUnit = 'roll';
       }
     } else {
-      // Fallback kuantiti di akhir baris: misal "...10"
+      // Fallback kuantiti di akhir baris: misal "...10" (>50 tanpa satuan = pcs/pack, <=50 = karton)
       const endMatch = lower.match(/(?:\.\.\.|\s+)(\d+)\s*$/);
       if (endMatch) {
         qtyInput = parseFloat(endMatch[1]);
-        qtyUnit = 'karton';
+        qtyUnit = qtyInput > 50 ? 'pcs' : 'karton';
       }
     }
 
@@ -376,9 +410,13 @@ class AutonomousPoProcessor {
     if (words.length > 0) {
       let bestProduct = null;
       let maxScore = 0;
+      const queryCategories = extractProductCategories(cleanProd);
 
       for (const p of this.cachedProducts) {
         const pName = (p.productName || p.name || '').toLowerCase();
+        if (hasCategoryConflict(queryCategories, extractProductCategories(pName))) {
+          continue;
+        }
         const pWords = pName.replace(/[^a-z0-9\s]/g, ' ').split(/\s+/);
         let score = 0;
         for (const w of words) {
@@ -525,11 +563,15 @@ class AutonomousPoProcessor {
     const queryHas500 = qTokens.includes('500') || cleanQ.includes('500');
     const queryHas1000 = qTokens.includes('1000') || qTokens.includes('1kg') || cleanQ.includes('1 kg') || cleanQ.includes('1000g');
 
+    const queryCategories = extractProductCategories(cleanQ);
     let bestMatch = null;
     let maxScore = 0;
 
     for (const h of customerHistory) {
       const hName = (h.productName || '').toLowerCase();
+      if (hasCategoryConflict(queryCategories, extractProductCategories(hName))) {
+        continue;
+      }
       const hTokens = new Set(hName.replace(/[^a-z0-9\s]/g, ' ').split(/\s+/));
       let score = 0;
 
@@ -850,7 +892,8 @@ class AutonomousPoProcessor {
           lower.startsWith('kepada') || lower.startsWith('no invoice') || lower.startsWith('tgl') ||
           lower.startsWith('tanggal') || lower.startsWith('nama barang') || lower.startsWith('subtotal') ||
           lower.startsWith('sub total') || lower.startsWith('grand total') || lower.startsWith('total rp') ||
-          lower.startsWith('diterima') || lower.startsWith('hormat kami') || lower.startsWith('fiva') ||
+          lower.startsWith('diterima') || lower.startsWith('hormat kami') ||
+          lower.startsWith('fiva solo food') || lower.startsWith('cv fiva') ||
           lower.startsWith('putra fiva') || lower.startsWith('meat supply')) {
         continue;
       }
@@ -944,7 +987,7 @@ class AutonomousPoProcessor {
       const endMatch = lower.match(/(?:\.\.\.|\s+)(\d+)\s*$/);
       if (endMatch) {
         qtyInput = parseFloat(endMatch[1]);
-        qtyUnit = 'karton';
+        qtyUnit = qtyInput > 50 ? 'pcs' : 'karton';
       }
     }
     if (qtyInput <= 0 || qtyInput >= 50000 || (qtyUnit === 'karton' && qtyInput > 5000)) return null;
@@ -953,6 +996,7 @@ class AutonomousPoProcessor {
     let cleanProd = lower
       .replace(/(?:^|\s|\.\.\.)\b(\d+(?:[.,]\d+)?)\s*(k|ktn|krton|krtn|krt|karton|dus|box|pack|pak|pcs|pc|bal|ball|roll|rol)\b/gi, ' ')
       .replace(/^[0-9]+[.)]\s*/, '')
+      .replace(/(?:\.\.\.|\s+)\d+\s*$/, '')
       .replace(/\.\.\..*$/, '')
       .replace(/[^a-zA-Z0-9\s]/g, ' ')
       .trim();
@@ -1024,10 +1068,14 @@ class AutonomousPoProcessor {
       const prepProd = cleanProd.replace(/\b(\d+)\s*(gr|gram|g|kg)\b/gi, '$1 $2');
       const words = prepProd.split(/\s+/).filter(w => w.length >= 2 || /^\d+$/.test(w));
       if (words.length > 0) {
+        const queryCategories = extractProductCategories(prepProd);
         let bestProduct = null;
         let maxScore = 0;
         for (const p of this.cachedProducts) {
           const pName = (p.productName || p.name || '').toLowerCase();
+          if (hasCategoryConflict(queryCategories, extractProductCategories(pName))) {
+            continue;
+          }
           const pWords = pName.replace(/[^a-z0-9\s]/g, ' ').split(/\s+/);
           let score = 0;
           for (const w of words) {
@@ -1304,6 +1352,489 @@ class AutonomousPoProcessor {
       console.error('[AUTONOMOUS PO ERROR]', err.message);
       return null;
     }
+  }
+
+  /**
+   * Ekstrak kuantiti, satuan, dan teks produk bersih dari satu baris order.
+   */
+  _parseQtyAndProductText(rawItemText) {
+    let lower = String(rawItemText || '').toLowerCase();
+    lower = lower.replace(/\b(\d+)\s*(gr|gram|g|kg)\b/gi, '$1 $2');
+
+    const qtyMatch = lower.match(/(?:^|\s|\.\.\.)\b(\d+(?:[.,]\d+)?)\s*(k|ktn|krton|krtn|krt|karton|dus|box|pack|pak|pcs|pc|bal|ball|roll|rol)\b/i);
+    let qtyInput = 0;
+    let qtyUnit = 'karton';
+    let qtyTokenText = '';
+    if (qtyMatch) {
+      qtyInput = parseFloat(qtyMatch[1].replace(',', '.'));
+      qtyTokenText = qtyMatch[0].trim();
+      const u = qtyMatch[2].toLowerCase();
+      if (['k', 'ktn', 'krton', 'krtn', 'krt', 'karton', 'dus', 'box'].includes(u)) {
+        qtyUnit = 'karton';
+      } else if (['pack', 'pak', 'pcs', 'pc'].includes(u)) {
+        qtyUnit = 'pcs';
+      } else if (['bal', 'ball'].includes(u)) {
+        qtyUnit = 'ball';
+      } else if (['roll', 'rol'].includes(u)) {
+        qtyUnit = 'roll';
+      }
+    } else {
+      const endMatch = lower.match(/(?:\.\.\.|\s+)(\d+)\s*$/);
+      if (endMatch) {
+        qtyInput = parseFloat(endMatch[1]);
+        qtyUnit = qtyInput > 50 ? 'pcs' : 'karton';
+        qtyTokenText = endMatch[1];
+      }
+    }
+
+    if (qtyInput <= 0) return null;
+
+    let cleanProd = lower
+      .replace(/(?:^|\s|\.\.\.)\b(\d+(?:[.,]\d+)?)\s*(k|ktn|krton|krtn|krt|karton|dus|box|pack|pak|pcs|pc|bal|ball|roll|rol)\b/gi, ' ')
+      .replace(/^[0-9]+[.)]\s*/, '')
+      .replace(/(?:\.\.\.|\s+)\d+\s*$/, '')
+      .replace(/\.\.\..*$/, '')
+      .replace(/[^a-zA-Z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    cleanProd = cleanProd
+      .replace(/\bberes\b/g, 'brs')
+      .replace(/\bberas\b/g, 'brs')
+      .replace(/\bbratwust\b/g, 'bratwurst')
+      .replace(/^(tambah|tmbh|revisi)\s+/i, '')
+      .replace(/^(fiva|fv)\s+/i, '')
+      .trim();
+
+    if (cleanProd.length < 2 || !/[a-zA-Z]/.test(cleanProd)) return null;
+    return { qtyInput, qtyUnit, qtyTokenText, cleanProd };
+  }
+
+  /**
+   * Key varian kanonik dari nama produk master untuk mengelompokkan pilihan (lintas semua kategori).
+   */
+  _getCanonicalVariantInfo(productName) {
+    const p = String(productName || '').toLowerCase();
+    const cats = extractProductCategories(p);
+    const category = cats.size > 0 ? Array.from(cats)[0] : 'other';
+    const hasSapi = /\bsapi\b/.test(p);
+    const hasAyam = /\bayam\b/.test(p);
+    const protein = hasSapi ? 'sapi' : (hasAyam ? 'ayam' : '');
+
+    if (category === 'rollade') {
+      if (/\bstiker\b/.test(p)) return { key: `${protein}_stiker`, keyword: 'stiker 1:36', label: productName };
+      if (/\broll\b/.test(p)) return { key: `${protein}_roll_400`, keyword: 'roll', label: productName };
+      if (/\b1000\b/.test(p)) return { key: `${protein}_1000`, keyword: '1kg', label: productName };
+      if (/\b250\b/.test(p)) return { key: `${protein}_250`, keyword: '250g', label: productName };
+      if (/\b215\b/.test(p)) return { key: `${protein}_215`, keyword: '215g', label: productName };
+    }
+    if (category === 'kornet') {
+      if (/\bloyang\b/.test(p)) return { key: 'loyang_400', keyword: 'loyang', label: productName };
+      if (/\bluncheon\b/.test(p)) return { key: 'luncheon_400', keyword: 'luncheon', label: productName };
+      if (/\b1000\b/.test(p)) return { key: '1000', keyword: '1kg', label: productName };
+      if (/\b250\b/.test(p)) return { key: '250', keyword: '250g', label: productName };
+    }
+    if (category === 'bratwurst') {
+      if (/\bori\b/.test(p)) return { key: `${protein}_ori`, keyword: 'ori', label: productName };
+      if (/\bmini\b/.test(p)) return { key: `${protein}_mini`, keyword: 'mini', label: productName };
+    }
+    if (category === 'bakso') {
+      if (/\b1000\b/.test(p)) return { key: `${protein}_1000`, keyword: '1kg', label: productName };
+      if (/\b250\b/.test(p)) return { key: `${protein}_250`, keyword: '250g', label: productName };
+    }
+    if (category === 'brs') {
+      if (/\bmerah\b/.test(p)) {
+        if (/\b115\b|\b8\b/.test(p)) return { key: 'merah_115', keyword: 'merah 115g', label: productName };
+        return { key: 'merah_24', keyword: 'merah', label: productName };
+      }
+      if (/\b24s?\b/.test(p)) return { key: 'coklat_24', keyword: '24', label: productName };
+      if (/\b13s?\b/.test(p)) return { key: 'coklat_13', keyword: '13', label: productName };
+      if (/\b7s?\b/.test(p)) return { key: 'coklat_7', keyword: '7', label: productName };
+    }
+    if (category === 'sosis' || category === 'cocktail') {
+      if (/\bcocktail\b/.test(p)) return { key: 'cocktail_250', keyword: 'cocktail', label: productName };
+      if (hasSapi) return { key: 'sapi_250', keyword: 'sapi', label: productName };
+      if (hasAyam) return { key: 'ayam_250', keyword: 'ayam', label: productName };
+    }
+    return { key: p.replace(/[^a-z0-9]/g, '_'), keyword: p, label: productName };
+  }
+
+  /**
+   * Cek apakah suatu baris item PO memiliki varian ambigu di katalog atau riwayat customer.
+   * Berlaku dinamis untuk semua kategori produk (Rollade, Kornet, Bratwurst, Bakso, Beres, Sosis).
+   */
+  _checkLineAmbiguity(line, qtyInfo, customerHistory = []) {
+    const cleanProd = qtyInfo.cleanProd;
+    const cats = extractProductCategories(cleanProd);
+    if (cats.size === 0) return null;
+    const category = Array.from(cats)[0];
+
+    // 1. Hormati Kamus AI (product_alias) jika sudah ada aturan eksplisit yang cocok
+    const prodRules = (this.cachedRules || []).filter(r => r.type === 'product_alias');
+    for (const r of prodRules) {
+      let from = (r.keyword || r.from || '').toLowerCase().trim();
+      from = from.replace(/\bberes\b/g, 'brs').replace(/\bberas\b/g, 'brs');
+      if (!from) continue;
+      const fromTokens = from.split(/\s+/).filter(w => w.length >= 2 || /^\d+$/.test(w));
+      const cleanTokens = cleanProd.split(/\s+/);
+      const exactMatch = cleanProd === from;
+      const multiTokenMatch = fromTokens.length >= 2 && fromTokens.every(t => cleanTokens.includes(t) || cleanTokens.some(ct => isFuzzyWordMatch(t, ct)));
+      if (exactMatch || multiTokenMatch) {
+        return null; // Sudah dikunci Kamus AI -> tidak ambigu
+      }
+    }
+
+    const qTokens = cleanProd.split(/\s+/);
+    const hasSapi = qTokens.some(t => ['sapi', 'sp', 'spai', 'saip', 'sapii'].includes(t));
+    const hasAyam = qTokens.some(t => ['ayam', 'ay', 'aym', 'aaym', 'ayma', 'ayamm', 'yaam'].includes(t));
+    const queryProtein = hasSapi ? 'sapi' : (hasAyam ? 'ayam' : '');
+
+    // 2. Cek apakah kata kunci varian spesifik SUDAH disebutkan dalam baris chat
+    const hasRoll = qTokens.some(t => t === 'roll' || t === 'rol') || qtyInfo.qtyUnit === 'roll';
+    const has1000 = /\b(1000|1kg|1\s*kg|mbg)\b/i.test(cleanProd);
+    const has250 = /\b250\b/i.test(cleanProd);
+    const has215 = /\b215\b/i.test(cleanProd);
+    const has400 = /\b400\b/i.test(cleanProd);
+    const hasPolos = /\bpolos\b/i.test(cleanProd);
+    const hasStiker = /\bstiker\b/i.test(cleanProd);
+    const hasLoyang = /\b(loyang|lyg)\b/i.test(cleanProd);
+    const hasLuncheon = /\bluncheon\b/i.test(cleanProd);
+    const hasOri = /\b(ori|original)\b/i.test(cleanProd);
+    const hasMini = /\bmini\b/i.test(cleanProd);
+    const hasCountSize = qTokens.some(t => /^(24s?|13s?|7s?)$/i.test(t));
+    const hasMerah = qTokens.includes('merah');
+    const hasCocktail = qTokens.some(t => ['cocktail', 'coktail', 'coctail', 'cooktail'].includes(t));
+
+    if (category === 'rollade') {
+      if (queryProtein && (hasRoll || has1000 || has250 || has215 || has400 || hasPolos || hasStiker)) {
+        return null;
+      }
+    } else if (category === 'kornet') {
+      if (hasLoyang || hasLuncheon || has250 || has1000 || has400) {
+        return null;
+      }
+    } else if (category === 'bratwurst') {
+      if (queryProtein && (hasOri || hasMini)) {
+        return null;
+      }
+    } else if (category === 'bakso') {
+      if (queryProtein && (has250 || has1000)) {
+        return null;
+      }
+    } else if (category === 'brs') {
+      // "Beres merah" atau "Beres 24/13/7" sudah jelas (tier 24 vs 24S ditangani riwayat/default)
+      if (hasMerah || hasCountSize) {
+        return null;
+      }
+    } else if (category === 'sosis') {
+      if (hasSapi || hasAyam || hasCocktail) {
+        return null;
+      }
+    } else {
+      return null;
+    }
+
+    // 3. Kumpulkan kandidat unik dari riwayat customer + katalog master (38 produk)
+    const matchesCategoryAndProtein = (pNameLower) => {
+      const pCats = extractProductCategories(pNameLower);
+      if (!pCats.has(category)) {
+        if (!(category === 'sosis' && pCats.has('cocktail'))) return false;
+      }
+      if (queryProtein === 'sapi' && !/\bsapi\b/.test(pNameLower)) return false;
+      if (queryProtein === 'ayam' && !/\bayam\b/.test(pNameLower)) return false;
+      return true;
+    };
+
+    const isSecondaryPackagingDuplicate = (pNameLower) => {
+      if (/\b2\s+(?:400|500)\b/.test(pNameLower) || /\b2\s*400g\b/.test(pNameLower)) return true;
+      if (/\bstiker\b/.test(pNameLower) && !hasStiker) return true;
+      if (/\b115\b/.test(pNameLower) && !/\b(115|8)\b/.test(cleanProd)) return true;
+      return false;
+    };
+
+    // 3a. Cek riwayat customer untuk kategori + protein ini
+    const histMap = new Map();
+    for (const h of (customerHistory || [])) {
+      const hName = String(h.productName || '');
+      const hLower = hName.toLowerCase();
+      if (!matchesCategoryAndProtein(hLower)) continue;
+      const vInfo = this._getCanonicalVariantInfo(hName);
+      if (vInfo.key.includes('stiker') && !hasStiker) continue;
+      if (vInfo.key === 'merah_115' && !/\b(115|8)\b/.test(cleanProd)) continue;
+      const existing = histMap.get(vInfo.key);
+      const count = Number(h.purchaseCount) || 1;
+      if (!existing || count > existing.purchaseCount || (count === existing.purchaseCount && !/\b2\s*400/.test(hLower))) {
+        histMap.set(vInfo.key, {
+          key: vInfo.key,
+          keyword: vInfo.keyword,
+          productName: /\b2\s*400/.test(hLower) ? hName.replace(/\b2\s+400\s*G\b/i, '400 G') : hName,
+          purchaseCount: count,
+          fromHistory: true
+        });
+      }
+    }
+
+    // Anti-cerewet: jika customer HANYA punya 1 varian di riwayatnya untuk produk & protein ini -> pakai langsung!
+    if (histMap.size === 1) {
+      return null;
+    }
+
+    let options = [];
+    if (histMap.size >= 2) {
+      options = Array.from(histMap.values()).sort((a, b) => b.purchaseCount - a.purchaseCount);
+    } else {
+      // Customer belum punya riwayat di kategori ini -> cek master catalog
+      const catMap = new Map();
+      for (const p of (this.cachedProducts || [])) {
+        const pName = String(p.productName || p.name || '');
+        const pLower = pName.toLowerCase();
+        if (!matchesCategoryAndProtein(pLower)) continue;
+        if (isSecondaryPackagingDuplicate(pLower)) continue;
+        const vInfo = this._getCanonicalVariantInfo(pName);
+        const existing = catMap.get(vInfo.key);
+        if (!existing || (pLower.includes('mbg') && !existing.productName.toLowerCase().includes('mbg'))) {
+          catMap.set(vInfo.key, {
+            key: vInfo.key,
+            keyword: vInfo.keyword,
+            productName: pName,
+            purchaseCount: 0,
+            fromHistory: false
+          });
+        }
+      }
+      if (catMap.size < 2) {
+        return null;
+      }
+      options = Array.from(catMap.values()).slice(0, 4);
+    }
+
+    return {
+      originalLine: line,
+      cleanProd,
+      category,
+      protein: queryProtein,
+      qtyInput: qtyInfo.qtyInput,
+      qtyUnit: qtyInfo.qtyUnit,
+      options
+    };
+  }
+
+  /**
+   * Analisis PO sebelum eksekusi otomatis: deteksi item ambigu di semua kategori produk.
+   */
+  async detectAmbiguousOrderItems(rawChat, senderPhone = '', pushName = '', options = {}) {
+    if (!options.skipRefresh) {
+      await this.refreshCacheIfNeeded();
+    }
+    const text = String(rawChat || '').trim();
+    if (!text) return { customer: null, customerName: '', ambiguousItems: [] };
+
+    const customer = options.customer || this.resolveCustomer(text, senderPhone, pushName);
+    let customerHistory = Array.isArray(options.customerHistory) ? options.customerHistory : [];
+    if (customer && customerHistory.length === 0 && !options.skipHistoryFetch) {
+      try {
+        customerHistory = await this.firebaseAdapter.getCustomerProductMemory(
+          customer.id,
+          customer.customerName,
+          customer.aliasName
+        );
+      } catch (_) {}
+    }
+
+    const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+    const ambiguousItems = [];
+    let activeCategoryPrefix = '';
+    const categoryHeaderRegex = /^(?:(?:fiva|fv)\s+)?(beres|beras|brs|sosis|kornet|rolade|rollade|nugget|baso|bakso|bratwurst|bratwust|cocktail)\s*:?\s*$/i;
+    const otherCategoryRegex = /\b(beres|beras|brs|sosis|kornet|rolade|rollade|nugget|baso|bakso|bratwurst|bratwust|cocktail|tempura|siomay|otak|scallop|miniku|kaki\s*naga|burger|patty|dimsum)\b/i;
+
+    for (let idx = 0; idx < lines.length; idx++) {
+      const line = lines[idx];
+      const lower = line.toLowerCase();
+      if (lower.startsWith('krm') || lower.startsWith('kirim') || lower.startsWith('kirimkan') ||
+          lower.startsWith('pengiriman') || lower.startsWith('salam') || lower.startsWith('pagi') ||
+          lower.startsWith('siang') || lower.startsWith('catatan') || lower.startsWith('note') ||
+          lower.startsWith('nb:') || lower.startsWith('jadwal') || lower.startsWith('titip') ||
+          lower.startsWith('masuk erp') || lower.startsWith('faktur') ||
+          lower.startsWith('fax') || lower.startsWith('tel') || lower.startsWith('phone') ||
+          lower.startsWith('hp') || lower.startsWith('wa') || lower.startsWith('alamat') ||
+          lower.startsWith('kepada') || lower.startsWith('no invoice') || lower.startsWith('tgl') ||
+          lower.startsWith('tanggal') || lower.startsWith('nama barang') || lower.startsWith('subtotal') ||
+          lower.startsWith('sub total') || lower.startsWith('grand total') || lower.startsWith('total rp') ||
+          lower.startsWith('diterima') || lower.startsWith('hormat kami') || lower.startsWith('po ')) {
+        continue;
+      }
+      if (customer && customer.aliasName && lower.includes(customer.aliasName.toLowerCase())) continue;
+      if (customer && customer.customerName && lower.includes(customer.customerName.toLowerCase())) continue;
+
+      if (!/\d/.test(line)) {
+        const catMatch = line.trim().match(categoryHeaderRegex);
+        if (catMatch) {
+          activeCategoryPrefix = catMatch[1] || '';
+          continue;
+        }
+        if (line.trim().endsWith(':')) continue;
+      }
+
+      let effectiveLine = line;
+      if (activeCategoryPrefix) {
+        if (otherCategoryRegex.test(lower) && !lower.includes(activeCategoryPrefix.toLowerCase())) {
+          activeCategoryPrefix = '';
+        } else if (!lower.includes(activeCategoryPrefix.toLowerCase())) {
+          effectiveLine = `${activeCategoryPrefix} ${line.trim()}`;
+        }
+      }
+
+      const qtyInfo = this._parseQtyAndProductText(effectiveLine);
+      if (!qtyInfo) continue;
+
+      const amb = this._checkLineAmbiguity(line, qtyInfo, customerHistory);
+      if (amb) {
+        amb.lineIndex = idx;
+        ambiguousItems.push(amb);
+      }
+    }
+
+    const custLabel = customer
+      ? (customer.aliasName ? `${customer.aliasName} (${customer.customerName})` : customer.customerName)
+      : 'Pelanggan terkait';
+
+    return {
+      customer,
+      customerName: custLabel,
+      ambiguousItems
+    };
+  }
+
+  /**
+   * Susun pesan pertanyaan klarifikasi singkat & jelas ke pengirim WhatsApp.
+   */
+  formatClarificationQuestion(customerName, ambiguousItems, senderName = 'Pak Joko') {
+    const first = ambiguousItems[0];
+    const exampleKeywords = Array.from(new Set(first.options.map(o => o.keyword))).slice(0, 2);
+    const sameKeywordHint = ambiguousItems.length > 1
+      ? `• Ketik *semua ${exampleKeywords[0] || 'roll'}* (jika semuanya sama)\n`
+      : '';
+    const multiExample = ambiguousItems.length > 1
+      ? `• Atau per nomor: *1. ${exampleKeywords[0] || 'roll'}, 2. ${exampleKeywords[1] || exampleKeywords[0] || '1kg'}*`
+      : `• Cukup balas singkat: *${exampleKeywords[0] || 'roll'}* atau *${exampleKeywords[1] || '1kg'}*`;
+
+    let msg = `🤖 *[L-W.A.V.I.S: BUTUH KLARIFIKASI VARIAN]*\n` +
+      `_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `Halo ${senderName}! Pesanan untuk *${customerName}* belum langsung dibuatkan faktur karena ada item yang masih memiliki beberapa varian:\n\n`;
+
+    ambiguousItems.forEach((item, idx) => {
+      const optList = item.options
+        .map(o => `*${o.keyword}* (${o.productName}${o.fromHistory ? ` - ${o.purchaseCount}x` : ''})`)
+        .join(' atau ');
+      msg += `${idx + 1}️⃣ *"${item.originalLine}"*\n   Maksudnya: ${optList}?\n\n`;
+    });
+
+    msg += `💬 *Cara balas cepat:*\n${sameKeywordHint}${multiExample}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `Setelah dibalas, W.A.V.I.S otomatis memproses fakturnya seketika! 🙏😊`;
+    return msg;
+  }
+
+  /**
+   * Terapkan jawaban klarifikasi user ke teks PO awal sehingga item menjadi tidak ambigu.
+   */
+  applyClarificationReply(originalChatText, replyText, ambiguousItems = []) {
+    const rawReply = String(replyText || '').trim();
+    const lowerReply = rawReply.toLowerCase();
+    if (!rawReply || !Array.isArray(ambiguousItems) || ambiguousItems.length === 0) {
+      return { resolvedCount: 0, totalAmbiguous: ambiguousItems?.length || 0, clarifiedText: originalChatText };
+    }
+
+    const matchOptionByReplyFragment = (fragment, item) => {
+      const frag = fragment.toLowerCase().replace(/[^a-z0-9\s:]/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!frag) return null;
+      for (const opt of (item.options || [])) {
+        const kw = String(opt.keyword || '').toLowerCase();
+        if (kw && (frag === kw || frag.includes(kw))) {
+          return opt;
+        }
+        if (kw === 'roll' && /\b(roll|rol|400)\b/.test(frag)) return opt;
+        if ((kw === '1kg' || kw === '1000g') && /\b(1\s*kg|1kg|1000\s*g?r?|polos|mbg)\b/.test(frag)) return opt;
+        if (kw === '250g' && /\b250\b/.test(frag)) return opt;
+        if (kw === '215g' && /\b215\b/.test(frag)) return opt;
+        if (kw === 'ori' && /\b(ori|original)\b/.test(frag)) return opt;
+        if (kw === 'mini' && /\bmini\b/.test(frag)) return opt;
+        if (kw === 'loyang' && /\b(loyang|lyg)\b/.test(frag)) return opt;
+        if (kw === 'luncheon' && /\bluncheon\b/.test(frag)) return opt;
+        if (kw === 'merah' && /\bmerah\b/.test(frag)) return opt;
+        if ((kw === '24' || kw === '13' || kw === '7') && new RegExp(`\\b${kw}s?\\b`).test(frag)) return opt;
+      }
+      if (/\b(roll|rol|1\s*kg|1kg|1000|250|215|400|polos|ori|mini|loyang|luncheon|merah|coklat|24s?|13s?|7s?)\b/.test(frag)) {
+        return { keyword: frag, productName: '' };
+      }
+      return null;
+    };
+
+    const injectQualifierIntoLine = (origLine, qualifierToken) => {
+      const cleanToken = String(qualifierToken || '').trim();
+      if (!cleanToken) return origLine;
+      const qtySuffixRegex = /((?:\.\.\.|\s+)\d+(?:[.,]\d+)?\s*(?:k|ktn|krton|krtn|krt|karton|dus|box|pack|pak|pcs|pc|bal|ball|roll|rol)?\s*)$/i;
+      if (qtySuffixRegex.test(origLine)) {
+        return origLine.replace(qtySuffixRegex, ` ${cleanToken}$1`).replace(/\s+/g, ' ').trim();
+      }
+      return `${origLine} ${cleanToken}`.replace(/\s+/g, ' ').trim();
+    };
+
+    const lines = String(originalChatText || '').split('\n');
+    const perItemAssignments = new Map();
+
+    // Cek pola bernomor: "1. roll, 2. 1kg" atau multi-baris "1. roll\n2. 1kg"
+    const numberedRegex = /(?:^|[\n,;])\s*(\d+)\s*[.):\-]\s*([^\n,;]+)/g;
+    let m;
+    while ((m = numberedRegex.exec(rawReply)) !== null) {
+      const itemNum = parseInt(m[1], 10);
+      const frag = m[2].trim();
+      if (itemNum >= 1 && itemNum <= ambiguousItems.length) {
+        const targetItem = ambiguousItems[itemNum - 1];
+        const chosen = matchOptionByReplyFragment(frag, targetItem);
+        if (chosen) {
+          perItemAssignments.set(itemNum - 1, chosen);
+        }
+      }
+    }
+
+    // Jika tidak pakai penomoran, cek apakah jawaban tunggal / "semua ..." berlaku untuk semua item
+    if (perItemAssignments.size === 0) {
+      const cleanedSingle = lowerReply
+        .replace(/\b(semuanya|semua|sama|aja|saja|yg|yang|maksudnya|pakai|pake|pilih|iya|ya|ok|oke)\b/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      if (cleanedSingle.length > 0) {
+        for (let i = 0; i < ambiguousItems.length; i++) {
+          const chosen = matchOptionByReplyFragment(cleanedSingle, ambiguousItems[i]);
+          if (chosen) {
+            perItemAssignments.set(i, chosen);
+          }
+        }
+      }
+    }
+
+    if (perItemAssignments.size === 0) {
+      return { resolvedCount: 0, totalAmbiguous: ambiguousItems.length, clarifiedText: originalChatText };
+    }
+
+    for (const [idx, chosen] of perItemAssignments.entries()) {
+      const item = ambiguousItems[idx];
+      let targetLineIdx = item.lineIndex;
+      if (targetLineIdx === undefined || lines[targetLineIdx] === undefined || lines[targetLineIdx].trim() !== item.originalLine.trim()) {
+        targetLineIdx = lines.findIndex(l => l.trim() === item.originalLine.trim());
+      }
+      if (targetLineIdx >= 0) {
+        const kwToken = chosen.keyword === '1kg' ? '1000g' : (chosen.keyword || '');
+        lines[targetLineIdx] = injectQualifierIntoLine(lines[targetLineIdx], kwToken);
+      }
+    }
+
+    return {
+      resolvedCount: perItemAssignments.size,
+      totalAmbiguous: ambiguousItems.length,
+      clarifiedText: lines.join('\n')
+    };
   }
 }
 

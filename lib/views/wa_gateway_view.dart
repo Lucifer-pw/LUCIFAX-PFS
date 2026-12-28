@@ -111,7 +111,7 @@ class _WaGatewayViewState extends State<WaGatewayView> {
 
   void _openInAiScanner(IncomingPoChat chat) {
     showAiChatOrderDialog(context, initialChatText: chat.messageText);
-    if (chat.status == 'pending') {
+    if (chat.status == 'pending' || chat.status == 'awaiting_clarification') {
       _firebaseService.updateIncomingPoChatStatus(chat.id, 'processed');
     }
   }
@@ -576,6 +576,11 @@ class _WaGatewayViewState extends State<WaGatewayView> {
         // PENTING: Jika chat adalah REVISI / SUSULAN / TAMBAHAN, JANGAN auto-PO!
         // Wajib menunggu tindakan manual admin untuk memilih invoice target atau membuat PO baru.
         if (_isRevisionChat(chat.messageText) || (chat.caption != null && _isRevisionChat(chat.caption!))) {
+          continue;
+        }
+
+        // PENTING: Tahan Auto-PO jika W.A.V.I.S sedang menunggu balasan klarifikasi varian dari pengirim
+        if (chat.status == 'awaiting_clarification') {
           continue;
         }
 
@@ -2935,9 +2940,9 @@ Kirim besok pagi ya pak bc''';
                       if (chat.isTransferSlip && !chat.isOrderDetected) return false;
                       if (chat.status != 'processed') return false;
                     } else if (_selectedStatusFilter == 'pending') {
-                      // Tab "Menunggu Diproses" untuk order & transfer pending (bukan pengeluaran)
+                      // Tab "Menunggu Diproses" untuk order & transfer pending (termasuk menunggu klarifikasi WA, bukan pengeluaran)
                       if (chat.isExpense) return false;
-                      if (chat.status != 'pending') return false;
+                      if (chat.status != 'pending' && chat.status != 'awaiting_clarification') return false;
                     } else if (_selectedStatusFilter == 'dismissed') {
                       if (chat.isExpense) return false;
                       if (chat.status != 'dismissed') return false;
@@ -4964,6 +4969,7 @@ Kirim besok pagi ya pak bc''';
     }
 
     final isPending = chat.status == 'pending';
+    final isAwaitingClarification = chat.status == 'awaiting_clarification';
     final isProcessed = chat.status == 'processed';
     final dateStr = DateFormat('dd MMM yyyy, HH:mm').format(chat.receivedAt);
 
@@ -4973,7 +4979,9 @@ Kirim besok pagi ya pak bc''';
         color: const Color(0xFF0F172A),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: isPending ? Colors.amber.withOpacity(0.3) : (isProcessed ? Colors.teal.withOpacity(0.4) : const Color(0xFF334155)),
+          color: isAwaitingClarification
+              ? const Color(0xFFF59E0B).withOpacity(0.55)
+              : (isPending ? Colors.amber.withOpacity(0.3) : (isProcessed ? Colors.teal.withOpacity(0.4) : const Color(0xFF334155))),
         ),
       ),
       child: Column(
@@ -5136,6 +5144,39 @@ Kirim besok pagi ya pak bc''';
             ),
           ),
           const SizedBox(height: 10),
+
+          // Clarification Waiting Banner
+          if (isAwaitingClarification) ...[
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: const Color(0xFF78350F).withOpacity(0.35),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: const Color(0xFFF59E0B).withOpacity(0.7)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.help_outline_rounded, color: Color(0xFFFBBF24), size: 15),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      () {
+                        final amb = chat.clarificationData?['ambiguousItems'];
+                        final count = amb is List ? amb.length : 0;
+                        return count > 0
+                            ? '🤖 W.A.V.I.S telah mengirim pertanyaan klarifikasi ($count item ambigu) ke pengirim. Menunggu balasan WA atau proses manual via AI Scanner.'
+                            : '🤖 W.A.V.I.S sedang menunggu balasan klarifikasi varian barang dari pengirim.';
+                      }(),
+                      style: const TextStyle(color: Color(0xFFFDE68A), fontSize: 11, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
 
           // AI Vision Quoted Invoice Banner
           if (chat.quotedInvoiceNo != null && chat.quotedInvoiceNo!.isNotEmpty && chat.status == 'pending') ...[
@@ -5616,7 +5657,7 @@ Kirim besok pagi ya pak bc''';
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (isPending) ...[
+                    if (isPending || isAwaitingClarification) ...[
                       OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
                           foregroundColor: const Color(0xFF64748B),
@@ -5781,6 +5822,11 @@ Kirim besok pagi ya pak bc''';
             fg = const Color(0xFF94A3B8);
             label = chat.dismissReason == 'BUKAN_ORDER' ? 'BUKAN ORDER' : 'DIABAIKAN';
           }
+          break;
+        case 'awaiting_clarification':
+          bg = const Color(0xFF78350F);
+          fg = const Color(0xFFFBBF24);
+          label = 'PERLU KLARIFIKASI';
           break;
         default:
           final bool isRev = _isRevisionChat(chat.messageText) || (chat.caption != null && _isRevisionChat(chat.caption!));

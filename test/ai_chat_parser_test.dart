@@ -1778,4 +1778,85 @@ sebelum input segitu ga mas?
     );
     expect(drafts.isEmpty, isTrue, reason: 'Screenshot Odoo ERP stok gudang tidak boleh dibuat menjadi draft PO!');
   });
+
+  test('Strict Category Guard prevents "Fiva rolade ayam 200" from matching KORNET AYAM LOYANG and keeps "Beres coktail merah 10k" on BRS MERAH 24 500G', () async {
+    final parser = AiChatParserService();
+    final products = [
+      Product(id: 'P_RS_ROLL', name: 'ROLLADE SAPI ROLL 400 G', price: 26194, stock: 100, isiKarton: 50, sizeGrams: 400),
+      Product(id: 'P_RA_ROLL', name: 'ROLLADE AYAM ROLL 400 G', price: 24797, stock: 100, isiKarton: 50, sizeGrams: 400),
+      Product(id: 'P_RA_1000', name: 'ROLLADE AYAM 1000 G ( MBG )', price: 37500, stock: 100, isiKarton: 10, sizeGrams: 1000),
+      Product(id: 'P_KAL', name: 'KORNET AYAM LOYANG 400 G', price: 19363, stock: 100, isiKarton: 20, sizeGrams: 400),
+      Product(id: 'P_BRS_M', name: 'BRS MERAH 24 500G', price: 36691, stock: 100, isiKarton: 15, sizeGrams: 500),
+      Product(id: 'P_SOS_C', name: 'SOSIS COCKTAIL 250 G', price: 22000, stock: 100, isiKarton: 20, sizeGrams: 250),
+    ];
+    final customers = [
+      Customer(
+        id: 'AB002',
+        customerName: 'PARIS FOOD',
+        aliasName: 'PARIS FF',
+        address: 'Yogyakarta',
+        phone: '',
+        ktpNumber: '',
+        city: 'YOGYAKARTA',
+        province: 'JAWA TENGAH',
+        country: 'INDONESIA',
+      ),
+    ];
+    final history = [
+      CustomerProductHistory(
+        productId: 'P_KAL',
+        productName: 'KORNET AYAM LOYANG 400 G',
+        price: 19363,
+        discountPercent: 17.5,
+        discountAmount: 0,
+        purchaseCount: 21,
+        invoiceNo: '699',
+        date: DateTime(2026, 11, 17),
+      ),
+      CustomerProductHistory(
+        productId: 'P_RA_1000',
+        productName: 'ROLLADE AYAM 1000 G ( MBG )',
+        price: 37500,
+        discountPercent: 0,
+        discountAmount: 0,
+        purchaseCount: 2,
+        invoiceNo: '680',
+        date: DateTime(2026, 10, 20),
+      ),
+    ];
+    final rules = [
+      AiKnowledgeRule(
+        id: 'r_bcm',
+        type: 'product_alias',
+        keyword: 'Beres coktail merah',
+        mappedValue: 'BRS MERAH 24 500G',
+        createdAt: DateTime(2026, 12, 28),
+      ),
+    ];
+
+    const parisChat = '''
+Fiva rolade ayam 200
+Fiva kornet loyang 6k
+Beres coktail merah 10k
+Po paris ff yogyakarta
+Krm bsk pagi
+''';
+
+    final drafts = await parser.parseChatOrders(
+      rawChat: parisChat,
+      products: products,
+      customers: customers,
+      rules: rules,
+      mockCustomerHistory: {'AB002': history},
+    );
+
+    expect(drafts.length, 1);
+    final items = drafts.first.items;
+    expect(items.length, 3);
+    expect(items[0].productName.toUpperCase().contains('ROLLADE AYAM'), isTrue,
+        reason: 'Strict Category Guard: "Fiva rolade ayam 200" DILARANG menyeberang ke KORNET AYAM LOYANG!');
+    expect(items[1].productName, 'KORNET AYAM LOYANG 400 G');
+    expect(items[2].productName, 'BRS MERAH 24 500G',
+        reason: '"Beres coktail merah 10k" harus masuk ke BRS MERAH 24 500G (bukan SOSIS COCKTAIL)!');
+  });
 }

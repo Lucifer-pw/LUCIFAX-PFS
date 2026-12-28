@@ -33,7 +33,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.414'; // v3.3.414 - Anti-screenshot Odoo ERP & perbaikan sinkronisasi buffer pesan gambar/teks
+const GATEWAY_VERSION = '3.3.415'; // v3.3.415 - Strict Category Guard & Klarifikasi Varian Dinamis sebelum Auto-PO
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
@@ -689,6 +689,46 @@ function _looksLikeRestaurantMenu(t) {
   return false;
 }
 
+const pendingClarificationsBySender = new Map();
+
+function setPendingClarificationCache(senderPhone, senderJid, docObj) {
+  if (!docObj || !docObj.id) return;
+  const pKey = cleanPhone(senderPhone);
+  if (pKey) pendingClarificationsBySender.set(pKey, docObj);
+  if (senderJid) pendingClarificationsBySender.set(senderJid, docObj);
+}
+
+function clearPendingClarificationCache(senderPhone, senderJid) {
+  const pKey = cleanPhone(senderPhone);
+  if (pKey) pendingClarificationsBySender.delete(pKey);
+  if (senderJid) pendingClarificationsBySender.delete(senderJid);
+}
+
+async function getPendingClarificationForSender(senderPhone, senderJid) {
+  const pKey = cleanPhone(senderPhone);
+  const now = Date.now();
+  const cached = (pKey && pendingClarificationsBySender.get(pKey)) || (senderJid && pendingClarificationsBySender.get(senderJid));
+  if (cached && cached.id) {
+    const askedMs = cached.clarificationData?.askedAt ? new Date(cached.clarificationData.askedAt).getTime() : 0;
+    if (!askedMs || (now - askedMs <= 30 * 60 * 1000)) {
+      try {
+        const fresh = await firebaseAdapter.getChatDocument(cached.id);
+        if (fresh && fresh.status === 'awaiting_clarification') {
+          return fresh;
+        }
+        clearPendingClarificationCache(senderPhone, senderJid);
+      } catch (_) {}
+    } else {
+      clearPendingClarificationCache(senderPhone, senderJid);
+    }
+  }
+  const fromDb = await firebaseAdapter.findAwaitingClarificationChat(senderPhone, senderJid);
+  if (fromDb) {
+    setPendingClarificationCache(senderPhone, senderJid, fromDb);
+  }
+  return fromDb;
+}
+
 async function flushMessageBuffer(bufferKey) {
   const buf = pendingMessageBuffers.get(bufferKey);
   if (!buf) return;
@@ -727,6 +767,53 @@ async function flushMessageBuffer(bufferKey) {
     receivedAt: buf.receivedAt || new Date()
   };
 
+  // L-W.A.V.I.S INTERACTIVE & AMBIGUITY CHECK (sebelum save ke Firestore agar status 'awaiting_clarification' tidak diserobot Flutter!)
+  const isGroupChat = (buf.senderJid && buf.senderJid.endsWith('@g.us')) || (chatPayload.senderJid && chatPayload.senderJid.endsWith('@g.us'));
+  const isInteractive = !isGroupChat && isInteractiveAllowed(buf.senderPhone, buf.senderJid);
+
+  const senderRoleAtFlush = getContactRole(buf.senderPhone, buf.senderJid);
+  const isOfficeAtFlush = (senderRoleAtFlush === 'OFFICE');
+
+  let interactiveIntent = 'UNKNOWN';
+  const hasPhotoInBuf = !!buf.hasImage;
+  const interactiveQueryText = hasPhotoInBuf
+    ? (buf.texts ? buf.texts.filter(t => !t.startsWith('[FOTO') && t.length < 180).join(' ') : '')
+    : combinedText;
+  if (isInteractive && !isTransfer && interactiveQueryText.trim().length > 0 && !_looksLikeScreenshot(interactiveQueryText.toLowerCase())) {
+    const products = autoPoProcessor?.cachedProducts || [];
+    interactiveIntent = wavisEngine.classifyIntent(interactiveQueryText, products);
+    console.log(`[L-W.A.V.I.S CLASSIFY] 🧠 Intent dari ${buf.senderName}: ${interactiveIntent}`);
+
+    if (interactiveIntent !== 'UNKNOWN') {
+      if (isOfficeAtFlush && ['GREETING_MENU', 'SMART_FALLBACK'].includes(interactiveIntent) && (buf.isOrderDetected || chatPayload.isOrderDetected)) {
+        console.log(`[L-W.A.V.I.S GUARD] 🛡️ Pesan dari ${buf.senderName} mengandung pesanan (ORDER_PO), abaikan intent ${interactiveIntent} agar pesanan tidak dibajak!`);
+        interactiveIntent = 'UNKNOWN';
+      } else {
+        chatPayload.messageType = 'INTERACTIVE_QUERY';
+        chatPayload.isOrderDetected = false;
+      }
+    }
+  }
+
+  let clarificationResult = null;
+  if (autoPoEnabled && isOfficeAtFlush && isInteractive && !isTransfer && chatPayload.messageType === 'ORDER_PO' && !chatPayload.isQuotedReply && autoPoProcessor) {
+    try {
+      const check = await autoPoProcessor.detectAmbiguousOrderItems(combinedText, buf.senderPhone, buf.senderName);
+      if (check && Array.isArray(check.ambiguousItems) && check.ambiguousItems.length > 0) {
+        clarificationResult = check;
+        chatPayload.status = 'awaiting_clarification';
+        chatPayload.clarificationData = {
+          customerName: check.customerName,
+          ambiguousItems: check.ambiguousItems,
+          originalMessageText: combinedText,
+          askedAt: new Date().toISOString()
+        };
+      }
+    } catch (ambErr) {
+      console.warn('[KLARIFIKASI DETECT WARN]', ambErr.message);
+    }
+  }
+
   recentChats.unshift({
     ...chatPayload,
     receivedAt: new Date()
@@ -744,36 +831,21 @@ async function flushMessageBuffer(bufferKey) {
     isTransfer: isTransfer
   });
 
-  // L-W.A.V.I.S INTERACTIVE QUERY HANDLER
-  // STRICT: WAVIS HANYA aktif untuk chat pribadi (1-on-1 private chat).
-  // JANGAN PERNAH merespons query interaktif di dalam Grup WhatsApp (@g.us)!
-  const isGroupChat = (buf.senderJid && buf.senderJid.endsWith('@g.us')) || (chatPayload.senderJid && chatPayload.senderJid.endsWith('@g.us'));
-  const isInteractive = !isGroupChat && isInteractiveAllowed(buf.senderPhone, buf.senderJid);
-
-  const senderRoleAtFlush = getContactRole(buf.senderPhone, buf.senderJid);
-  const isOfficeAtFlush = (senderRoleAtFlush === 'OFFICE');
-
-  let interactiveIntent = 'UNKNOWN';
-  const hasPhotoInBuf = !!buf.hasImage;
-  const interactiveQueryText = hasPhotoInBuf
-    ? (buf.texts ? buf.texts.filter(t => !t.startsWith('[FOTO') && t.length < 180).join(' ') : '')
-    : combinedText;
-  if (isInteractive && !isTransfer && interactiveQueryText.trim().length > 0 && !_looksLikeScreenshot(interactiveQueryText.toLowerCase())) {
-    const products = autoPoProcessor?.cachedProducts || [];
-    interactiveIntent = wavisEngine.classifyIntent(interactiveQueryText, products);
-    console.log(`[L-W.A.V.I.S CLASSIFY] 🧠 Intent dari ${buf.senderName}: ${interactiveIntent}`);
-
-    // Jika pesan terklasifikasi sebagai interaksi L-W.A.V.I.S, cegah agar TIDAK dianggap sebagai ORDER_PO!
-    // KECUALI untuk kontak KANTOR saat intent adalah GREETING_MENU / SMART_FALLBACK dan pesan aslinya mengandung order (ORDER_PO)
-    if (interactiveIntent !== 'UNKNOWN') {
-      if (isOfficeAtFlush && ['GREETING_MENU', 'SMART_FALLBACK'].includes(interactiveIntent) && (buf.isOrderDetected || chatPayload.isOrderDetected)) {
-        console.log(`[L-W.A.V.I.S GUARD] 🛡️ Pesan dari ${buf.senderName} mengandung pesanan (ORDER_PO), abaikan intent ${interactiveIntent} agar pesanan tidak dibajak!`);
-        interactiveIntent = 'UNKNOWN';
-      } else {
-        chatPayload.messageType = 'INTERACTIVE_QUERY';
-        chatPayload.isOrderDetected = false;
+  if (clarificationResult && savedId) {
+    console.log(`[KLARIFIKASI PO] ❓ Ditemukan ${clarificationResult.ambiguousItems.length} item ambigu untuk ${clarificationResult.customerName}. Menahan PO & mengirim pertanyaan ke ${buf.senderName}...`);
+    setPendingClarificationCache(buf.senderPhone, buf.senderJid, { id: savedId, ...chatPayload });
+    setTimeout(async () => {
+      try {
+        const qMsg = autoPoProcessor.formatClarificationQuestion(
+          clarificationResult.customerName,
+          clarificationResult.ambiguousItems,
+          buf.senderName || 'Pak Joko'
+        );
+        await wavisEngine.sendReply(buf.senderJid, qMsg, null, buf.senderPhone);
+      } catch (qErr) {
+        console.warn('[KLARIFIKASI SEND ERROR]', qErr.message);
       }
-    }
+    }, 600);
   }
 
   // Untuk kontak UMUM (non-KANTOR): JANGAN pernah menjalankan Auto-PO otonom!
@@ -783,7 +855,7 @@ async function flushMessageBuffer(bufferKey) {
 
   // Autonomous Auto-PO execution (khusus Termux saat laptop kasir mati / background & HANYA kontak KANTOR/OFFICE)
   // DELAY 2 MENIT: Beri kesempatan Flutter (web/mobile) untuk proses duluan.
-  if (autoPoEnabled && isOfficeAtFlush && chatPayload.messageType === 'ORDER_PO' && !chatPayload.isQuotedReply) {
+  if (autoPoEnabled && isOfficeAtFlush && chatPayload.messageType === 'ORDER_PO' && !chatPayload.isQuotedReply && !clarificationResult) {
     const DELAY_MS = 2 * 60 * 1000; // 2 menit
     console.log(`[AUTONOMOUS PO] ⏱️ Menunggu ${DELAY_MS / 1000} detik sebelum proses PO otonom (memberi prioritas Flutter)...`);
     setTimeout(async () => {
@@ -2440,6 +2512,48 @@ async function startBaileys() {
 
         await firebaseAdapter.saveIncomingChat(erpPayload);
         return; // Selesai! Tidak lanjut ke antrean PO
+      }
+
+      // =========================================================================
+      // KLARIFIKASI VARIAN PO: Tangkap balasan singkat kontak OFFICE untuk PO yg menunggu klarifikasi
+      // =========================================================================
+      if (!isImageMessage && !isHistorySync && !remoteJid.endsWith('@g.us') && cleanText.trim().length > 0 && !_looksLikeScreenshot(cleanText.toLowerCase())) {
+        const senderRoleForClarify = getContactRole(senderPhone, remoteJid);
+        if (senderRoleForClarify === 'OFFICE' && isInteractiveAllowed(senderPhone, remoteJid)) {
+          const isNewMultiLinePo = cleanText.split('\n').filter(Boolean).length >= 2 && /\b(po|krm|kirim)\b/i.test(cleanText) && /\d+\s*(k|ktn|karton|pcs|pack|ball|roll)\b/i.test(cleanText);
+          if (!isNewMultiLinePo) {
+            const pendingClarify = await getPendingClarificationForSender(senderPhone, remoteJid);
+            if (pendingClarify && pendingClarify.status === 'awaiting_clarification' && autoPoProcessor) {
+              const ambItems = pendingClarify.clarificationData?.ambiguousItems || [];
+              const origText = pendingClarify.clarificationData?.originalMessageText || pendingClarify.messageText || '';
+              const applied = autoPoProcessor.applyClarificationReply(origText, cleanText, ambItems);
+              if (applied && applied.resolvedCount > 0) {
+                console.log(`[KLARIFIKASI PO DITERIMA] ✅ Balasan "${cleanText}" dari ${senderName} menyelesaikan ${applied.resolvedCount}/${applied.totalAmbiguous} item untuk ${pendingClarify.id}.`);
+                clearPendingClarificationCache(senderPhone, remoteJid);
+                await firebaseAdapter.updateChatDocument(pendingClarify.id, {
+                  messageText: applied.clarifiedText,
+                  status: 'pending',
+                  isOrderDetected: true,
+                  clarificationResolvedAt: new Date(),
+                  clarificationReplyText: cleanText,
+                  clarificationOriginalText: origText
+                });
+
+                if (autoPoEnabled) {
+                  await autoPoProcessor.processAutonomousPo(pendingClarify.id, {
+                    ...pendingClarify,
+                    messageText: applied.clarifiedText,
+                    isQuotedReply: false,
+                    senderJid: remoteJid,
+                    senderPhone,
+                    senderName
+                  });
+                }
+                return;
+              }
+            }
+          }
+        }
       }
 
       // =========================================================================

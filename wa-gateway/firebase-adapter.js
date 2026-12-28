@@ -673,6 +673,50 @@ class FirebaseAdapter {
     return null;
   }
 
+  async findAwaitingClarificationChat(senderPhone, senderJid, maxAgeMs = 30 * 60 * 1000) {
+    try {
+      const now = Date.now();
+      const normalizeDigits = (val) => String(val || '').replace(/\D/g, '');
+      const qPhone = normalizeDigits(senderPhone);
+      const pickBest = (docs) => {
+        const matches = docs
+          .map(d => ({ id: d.id, ...(typeof d.data === 'function' ? d.data() : d) }))
+          .filter(data => {
+            const dPhone = normalizeDigits(data.senderPhone);
+            const phoneMatch = qPhone && dPhone && (dPhone === qPhone || dPhone.endsWith(qPhone.slice(-9)) || qPhone.endsWith(dPhone.slice(-9)));
+            const jidMatch = senderJid && data.senderJid === senderJid;
+            if (!phoneMatch && !jidMatch) return false;
+            const rawAt = data.clarificationData?.askedAt || data.receivedAt;
+            let atMs = 0;
+            if (rawAt && typeof rawAt.toDate === 'function') atMs = rawAt.toDate().getTime();
+            else if (rawAt) atMs = new Date(rawAt).getTime();
+            return !atMs || (now - atMs <= maxAgeMs);
+          })
+          .sort((a, b) => {
+            const getMs = (x) => (x.receivedAt && typeof x.receivedAt.toDate === 'function') ? x.receivedAt.toDate().getTime() : new Date(x.receivedAt || 0).getTime();
+            return getMs(b) - getMs(a);
+          });
+        return matches[0] || null;
+      };
+
+      if (this.mode === 'admin' && this.db) {
+        const snap = await this.db.collection('incoming_po_chats')
+          .where('status', '==', 'awaiting_clarification')
+          .limit(15)
+          .get();
+        if (!snap.empty) return pickBest(snap.docs);
+      } else if (this.mode === 'client' && this.clientDb) {
+        const { collection, query, where, limit, getDocs } = this.clientSdk;
+        const q = query(collection(this.clientDb, 'incoming_po_chats'), where('status', '==', 'awaiting_clarification'), limit(15));
+        const snap = await getDocs(q);
+        if (!snap.empty) return pickBest(snap.docs);
+      }
+    } catch (e) {
+      console.warn('[FIREBASE] findAwaitingClarificationChat notice:', e.message);
+    }
+    return null;
+  }
+
   async saveAiKnowledgeRule(rule) {
     if (!rule || !rule.keyword || !rule.mappedValue) return false;
     if (isBankBlacklisted(String(rule.keyword))) {

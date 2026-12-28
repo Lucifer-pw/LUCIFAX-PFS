@@ -1548,6 +1548,35 @@ class AiChatParserService {
 
   /// Matches product text against products that THIS customer has actually bought in their invoice history.
   /// Allows the AI to learn customer-specific purchasing patterns, exact variants (e.g. 24 vs 24S), and historical prices.
+  static Set<String> _extractProductCategories(String text) {
+    final s = text.toLowerCase();
+    final cats = <String>{};
+    final hasBrs = RegExp(r'\b(brs|beres|beras)\b').hasMatch(s);
+    if (hasBrs) cats.add('brs');
+    if (RegExp(r'\b(rollade|rolade|rolad)\b').hasMatch(s)) cats.add('rollade');
+    if (RegExp(r'\b(kornet|cornet|corned)\b').hasMatch(s)) cats.add('kornet');
+    if (RegExp(r'\b(bratwurst|bratwust|bratwurs|bratwrust)\b').hasMatch(s)) cats.add('bratwurst');
+    if (RegExp(r'\b(bakso|baso)\b').hasMatch(s)) cats.add('bakso');
+    // "Beres coktail merah" / "Beres sosis merah" in Fiva slang refers to BRS, not Sosis Cocktail
+    if (!hasBrs) {
+      if (RegExp(r'\b(sosis)\b').hasMatch(s)) cats.add('sosis');
+      if (RegExp(r'\b(cocktail|coktail|coctail|cooktail)\b').hasMatch(s)) cats.add('cocktail');
+    }
+    // Non-Fiva frozen food terms to prevent false cross-category matches
+    if (RegExp(r'\b(nugget|tempura|siomay|otak|scallop|miniku|burger|patty|dimsum)\b').hasMatch(s)) {
+      cats.add('other_frozen');
+    }
+    return cats;
+  }
+
+  static bool _hasCategoryConflict(Set<String> qCats, Set<String> cCats) {
+    if (qCats.isEmpty) return false;
+    final hasOverlap = qCats.any(cCats.contains);
+    if (!hasOverlap) return true;
+    if (qCats.contains('cocktail') && !cCats.contains('cocktail')) return true;
+    return false;
+  }
+
   CustomerProductHistory? _matchProductFromCustomerHistory(
     String query,
     List<CustomerProductHistory> historyList,
@@ -1595,11 +1624,15 @@ class AiChatParserService {
     final bool queryHas400 = qTokens.contains('400') || cleanQ.contains('400');
     final bool queryHas500 = qTokens.contains('500') || cleanQ.contains('500');
 
+    final Set<String> queryCategories = _extractProductCategories(cleanQ);
     CustomerProductHistory? bestMatch;
     int maxScore = 0;
 
     for (var h in historyList) {
       final hName = h.productName.toLowerCase();
+      if (_hasCategoryConflict(queryCategories, _extractProductCategories(hName))) {
+        continue;
+      }
       final hTokens = hName.replaceAll(RegExp(r'[^a-z0-9\s]'), ' ').split(RegExp(r'\s+')).toSet();
       int score = 0;
 
@@ -1956,11 +1989,15 @@ class AiChatParserService {
     final bool queryHas400 = qWords.contains('400') || cleanQ.contains('400');
     final bool queryHas500 = qWords.contains('500') || cleanQ.contains('500');
 
+    final Set<String> queryCategories = _extractProductCategories(cleanQ);
     Product? bestProduct;
     int maxScore = 0;
 
     for (var p in products) {
       final pName = p.name.toLowerCase();
+      if (_hasCategoryConflict(queryCategories, _extractProductCategories(pName))) {
+        continue;
+      }
       final pWords = pName.replaceAll(RegExp(r'[^a-z0-9\s]'), ' ').split(RegExp(r'\s+')).toSet();
       int score = 0;
       bool matchedAlphaProductWord = false;
