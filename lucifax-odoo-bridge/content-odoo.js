@@ -42,7 +42,7 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
           <span style="font-size: 18px; line-height: 1;">⚡</span>
           <div style="display: flex; flex-direction: column; line-height: 1.2;">
             <strong style="color: #38BDF8; font-size: 13.5px; font-weight: 800; letter-spacing: 0.5px;">L.O.R.A</strong>
-            <span style="color: #94A3B8; font-size: 9.5px; font-weight: normal; margin-top: 1px;">(Lucifax Odoo Robotic Assistant) v.1.2.12</span>
+            <span style="color: #94A3B8; font-size: 9.5px; font-weight: normal; margin-top: 1px;">(Lucifax Odoo Robotic Assistant) v.1.2.13</span>
           </div>
         </div>
         <div style="display: flex; gap: 6px;">
@@ -168,19 +168,32 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
           </select>
         </div>
 
-        <div style="margin-top: 10px; display: flex; justify-content: space-between; align-items: center;">
+        <div style="margin-top: 10px; display: flex; justify-content: space-between; align-items: center; gap: 6px;">
           <button id="btn-paste-clipboard" style="
             background: #1E293B;
             border: 1px solid #38BDF8;
             color: #38BDF8;
             border-radius: 4px;
-            padding: 5px 9px;
-            font-size: 11px;
+            padding: 5px 8px;
+            font-size: 10.5px;
             font-weight: bold;
             cursor: pointer;
-          ">📋 Ambil / Tempel (Ctrl+V)</button>
+            flex: 1;
+          ">📋 Tempel</button>
+
+          <button id="btn-scan-verify" style="
+            background: #1E293B;
+            border: 1px solid #F59E0B;
+            color: #FBBF24;
+            border-radius: 4px;
+            padding: 5px 8px;
+            font-size: 10.5px;
+            font-weight: bold;
+            cursor: pointer;
+            flex: 1.3;
+          " title="Scan ulang isi form Odoo vs data Siapkan ke Odoo dan perbaiki hanya bagian yang kosong/salah">🔍 Scan &amp; Perbaiki</button>
           
-          <span style="font-size: 10px; color: #64748B;">Mode: Draft Only</span>
+          <span style="font-size: 9.5px; color: #64748B; white-space: nowrap;">Draft Only</span>
         </div>
 
         <div id="lucifax-log" style="
@@ -240,6 +253,7 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
     document.getElementById('btn-fill-pt-so').addEventListener('click', () => runAutoFill('PT_SO'));
     document.getElementById('btn-fill-cv-so').addEventListener('click', () => runAutoFill('CV_SO'));
     document.getElementById('btn-paste-clipboard').addEventListener('click', () => pasteFromClipboard(true));
+    document.getElementById('btn-scan-verify').addEventListener('click', () => runManualScanAndRepair());
 
     const pasteInput = document.getElementById('lucifax-paste-input');
     if (pasteInput) {
@@ -282,12 +296,14 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
   }
 
   let isAutoFillRunning = false;
+  let lastUsedMode = null;
   function setButtonsRunningState(running, activeMode = null) {
     isAutoFillRunning = running;
     const poBtn = document.getElementById('btn-fill-pt-po');
     const soBtn = document.getElementById('btn-fill-pt-so');
     const cvBtn = document.getElementById('btn-fill-cv-so');
     const pasteBtn = document.getElementById('btn-paste-clipboard');
+    const scanBtn = document.getElementById('btn-scan-verify');
 
     if (poBtn) {
       poBtn.disabled = running;
@@ -311,6 +327,12 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
       pasteBtn.disabled = running;
       pasteBtn.style.opacity = running ? '0.5' : '1';
       pasteBtn.style.cursor = running ? 'not-allowed' : 'pointer';
+    }
+    if (scanBtn) {
+      scanBtn.disabled = running;
+      scanBtn.style.opacity = running ? '0.5' : '1';
+      scanBtn.style.cursor = running ? 'not-allowed' : 'pointer';
+      scanBtn.innerHTML = running && activeMode === 'SCAN' ? '⏳ Scanning...' : '🔍 Scan &amp; Perbaiki';
     }
   }
 
@@ -620,128 +642,167 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
     dismissOdooModals();
   }
 
-  // Helper to set Odoo Many2One autocomplete dropdown with robust polling & selection
-  async function setMany2OneField(fieldName, searchText, labelKeywords = [], exactMatch = false, targetMatchText = null) {
-    if (!searchText) return false;
+  // Check whether a Many2One header field is filled, valid (not purple/red o_field_invalid), and matches expected tokens
+  function isMany2OneValid(fieldName, labelKeywords = [], expectedTokens = []) {
     const input = findFieldInput(fieldName, labelKeywords);
-    if (!input) {
-      logMessage(`Field ${fieldName} tidak ditemukan.`);
+    if (!input) return false;
+    const rawVal = (input.value || '').trim();
+    if (!rawVal) return false;
+    const wrapper = input.closest('.o_field_widget, .o_field_many2one');
+    if (input.classList.contains('o_field_invalid') || (wrapper && wrapper.classList.contains('o_field_invalid'))) {
       return false;
     }
+    if (expectedTokens && expectedTokens.length > 0) {
+      const lowerVal = rawVal.toLowerCase();
+      return expectedTokens.some(tok => lowerVal.includes(tok.toLowerCase()));
+    }
+    return true;
+  }
 
-    // Dismiss any existing open menus or modals first
-    dismissOdooModals();
-    await waitForOdooRpcSettled(150);
-
-    input.focus();
-    input.click();
-    await sleep(100);
-    input.select();
-    document.execCommand('selectAll', false, null);
-    document.execCommand('delete', false, null);
-    document.execCommand('insertText', false, searchText);
-    input.value = searchText;
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    input.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
-
-    // Trigger jQuery UI autocomplete search directly if available
-    try {
-      if (window.jQuery) {
-        window.jQuery(input).autocomplete('search', searchText);
-      }
-    } catch (_) {}
-
-    // Poll up to 16 times (4 seconds) for autocomplete dropdown menu to appear
-    let matchedItem = null;
+  // Helper to set Odoo Many2One autocomplete dropdown with robust polling, RPC settle, and read-back verification
+  async function setMany2OneField(fieldName, searchText, labelKeywords = [], exactMatch = false, targetMatchText = null, maxAttempts = 3) {
+    if (!searchText) return false;
     const searchTarget = (targetMatchText || searchText).toLowerCase().trim();
     const searchNormalized = searchTarget.replace(/\s+/g, ' ');
+    const expectedTokens = searchNormalized.split(' ').filter(t => t.length > 1).slice(0, 2);
 
-    for (let attempt = 0; attempt < 16; attempt++) {
-      await sleep(250);
-      dismissOdooModals();
-
-      // Query ONLY visible dropdown menus currently rendered on screen using getBoundingClientRect
-      const visibleMenus = Array.from(document.querySelectorAll('ul.ui-autocomplete, .o-autocomplete--dropdown-menu'))
-        .filter(m => {
-          const rect = m.getBoundingClientRect();
-          return rect.width > 0 && rect.height > 0 && m.style.display !== 'none';
-        });
-      
-      let options = [];
-      if (visibleMenus.length > 0) {
-        options = visibleMenus.flatMap(m => Array.from(m.querySelectorAll('.ui-menu-item:not(.o_m2o_dropdown_option), .dropdown-item')));
-      } else {
-        options = Array.from(document.querySelectorAll('.ui-autocomplete .ui-menu-item:not(.o_m2o_dropdown_option), .o-autocomplete--dropdown-menu .dropdown-item'))
-          .filter(el => {
-            const rect = el.getBoundingClientRect();
-            return rect.width > 0 && rect.height > 0;
-          });
-      }
-
-      const cleanOptions = options.filter(opt => {
-        const rect = opt.getBoundingClientRect();
-        if (rect.width === 0 && rect.height === 0) return false;
-        const t = opt.innerText.toLowerCase().trim();
-        // NEVER pick create options to prevent opening unwanted dialogs!
-        return !t.startsWith('create ') && !t.startsWith('buat ') && !t.includes('search more') && !t.includes('cari lebih banyak');
-      });
-
-      if (cleanOptions.length > 0) {
-        // 1. Exact match priority (normalized whitespace)
-        matchedItem = cleanOptions.find(opt => {
-          const optText = opt.innerText.toLowerCase().replace(/\s+/g, ' ').trim();
-          return optText === searchNormalized;
-        });
-
-        // 2. Contains match if not strict exact
-        if (!matchedItem && !exactMatch) {
-          matchedItem = cleanOptions.find(opt => {
-            const optText = opt.innerText.toLowerCase().replace(/\s+/g, ' ').trim();
-            return optText.includes(searchNormalized);
-          });
-        }
-
-        // 3. Match by all search tokens (e.g. "Mister Sosis" or "Joko Setiawan")
-        if (!matchedItem) {
-          const searchTokens = searchNormalized.split(' ').filter(t => t.length > 1);
-          if (searchTokens.length > 0) {
-            matchedItem = cleanOptions.find(opt => {
-              const optText = opt.innerText.toLowerCase();
-              return searchTokens.every(tok => optText.includes(tok));
-            });
-          }
-        }
-
-        // STRICT: NEVER fallback to cleanOptions[0] to prevent picking wrong records!
-        if (matchedItem) break;
-      }
+    // Fast path: already validly filled with expected record
+    if (isMany2OneValid(fieldName, labelKeywords, expectedTokens)) {
+      const curVal = (findFieldInput(fieldName, labelKeywords)?.value || '').trim();
+      logMessage(`✓ [${fieldName}] sudah terisi: "${curVal.substring(0, 35)}"`);
+      return true;
     }
 
-    if (matchedItem) {
-      logMessage(`✓ Memilih [${fieldName}]: ${matchedItem.innerText.trim().substring(0, 35)}`);
-      const link = matchedItem.querySelector('a') || matchedItem;
-      link.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true, view: window }));
-      link.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
-      link.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
-      link.click();
-      matchedItem.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
-      matchedItem.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
-      matchedItem.click();
-      
-      // Wait for onchange partner / analytic account RPC to settle
-      await waitForOdooRpcSettled(500);
-      return true;
-    } else {
-      // CRITICAL: NEVER press Enter! Clear value before blur to prevent opening unwanted create dialog!
-      logMessage(`⚠️ Pilihan "${searchText}" tidak muncul di dropdown [${fieldName}]. Menutup dropdown agar tidak membuat record baru.`);
-      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
-      input.value = '';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      if (document.activeElement && typeof document.activeElement.blur === 'function') {
-        document.activeElement.blur();
+    for (let outerAttempt = 1; outerAttempt <= maxAttempts; outerAttempt++) {
+      const input = findFieldInput(fieldName, labelKeywords);
+      if (!input) {
+        logMessage(`Field ${fieldName} tidak ditemukan.`);
+        return false;
       }
-      await sleep(200);
+
       dismissOdooModals();
+      await waitForOdooRpcSettled(200);
+
+      input.focus();
+      input.click();
+      await sleep(100);
+      input.select();
+      document.execCommand('selectAll', false, null);
+      document.execCommand('delete', false, null);
+      document.execCommand('insertText', false, searchText);
+      input.value = searchText;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
+
+      try {
+        if (window.jQuery) {
+          window.jQuery(input).autocomplete('search', searchText);
+        }
+      } catch (_) {}
+
+      // Poll up to 20 times (5 seconds) for autocomplete dropdown menu to appear
+      let matchedItem = null;
+      for (let attempt = 0; attempt < 20; attempt++) {
+        await sleep(250);
+        dismissOdooModals();
+
+        const visibleMenus = Array.from(document.querySelectorAll('ul.ui-autocomplete, .o-autocomplete--dropdown-menu'))
+          .filter(m => {
+            const rect = m.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0 && m.style.display !== 'none';
+          });
+
+        let options = [];
+        if (visibleMenus.length > 0) {
+          options = visibleMenus.flatMap(m => Array.from(m.querySelectorAll('.ui-menu-item:not(.o_m2o_dropdown_option), .dropdown-item')));
+        } else {
+          options = Array.from(document.querySelectorAll('.ui-autocomplete .ui-menu-item:not(.o_m2o_dropdown_option), .o-autocomplete--dropdown-menu .dropdown-item'))
+            .filter(el => {
+              const rect = el.getBoundingClientRect();
+              return rect.width > 0 && rect.height > 0;
+            });
+        }
+
+        const cleanOptions = options.filter(opt => {
+          const rect = opt.getBoundingClientRect();
+          if (rect.width === 0 && rect.height === 0) return false;
+          const t = opt.innerText.toLowerCase().trim();
+          return !t.startsWith('create ') && !t.startsWith('buat ') && !t.includes('search more') && !t.includes('cari lebih banyak');
+        });
+
+        if (cleanOptions.length > 0) {
+          matchedItem = cleanOptions.find(opt => {
+            const optText = opt.innerText.toLowerCase().replace(/\s+/g, ' ').trim();
+            return optText === searchNormalized;
+          });
+
+          if (!matchedItem && !exactMatch) {
+            matchedItem = cleanOptions.find(opt => {
+              const optText = opt.innerText.toLowerCase().replace(/\s+/g, ' ').trim();
+              return optText.includes(searchNormalized);
+            });
+          }
+
+          if (!matchedItem) {
+            const searchTokens = searchNormalized.split(' ').filter(t => t.length > 1);
+            if (searchTokens.length > 0) {
+              matchedItem = cleanOptions.find(opt => {
+                const optText = opt.innerText.toLowerCase();
+                return searchTokens.every(tok => optText.includes(tok));
+              });
+            }
+          }
+
+          if (matchedItem) break;
+        }
+      }
+
+      if (matchedItem) {
+        logMessage(`✓ Memilih [${fieldName}]: ${matchedItem.innerText.trim().substring(0, 35)}`);
+        const link = matchedItem.querySelector('a') || matchedItem;
+        link.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true, view: window }));
+        link.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+        link.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+        link.click();
+        matchedItem.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+        matchedItem.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+        matchedItem.click();
+
+        // Wait for onchange RPC to finish BEFORE reading back!
+        await waitForOdooRpcSettled(550);
+        dismissOdooModals();
+
+        if (isMany2OneValid(fieldName, labelKeywords, expectedTokens)) {
+          return true;
+        }
+
+        // Fallback jQuery autocompleteselect if click didn't bind the Many2One record
+        try {
+          const freshInput = findFieldInput(fieldName, labelKeywords);
+          if (window.jQuery && freshInput) {
+            const itemData = window.jQuery(matchedItem).data('ui-autocomplete-item') || window.jQuery(matchedItem).data('item.autocomplete');
+            if (itemData) {
+              window.jQuery(freshInput).trigger('autocompleteselect', { item: itemData });
+              await waitForOdooRpcSettled(550);
+              if (isMany2OneValid(fieldName, labelKeywords, expectedTokens)) {
+                return true;
+              }
+            }
+          }
+        } catch (_) {}
+
+        logMessage(`⏳ Nilai [${fieldName}] belum terkunci (percobaan ${outerAttempt}/${maxAttempts}), mengulang...`);
+      } else {
+        logMessage(`⚠️ Pilihan "${searchText}" belum muncul di [${fieldName}] (percobaan ${outerAttempt}/${maxAttempts}).`);
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+        input.value = '';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        if (document.activeElement && typeof document.activeElement.blur === 'function') {
+          document.activeElement.blur();
+        }
+        await sleep(300);
+        dismissOdooModals();
+      }
     }
     return false;
   }
@@ -937,12 +998,13 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
       matchedOption.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
       matchedOption.click();
 
-      await sleep(150);
+      // Wait for DOM & Odoo RPC to render the newly clicked tag BEFORE deciding whether fallback is needed (prevents duplicate tags!)
+      await waitForOdooRpcSettled(450);
       const postClickContainer = getTagContainer();
       const tagAlreadySelected = postClickContainer && Array.from(postClickContainer.querySelectorAll('.badge, .o_tag, .badge-pill, .o_badge'))
         .some(b => b.innerText.toLowerCase().includes('joko'));
 
-      // If click didn't trigger selection, fallback to jQuery UI autocompleteselect
+      // If click truly didn't trigger selection after RPC settled, fallback to jQuery UI autocompleteselect
       if (!tagAlreadySelected) {
         try {
           if (window.jQuery && currentLiveInput) {
@@ -951,15 +1013,18 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
                           || window.jQuery(clickEl).data('ui-autocomplete-item');
             if (itemData) {
               window.jQuery(currentLiveInput).trigger(window.jQuery.Event('autocompleteselect', { item: itemData }));
+              await waitForOdooRpcSettled(400);
             }
           }
         } catch (_) {}
       }
 
-      await sleep(350);
-      await waitForOdooRpcSettled(400);
-
-      // Post-clean to guarantee strictly ONE "Joko Setiawan" tag remains and unwanted tags are gone
+      // Close tag dropdown cleanly and post-clean to guarantee strictly ONE "Joko Setiawan" tag remains
+      const tagInpAfter = getTagContainer()?.querySelector('input');
+      if (tagInpAfter) {
+        tagInpAfter.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+        tagInpAfter.value = '';
+      }
       await purgeUnwantedTags();
 
       // Final check
@@ -1037,8 +1102,8 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
       return (t.includes('jawa') && t.includes('tengah')) || t.includes('jateng');
     };
 
-    // 1. Check if ALREADY set to Jawa Tengah
-    if (isAlreadyJateng(input.value)) {
+    // 1. Check if ALREADY set & valid to Jawa Tengah (not purple o_field_invalid!)
+    if (isAlreadyJateng(input.value) && isMany2OneValid('picking_type_id', ['deliver to', 'kirim ke'], ['jawa', 'jateng'])) {
       logMessage(`✓ Deliver To sudah Jawa Tengah: "${input.value.trim()}"`);
       clickTab('Products');
       await sleep(300);
@@ -1104,7 +1169,8 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
           }
         } catch (_) {}
       }
-      return isAlreadyJateng((findDeliverInput() || liveInput)?.value);
+      return isAlreadyJateng((findDeliverInput() || liveInput)?.value) &&
+             isMany2OneValid('picking_type_id', ['deliver to', 'kirim ke'], ['jawa', 'jateng']);
     }
 
     // 2. Strategy A: Clear existing default ("Surabaya: Receipts") and search "Jawa Tengah" directly
@@ -1208,6 +1274,140 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
     return false;
   }
 
+  // Helper: Parse Odoo numeric text (supports Rp 25,712.262, 24.048, 33,055, etc.)
+  function parseOdooNumber(raw) {
+    if (raw === undefined || raw === null) return NaN;
+    const str = String(raw).trim();
+    if (!str) return NaN;
+    const numPart = str.replace(/[^0-9.,\-]/g, '');
+    if (!numPart) return NaN;
+
+    const commaCount = (numPart.match(/,/g) || []).length;
+    const dotCount = (numPart.match(/\./g) || []).length;
+
+    if (commaCount > 0 && dotCount > 0) {
+      // Both exist: whichever comes last is the decimal separator
+      if (numPart.lastIndexOf('.') > numPart.lastIndexOf(',')) {
+        return parseFloat(numPart.replace(/,/g, ''));
+      }
+      return parseFloat(numPart.replace(/\./g, '').replace(',', '.'));
+    }
+    if (commaCount > 1) {
+      return parseFloat(numPart.replace(/,/g, ''));
+    }
+    if (dotCount > 1) {
+      return parseFloat(numPart.replace(/\./g, ''));
+    }
+    if (commaCount === 1) {
+      const decPart = numPart.split(',')[1] || '';
+      return decPart.length === 3 ? parseFloat(numPart.replace(/,/g, '')) : parseFloat(numPart.replace(',', '.'));
+    }
+    if (dotCount === 1) {
+      const decPart = numPart.split('.')[1] || '';
+      return decPart.length === 3 ? parseFloat(numPart.replace(/\./g, '')) : parseFloat(numPart);
+    }
+    return parseFloat(numPart);
+  }
+
+  // Helper: Ensure header + Other Info fields match expected values for a given mode
+  async function ensureHeaderFields(mode, p, maxPasses = 2) {
+    const errors = [];
+    if (mode === 'PT_PO') {
+      const expectedRef = p.vendorRef || `${p.customerAlias || p.customerName} ${p.city}`;
+      for (let pass = 1; pass <= maxPasses; pass++) {
+        errors.length = 0;
+        const vOk = await setMany2OneField('partner_id', 'CV Fivafood and Meat Supply', ['vendor', 'rekanan'], false, null, 2);
+        if (!vOk || !isMany2OneValid('partner_id', ['vendor', 'rekanan'], ['fivafood'])) {
+          errors.push('Vendor (CV Fivafood) gagal/kosong');
+        }
+        setTextField('partner_ref', expectedRef);
+        await setMany2OneField('currency_id', 'IDP', ['currency', 'mata uang'], false, null, 2);
+        if (!isMany2OneValid('currency_id', ['currency', 'mata uang'], ['idp'])) {
+          errors.push('Currency (IDP) gagal/kosong');
+        }
+        const delivOk = await setDeliverToField();
+        if (!delivOk) {
+          errors.push('Deliver To (Jawa Tengah) gagal/kosong');
+        }
+        // Re-check Vendor & Currency after switching back from Other Information (in case late RPC wiped Currency!)
+        if (!isMany2OneValid('partner_id', ['vendor', 'rekanan'], ['fivafood'])) {
+          await setMany2OneField('partner_id', 'CV Fivafood and Meat Supply', ['vendor', 'rekanan'], false, null, 2);
+        }
+        if (!isMany2OneValid('currency_id', ['currency', 'mata uang'], ['idp'])) {
+          await setMany2OneField('currency_id', 'IDP', ['currency', 'mata uang'], false, null, 2);
+        }
+        if (isMany2OneValid('partner_id', ['vendor', 'rekanan'], ['fivafood']) &&
+            isMany2OneValid('currency_id', ['currency', 'mata uang'], ['idp']) &&
+            delivOk) {
+          return { ok: true, errors: [] };
+        }
+        logMessage(`⏳ Header PT PO belum lengkap (putaran ${pass}/${maxPasses}): ${errors.join(', ')}`);
+      }
+      return { ok: false, errors };
+    }
+
+    if (mode === 'PT_SO') {
+      const targetCust = p.ptSoCustomer || `${p.customerAlias} (${p.customerName})`;
+      const cOk = await setMany2OneField('partner_id', targetCust, ['customer', 'pelanggan'], false, null, 3);
+      await waitForOdooRpcSettled(500);
+      if (!cOk || !isMany2OneValid('partner_id', ['customer', 'pelanggan'])) {
+        errors.push(`Customer PT SO ("${targetCust}") gagal/kosong`);
+      }
+
+      clickTab('Other Info');
+      await sleep(300);
+      await waitForOdooRpcSettled(300);
+
+      const tagOk = await setTagsField('tag_ids', 'Joko Setiawan', ['tags', 'tag']);
+      if (!tagOk) errors.push('Tag "Joko Setiawan" gagal');
+
+      const anaOk = await setMany2OneField('analytic_account_id', 'PFS-Jateng', ['analytic account', 'akun analitis'], false, null, 3);
+      if (!anaOk || !isMany2OneValid('analytic_account_id', ['analytic account', 'akun analitis'], ['pfs', 'jateng'])) {
+        errors.push('Analytic Account (PFS-Jateng) gagal/kosong');
+      }
+
+      clickTab('Order Lines');
+      await sleep(300);
+      await waitForOdooRpcSettled(300);
+      return { ok: errors.length === 0, errors };
+    }
+
+    if (mode === 'CV_SO') {
+      const cOk = await setMany2OneField('partner_id', 'PT Putra Fiva Sejahtera ( JAWA TENGAH )', ['customer', 'pelanggan'], false, null, 3);
+      await waitForOdooRpcSettled(500);
+      if (!cOk || !isMany2OneValid('partner_id', ['customer', 'pelanggan'], ['putra', 'fiva'])) {
+        errors.push('Customer (PT Putra Fiva) gagal/kosong');
+      }
+
+      const deliveryTarget = p.cvSoDelivery || p.customerAlias || p.customerName;
+      if (deliveryTarget) {
+        const dOk = await setMany2OneField('partner_shipping_id', deliveryTarget, ['delivery address', 'alamat pengiriman'], false, null, 3);
+        if (!dOk || !isMany2OneValid('partner_shipping_id', ['delivery address', 'alamat pengiriman'])) {
+          errors.push(`Delivery Address ("${deliveryTarget}") gagal/kosong`);
+        }
+      }
+
+      clickTab('Other Info');
+      await sleep(300);
+      await waitForOdooRpcSettled(300);
+
+      const tagOk = await setTagsField('tag_ids', 'Joko Setiawan', ['tags', 'tag']);
+      if (!tagOk) errors.push('Tag "Joko Setiawan" gagal');
+
+      const anaOk = await setMany2OneField('analytic_account_id', 'Jateng', ['analytic account', 'akun analitis'], false, null, 3);
+      if (!anaOk || !isMany2OneValid('analytic_account_id', ['analytic account', 'akun analitis'], ['jateng'])) {
+        errors.push('Analytic Account (Jateng) gagal/kosong');
+      }
+
+      clickTab('Order Lines');
+      await sleep(300);
+      await waitForOdooRpcSettled(300);
+      return { ok: errors.length === 0, errors };
+    }
+
+    return { ok: false, errors: ['Mode tidak dikenal'] };
+  }
+
   // MAIN AUTO-FILL FUNCTION
   async function runAutoFill(mode) {
     if (isAutoFillRunning) {
@@ -1215,27 +1415,26 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
       return;
     }
 
-    // 1. Coba update data dari clipboard
     await pasteFromClipboard(false);
 
     if (!currentPayload || !currentPayload.items || currentPayload.items.length === 0) {
       const pasted = prompt('Data invoice belum terhubung.\nSilakan tekan Ctrl+V (Paste) di bawah ini lalu klik OK:');
       if (pasted && applyPayloadText(pasted, true)) {
-        // Berhasil dimuat dari prompt paste! Lanjutkan otomatis
+        // Berhasil dimuat
       } else {
         logMessage('Peringatan: Belum ada data invoice yang siap!', false, true);
         return;
       }
     }
 
+    lastUsedMode = mode;
     setButtonsRunningState(true, mode);
     const p = currentPayload;
     logMessage(`Memulai Auto-Fill ${mode} untuk Invoice #${p.invoiceNo}...`);
 
-    // Filter out BONUS items for PT PO, PT SO, and CV SO
     const effectiveItems = (p.items || []).filter(it => {
-      const isBonus = it.isBonus === true || 
-                      (it.productName && it.productName.toUpperCase().includes('(BONUS)')) || 
+      const isBonus = it.isBonus === true ||
+                      (it.productName && it.productName.toUpperCase().includes('(BONUS)')) ||
                       (it.priceUnit === 0 && (it.pricePoSo === 0 || !it.pricePoSo) && it.subtotal === 0);
       return !isBonus;
     });
@@ -1246,130 +1445,86 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
     }
 
     try {
+      logMessage(`1. Mengunci & memverifikasi Header ${mode}...`);
+      const headerStatus = await ensureHeaderFields(mode, p, 2);
+      if (!headerStatus.ok) {
+        logMessage(`🛑 STOP: Header belum valid (${headerStatus.errors.join('; ')}). Perbaiki atau tunggu jaringan stabil lalu klik Auto-Fill lagi!`, false, true);
+        return;
+      }
+
       if (mode === 'PT_PO') {
-        // PT PO: Requests for Quotation (Purchase)
-        logMessage('1. Mengisi Vendor & Vendor Reference...');
-        await setMany2OneField('partner_id', 'CV Fivafood and Meat Supply', ['vendor', 'rekanan']);
-        setTextField('partner_ref', p.vendorRef || `${p.customerAlias || p.customerName} ${p.city}`);
-        await setMany2OneField('currency_id', 'IDP', ['currency', 'mata uang']);
-
-        // 2. Deliver To in Other Information tab
-        await setDeliverToField();
-
         logMessage('3. Membuka tab Products...');
         clickTab('Products');
         await sleep(300);
+        await waitForOdooRpcSettled(250);
+      }
 
-        // Fill Items
-        const filled = await fillOrderLines(effectiveItems, 'PT_PO');
-        if (filled === effectiveItems.length) {
-          logMessage(`🎉 SELESAI! Semua baris (${filled}/${effectiveItems.length}) terisi (Draft). Silakan periksa angka lalu klik SAVE.`, true);
-        } else {
-          logMessage(`⚠️ Baru terisi ${filled} dari ${effectiveItems.length} baris (terkendala loading Odoo). Silakan klik Auto-Fill kembali untuk melanjutkan baris sisanya.`, false, true);
-        }
+      // Fill Order Lines (with per-column RPC verification)
+      await fillOrderLines(effectiveItems, mode);
 
-      } else if (mode === 'PT_SO') {
-        // PT SO: Quotation (Sales PT)
-        logMessage('1. Mengisi Customer PT SO...');
-        await setMany2OneField('partner_id', p.ptSoCustomer || `${p.customerAlias} (${p.customerName})`, ['customer', 'pelanggan']);
-        logMessage('⏳ Menunggu Odoo memuat default alamat & pricelist...');
-        await waitForOdooRpcSettled(500);
-
-        // 2. Tab Other Info: Tags -> "Joko Setiawan" & Analytic Account -> "PFS-Jateng"
-        logMessage('2. Membuka tab Other Info...');
-        clickTab('Other Info');
-        await sleep(300);
-        await waitForOdooRpcSettled(300);
-
-        // Tags -> "Joko Setiawan"
-        logMessage('3. Mengisi Tags: "Joko Setiawan"...');
-        await setTagsField('tag_ids', 'Joko Setiawan', ['tags', 'tag']);
-        await waitForOdooRpcSettled(400);
-
-        // Analytic Account -> "PFS-Jateng"
-        logMessage('4. Mengisi Analytic Account: "PFS-Jateng"...');
-        await setMany2OneField(
-          'analytic_account_id',
-          'PFS-Jateng',
-          ['analytic account', 'akun analitis']
-        );
-        await waitForOdooRpcSettled(400);
-
-        // 3. Kembali ke Order Lines
-        logMessage('5. Membuka tab Order Lines (Harga sebelum PPN, Diskon Invoice, Taxes 11%)...');
-        clickTab('Order Lines');
-        await sleep(300);
-        await waitForOdooRpcSettled(300);
-
-        // 4. Fill Items
-        const filled = await fillOrderLines(effectiveItems, 'PT_SO');
-        if (filled === effectiveItems.length) {
-          logMessage(`🎉 SELESAI! Semua baris (${filled}/${effectiveItems.length}) terisi (Draft). Silakan periksa angka lalu klik SAVE.`, true);
-        } else {
-          logMessage(`⚠️ Baru terisi ${filled} dari ${effectiveItems.length} baris (terkendala loading Odoo). Silakan klik Auto-Fill kembali untuk melanjutkan baris sisanya.`, false, true);
-        }
-
-      } else if (mode === 'CV_SO') {
-        // CV SO: Quotation (Sales CV)
-        logMessage('1. Mengisi Customer: PT Putra Fiva Sejahtera ( JAWA TENGAH )...');
-        await setMany2OneField(
-          'partner_id',
-          'PT Putra Fiva Sejahtera ( JAWA TENGAH )',
-          ['customer', 'pelanggan']
-        );
-        logMessage('⏳ Menunggu Odoo memuat default alamat & pricelist...');
-        await waitForOdooRpcSettled(500);
-
-        // 2. Delivery Address: cari Customer (misal MISTER SOSIS) via dropdown
-        const deliveryTarget = p.cvSoDelivery || p.customerAlias || p.customerName;
-        if (deliveryTarget) {
-          logMessage(`2. Mengisi Delivery Address: "${deliveryTarget}" via dropdown...`);
-          await setMany2OneField(
-            'partner_shipping_id',
-            deliveryTarget,
-            ['delivery address', 'alamat pengiriman']
-          );
-          await waitForOdooRpcSettled(400);
-        }
-
-        // 3. Masuk ke tab "Other Info"
-        logMessage('3. Membuka tab Other Info...');
-        clickTab('Other Info');
-        await sleep(300);
-        await waitForOdooRpcSettled(300);
-
-        // 4. Kolom Tag -> dropdown pilih "Joko Setiawan"
-        logMessage('4. Mengisi Tags: "Joko Setiawan"...');
-        await setTagsField('tag_ids', 'Joko Setiawan', ['tags', 'tag']);
-        await waitForOdooRpcSettled(400);
-
-        // 5. Kolom Analytic Account -> dropdown pilih "Jateng"
-        logMessage('5. Mengisi Analytic Account: "Jateng"...');
-        await setMany2OneField(
-          'analytic_account_id',
-          'Jateng',
-          ['analytic account', 'akun analitis']
-        );
-        await waitForOdooRpcSettled(400);
-
-        // 6. Kembali ke tab "Order Lines"
-        logMessage('6. Membuka tab Order Lines...');
-        clickTab('Order Lines');
-        await sleep(300);
-        await waitForOdooRpcSettled(300);
-
-        // 7. Mengisi Produk / Item Barang (Wajib PRODUK LK, Dilarang PRODUK JADI)
-        logMessage('7. Mengisi item produk CV SO (Harga PO/SO & [PRODUK LK])...');
-        const filled = await fillOrderLines(effectiveItems, 'CV_SO');
-        if (filled === effectiveItems.length) {
-          logMessage(`🎉 SELESAI! Semua baris (${filled}/${effectiveItems.length}) terisi (Draft). Silakan periksa angka lalu klik SAVE.`, true);
-        } else {
-          logMessage(`⚠️ Baru terisi ${filled} dari ${effectiveItems.length} baris (terkendala loading Odoo). Silakan klik Auto-Fill kembali untuk melanjutkan baris sisanya.`, false, true);
-        }
+      // Delta-Only Auto-Scan & Repair at end (fast: reads DOM <50ms, repairs ONLY mismatches/empty cells up to 2 passes)
+      logMessage('🔍 Menjalankan Audit & Auto-Perbaiki akhir...');
+      const auditResult = await scanAndRepairOrder(mode, { maxRepairPasses: 2, checkOtherInfo: false });
+      if (auditResult.ok) {
+        logMessage(`✅ AUDIT 100% COCOK (${auditResult.verifiedCount}/${effectiveItems.length} Baris: Produk, Qty, Harga${mode === 'PT_SO' ? ', Diskon' : ''}, Tax Valid) — Aman Klik SAVE!`, true);
+      } else {
+        const preview = auditResult.issues.slice(0, 3).join(' | ');
+        logMessage(`⚠️ AUDIT DITEMUKAN MASALAH: ${preview}. Cek form atau klik [Scan & Perbaiki].`, false, true);
       }
     } catch (err) {
       console.error('[Lucifax-Odoo] Error during auto-fill:', err);
       logMessage(`Error: ${err.message}`, false, true);
+    } finally {
+      setButtonsRunningState(false);
+    }
+  }
+
+  // Detect active Odoo mode from URL & Company switcher when user clicks manual "Scan & Perbaiki"
+  function detectCurrentOdooMode() {
+    const href = (window.location.href || '').toLowerCase();
+    const headerTitle = (document.querySelector('.o_menu_brand, .breadcrumb, .o_control_panel')?.innerText || '').toLowerCase();
+    const companyText = (document.querySelector('.o_switch_company_menu, .oe_topbar_name, header')?.innerText || '').toLowerCase();
+
+    if (href.includes('purchase') || headerTitle.includes('requests for quotation') || headerTitle.includes('purchase order')) {
+      return 'PT_PO';
+    }
+    if (href.includes('sale') || headerTitle.includes('quotations') || headerTitle.includes('sales order')) {
+      if (companyText.includes('cv fiva') || companyText.includes('fivafood and meat')) return 'CV_SO';
+      if (companyText.includes('putra fiva')) return 'PT_SO';
+      if (lastUsedMode === 'PT_SO' || lastUsedMode === 'CV_SO') return lastUsedMode;
+      return 'PT_SO';
+    }
+    return lastUsedMode || null;
+  }
+
+  async function runManualScanAndRepair() {
+    if (isAutoFillRunning) {
+      logMessage('⚠️ Proses lain masih berjalan, tunggu sebentar...', false, true);
+      return;
+    }
+    await pasteFromClipboard(false);
+    if (!currentPayload || !currentPayload.items || currentPayload.items.length === 0) {
+      logMessage('⚠️ Belum ada data Invoice "Siapkan ke Odoo". Tempel payload dulu!', false, true);
+      return;
+    }
+    const mode = detectCurrentOdooMode();
+    if (!mode) {
+      logMessage('⚠️ Halaman Odoo belum terdeteksi sebagai Purchase / Sales. Klik tombol Auto-Fill sesuai form dulu.', false, true);
+      return;
+    }
+    setButtonsRunningState(true, 'SCAN');
+    try {
+      logMessage(`🔍 Scan Ulang penuh (${mode}) vs Invoice #${currentPayload.invoiceNo}...`);
+      const res = await scanAndRepairOrder(mode, { maxRepairPasses: 2, checkOtherInfo: true });
+      const billableCount = (currentPayload.items || []).filter(it => !(it.isBonus === true || (it.productName && it.productName.toUpperCase().includes('(BONUS)')) || (it.priceUnit === 0 && (it.pricePoSo === 0 || !it.pricePoSo) && it.subtotal === 0))).length;
+      if (res.ok) {
+        logMessage(`✅ SCAN COCOK! Header & ${res.verifiedCount}/${billableCount} baris (Produk, Qty, Harga, Diskon, Tax) tervalidasi. Aman SAVE!`, true);
+      } else {
+        const preview = res.issues.slice(0, 3).join(' | ');
+        logMessage(`⚠️ Masih ada ketidaksesuaian setelah scan: ${preview}`, false, true);
+      }
+    } catch (err) {
+      logMessage(`Error saat scan: ${err.message}`, false, true);
     } finally {
       setButtonsRunningState(false);
     }
@@ -1541,12 +1696,10 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
       const clean = raw.trim().replace(/[.,\s%]/g, '');
       if (clean === cleanTarget) return true;
       if (isNumeric) {
-        const numPart = raw.replace(/[^0-9.,]/g, '');
-        if (numPart) {
-          const parsed = parseFloat(numPart.replace(/,/g, ''));
-          if (!isNaN(parsed) && Math.abs(parsed - targetNum) < 0.05) return true;
-          const parsedId = parseFloat(numPart.replace(/\./g, '').replace(',', '.'));
-          if (!isNaN(parsedId) && Math.abs(parsedId - targetNum) < 0.05) return true;
+        const parsed = parseOdooNumber(raw);
+        if (!isNaN(parsed)) {
+          const tol = colName.toLowerCase().includes('price') ? Math.max(2, Math.abs(targetNum) * 0.0005) : 0.05;
+          if (Math.abs(parsed - targetNum) <= tol) return true;
         }
         return false;
       }
@@ -1572,9 +1725,10 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
         continue;
       }
 
-      // Check if already contains the target value
+      // Check if already contains the target value (and not red invalid)
       const currentRaw = (cell.querySelector('input')?.value || cell.innerText || '').trim();
-      if (checkCellMatches(currentRaw)) {
+      const isCellInvalid = cell.classList.contains('o_field_invalid') || !!cell.querySelector('.o_field_invalid');
+      if (!isCellInvalid && checkCellMatches(currentRaw)) {
         logMessage(`✓ Kolom ${colName} [${formattedVal}] terverifikasi`);
         return true;
       }
@@ -1603,8 +1757,8 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
         input.dispatchEvent(new Event('blur', { bubbles: true }));
       }
 
-      // Wait for Odoo to compute/accept cell input
-      await sleep(timing.delayCellInput);
+      // Wait for Odoo's onchange RPC (e.g. pricelist recompute on qty change) to finish BEFORE reading back!
+      await waitForOdooRpcSettled(Math.min(timing.delayCellInput || 500, 600));
       dismissDiscardModal();
 
       // Read back from live DOM to VERIFY
@@ -1612,17 +1766,18 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
       const freshRow = freshRows[rowIndex];
       const freshCell = freshRow ? (freshRow.querySelector(cellSelector) || findCellByColumnHeader(freshRow, headerKeywords, fieldName)) : null;
       const verifiedRaw = (freshCell?.querySelector('input')?.value || freshCell?.innerText || '').trim();
+      const verifiedInvalid = freshCell && (freshCell.classList.contains('o_field_invalid') || !!freshCell.querySelector('.o_field_invalid'));
 
-      if (checkCellMatches(verifiedRaw)) {
+      if (!verifiedInvalid && checkCellMatches(verifiedRaw)) {
         logMessage(`✓ Kolom ${colName} [${formattedVal}] tersimpan`);
         return true;
       }
 
-      logMessage(`⏳ Verifikasi ${colName} [${formattedVal}] belum terbaca (coba lagi ${attempt}/${timing.retries})...`);
+      logMessage(`⏳ Verifikasi ${colName} [${formattedVal}] belum terbaca ("${verifiedRaw}", coba lagi ${attempt}/${timing.retries})...`);
       await sleep(350);
     }
 
-    logMessage(`⚠️ Kolom ${colName} selesai diatur ke ${formattedVal}`);
+    logMessage(`⚠️ Gagal mengunci kolom ${colName} ke ${formattedVal} (Odoo tidak menyimpan / lambat)`, false, true);
     return false;
   }
 
@@ -1711,9 +1866,14 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
           link.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
           link.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
           link.click();
-          
-          // CRITICAL: Wait for Odoo's onchange_taxes RPC and loading overlay to finish!
+
+          // Close tag editor dropdown & wait for Odoo's onchange_taxes RPC cleanly
           logMessage(`⏳ Menunggu perhitungan PPN 11% Odoo selesai...`);
+          await sleep(200);
+          input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+          if (document.activeElement && typeof document.activeElement.blur === 'function') {
+            document.activeElement.blur();
+          }
           await waitForOdooRpcSettled(timing.delayAfterProduct);
           return true;
         } else {
@@ -2063,297 +2223,543 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
         return score;
       }
 
-      // SMART RESUME GUARD:
-      // If row i is ALREADY filled in Odoo, check if it matches the target product using scoreCandidate!
+      // Neutralize active row/cell edit mode safely before checking or editing
+      function releaseRowFocus() {
+        const ae = document.activeElement;
+        if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) {
+          ae.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+          if (typeof ae.blur === 'function') ae.blur();
+        }
+      }
+
+      // Inspect current row DOM values vs target item (no RPC wait, instant read!)
+      function inspectRowState(row) {
+        if (!row) {
+          return { exists: false, productOk: false, qtyOk: false, priceOk: false, discOk: false, taxOk: false, hasInvalid: true, allOk: false };
+        }
+        const prodCell = row.querySelector('td[name="product_id"], td[data-name="product_id"]') || findCellByColumnHeader(row, ['product', 'produk', 'barang']);
+        const qtyCell = row.querySelector('td[name="product_qty"], td[data-name="product_qty"], td[name="product_uom_qty"], td[data-name="product_uom_qty"]') || findCellByColumnHeader(row, ['quantity', 'qty', 'kuantitas', 'jumlah']);
+        const priceCell = row.querySelector('td[name="price_unit"], td[data-name="price_unit"]') || findCellByColumnHeader(row, ['unit price', 'harga', 'price']);
+        const discCell = row.querySelector('td[name="discount"], td[data-name="discount"]') || findCellByColumnHeader(row, ['disc', 'discount', 'diskon']);
+        const taxCell = row.querySelector('td[name="tax_id"], td[name="taxes_id"], td[data-name="tax_id"], td[data-name="taxes_id"]') || findCellByColumnHeader(row, ['taxes', 'pajak']);
+
+        const prodText = (prodCell?.querySelector('input')?.value || prodCell?.innerText || '').trim();
+        const productOk = prodText.length > 3 && !prodText.toLowerCase().includes('add a product') && scoreCandidate(prodText) > 0;
+
+        const qtyRaw = (qtyCell?.querySelector('input')?.value || qtyCell?.innerText || '').trim();
+        const qtyNum = parseOdooNumber(qtyRaw);
+        const qtyOk = !isNaN(qtyNum) && Math.abs(qtyNum - qty) <= 0.05;
+
+        const priceRaw = (priceCell?.querySelector('input')?.value || priceCell?.innerText || '').trim();
+        const priceNum = parseOdooNumber(priceRaw);
+        const targetRoundedPrice = Math.round(price);
+        const priceTol = Math.max(2, Math.abs(targetRoundedPrice) * 0.0005);
+        const priceOk = !isNaN(priceNum) && Math.abs(priceNum - targetRoundedPrice) <= priceTol;
+
+        let discOk = true;
+        if (mode === 'PT_SO') {
+          const targetDisc = Number(item.discountPercent !== undefined && item.discountPercent !== null ? item.discountPercent : (item.discount || 0));
+          const discRaw = (discCell?.querySelector('input')?.value || discCell?.innerText || '0').trim();
+          const discNum = parseOdooNumber(discRaw || '0');
+          discOk = !isNaN(discNum) && Math.abs(discNum - targetDisc) <= 0.1;
+        }
+
+        const taxText = (taxCell?.innerText || '').trim();
+        const taxBadges = taxCell ? Array.from(taxCell.querySelectorAll('.badge, .o_tag, .badge-pill, .o_badge')) : [];
+        const taxOk = !taxCell || taxText.includes('11') || taxBadges.some(b => b.innerText.includes('11'));
+        const hasInvalid = !!row.querySelector('.o_field_invalid');
+
+        return {
+          exists: true,
+          prodText,
+          qtyNum,
+          priceNum,
+          productOk,
+          qtyOk,
+          priceOk,
+          discOk,
+          taxOk,
+          hasInvalid,
+          allOk: productOk && qtyOk && priceOk && discOk && taxOk && !hasInvalid
+        };
+      }
+
+      // SMART RESUME GUARD: Skip ONLY if Product, Qty, Price, Disc, AND Tax ALL match & row is valid!
       const currentTableRows = getOrderLineRows();
+      let skipProductPick = false;
       if (currentTableRows.length > i) {
-        const checkRow = currentTableRows[i];
-        const checkProdText = (checkRow.querySelector('td[name="product_id"], td[data-name="product_id"]')?.innerText || '').trim();
-        const checkQtyText = (checkRow.querySelector('td[name="product_qty"], td[data-name="product_qty"], td[name="product_uom_qty"]')?.innerText || '').replace(/[.,]/g, '');
-        const checkQtyNum = parseFloat(checkQtyText) || 0;
-        
-        if (checkProdText.length > 3 && !checkProdText.toLowerCase().includes('add a product') && checkQtyNum > 0) {
-          const existingScore = scoreCandidate(checkProdText);
-          if (existingScore > 0) {
-            logMessage(`✓ Baris ${i + 1}/${items.length} sudah sesuai ("${checkProdText}"). Melanjutkan...`);
-            successfulRows++;
-            continue;
-          } else {
-            logMessage(`⚠️ Baris ${i + 1} saat ini "${checkProdText}" (tidak cocok). Mengganti ke produk yang sesuai...`);
+        const st = inspectRowState(currentTableRows[i]);
+        if (st.allOk) {
+          logMessage(`✓ Baris ${i + 1}/${items.length} sudah 100% sesuai ("${st.prodText}").`);
+          successfulRows++;
+          continue;
+        }
+        if (st.productOk) {
+          skipProductPick = true;
+          logMessage(`🔧 Baris ${i + 1}/${items.length} produk cocok ("${st.prodText}"), memperbaiki kolom yg belum sesuai...`);
+        } else if (st.prodText && !st.prodText.toLowerCase().includes('add a product')) {
+          logMessage(`⚠️ Baris ${i + 1} saat ini "${st.prodText}" (tidak cocok). Mengganti ke produk yang sesuai...`);
+        }
+      }
+
+      if (!skipProductPick) {
+        logMessage(`📦 Baris ${i + 1}/${items.length}: Membuka baris untuk "${exactOdooName}"...`);
+
+        // 1. ADD / VERIFY ROW
+        const activeRow = await addNewRowWithVerification(i, timing);
+        if (!activeRow) {
+          logMessage(`❌ Gagal membuka baris ke-${i + 1}. Menghentikan proses.`, false, true);
+          return successfulRows;
+        }
+
+        // 2. FILL PRODUCT
+        let prodCell = activeRow.querySelector('td[name="product_id"], td[data-name="product_id"]')
+          || findCellByColumnHeader(activeRow, ['product', 'produk', 'barang']);
+
+        if (prodCell) {
+          prodCell.click();
+          await sleep(250);
+        }
+
+        let prodInput = activeRow.querySelector('td[name="product_id"] input, td[data-name="product_id"] input')
+          || activeRow.querySelector('input')
+          || document.activeElement;
+
+        const searchQueries = [];
+        function addQuery(q) {
+          if (!q) return;
+          const trimmed = q.replace(/\s+/g, ' ').trim();
+          if (trimmed.length > 0 && !searchQueries.includes(trimmed)) {
+            searchQueries.push(trimmed);
           }
         }
-      }
 
-      logMessage(`📦 Baris ${i + 1}/${items.length}: Membuka baris untuk "${exactOdooName}"...`);
-
-      // 1. ADD / VERIFY ROW
-      const activeRow = await addNewRowWithVerification(i, timing);
-      if (!activeRow) {
-        logMessage(`❌ Gagal membuka baris ke-${i + 1}. Menghentikan proses.`);
-        return successfulRows;
-      }
-
-      // 2. FILL PRODUCT
-      let prodCell = activeRow.querySelector('td[name="product_id"], td[data-name="product_id"]')
-        || findCellByColumnHeader(activeRow, ['product', 'produk', 'barang']);
-      
-      if (prodCell) {
-        prodCell.click();
-        await sleep(250);
-      }
-
-      let prodInput = activeRow.querySelector('td[name="product_id"] input, td[data-name="product_id"] input') 
-        || activeRow.querySelector('input') 
-        || document.activeElement;
-
-      // Prepare multi-tier search queries prioritizing the exact name registered in Master Barang
-      const searchQueries = [];
-      function addQuery(q) {
-        if (!q) return;
-        const trimmed = q.replace(/\s+/g, ' ').trim();
-        if (trimmed.length > 0 && !searchQueries.includes(trimmed)) {
-          searchQueries.push(trimmed);
-        }
-      }
-
-      // 1. If registered name from Master Barang is present
-      if (registeredOdooName) {
-        addQuery(registeredOdooName);
-        const cleanReg = registeredOdooName.replace(/^\[.*?\]\s*/, '').trim();
-        addQuery(cleanReg);
-        const regWords = cleanReg.split(/\s+/);
-        const cut = regWords.findIndex(w => ['pcs', '@', 'pack', '500g', '250g', '1000g', '500', '250', '1000'].includes(w.toLowerCase()));
-        const coreReg = (cut > 0) ? regWords.slice(0, cut).join(' ') : regWords.slice(0, 3).join(' ');
-        if (coreReg) {
-          addQuery(coreReg);
-          if (preferLk) addQuery(`[PRODUK LK] ${coreReg}`);
-        }
-      }
-
-      // 2. Known product categories & variant numbers
-      if (fallbackLower.includes('brs') || targetLower.includes('brs')) {
-        if (targetLower.includes('7') || fallbackLower.includes('7')) {
-          addQuery('[PRODUK LK] BRS ORI 7 PCS 500 g LK');
-          addQuery('BRS ORI 7 PCS 500 g LK');
-          addQuery('BRS ORI 7');
-          if (preferLk) addQuery('[PRODUK LK] BRS ORI 7');
-          addQuery('BRS 7');
-          if (preferLk) addQuery('[PRODUK LK] BRS 7');
-        } else if (targetLower.includes('13') || fallbackLower.includes('13')) {
-          addQuery('BRS 13');
-          if (preferLk) addQuery('[PRODUK LK] BRS 13');
-        } else if (targetLower.includes('24') || fallbackLower.includes('24')) {
-          const isMerah = targetLower.includes('merah') || fallbackLower.includes('merah');
-          if (isMerah) {
-            addQuery('[PRODUK LK] BRS Merah 24 PCS @ 500 g LK');
-            addQuery('[PRODUK LK] BRS Merah 24');
-            addQuery('BRS Merah 24');
-            addQuery('BRS Merah');
-          } else {
-            addQuery('[PRODUK LK] BRS 24 PCS @ 500 g LK');
-            addQuery('[PRODUK LK] BRS 24');
-            addQuery('BRS 24');
+        if (registeredOdooName) {
+          addQuery(registeredOdooName);
+          const cleanReg = registeredOdooName.replace(/^\[.*?\]\s*/, '').trim();
+          addQuery(cleanReg);
+          const regWords = cleanReg.split(/\s+/);
+          const cut = regWords.findIndex(w => ['pcs', '@', 'pack', '500g', '250g', '1000g', '500', '250', '1000'].includes(w.toLowerCase()));
+          const coreReg = (cut > 0) ? regWords.slice(0, cut).join(' ') : regWords.slice(0, 3).join(' ');
+          if (coreReg) {
+            addQuery(coreReg);
+            if (preferLk) addQuery(`[PRODUK LK] ${coreReg}`);
           }
-        } else if (targetLower.includes('30') || fallbackLower.includes('30')) {
-          addQuery('BRS 30');
-          if (preferLk) addQuery('[PRODUK LK] BRS 30');
-        } else if (targetLower.includes('6') || fallbackLower.includes('6')) {
-          addQuery('BRS 6');
-          if (preferLk) addQuery('[PRODUK LK] BRS 6');
         }
-      }
 
-      if (fallbackLower.includes('rolade') || fallbackLower.includes('rollade') || targetLower.includes('rolade') || targetLower.includes('rollade')) {
-        const isAyam = targetLower.includes('ayam') || fallbackLower.includes('ayam');
-        const isSapi = targetLower.includes('sapi') || fallbackLower.includes('sapi');
-        const meat = isAyam ? 'Ayam' : (isSapi ? 'Sapi' : '');
-        const has250 = targetLower.includes('250') || fallbackLower.includes('250');
-        const has1000 = targetLower.includes('1000') || fallbackLower.includes('1000');
-        const weight = has250 ? '250' : (has1000 ? '1000' : '');
-
-        if (meat) {
-          if (weight) {
-            addQuery(`[PRODUK LK] Rolade ${meat} ${weight} g LK`);
-            addQuery(`[PRODUK LK] Rolade ${meat} ${weight}`);
-            addQuery(`Rolade ${meat} ${weight}`);
-          }
-          addQuery(`[PRODUK LK] Rolade ${meat}`);
-          addQuery(`Rolade ${meat}`);
-        }
-      }
-
-      // 3. Fallback generic queries
-      const normalizedExact = exactCleanName.replace(/rollade/gi, 'Rolade').replace(/\(.*?\)/g, '').trim();
-      addQuery(normalizedExact);
-      const normalizedCore = coreQuery.replace(/rollade/gi, 'Rolade').replace(/\(.*?\)/g, '').trim();
-      if (normalizedCore) {
-        addQuery(normalizedCore);
-        if (preferLk) addQuery(`[PRODUK LK] ${normalizedCore}`);
-      }
-
-      let matchedItem = null;
-
-      if (prodInput && prodInput.tagName === 'INPUT') {
-        for (const query of searchQueries) {
-          if (matchedItem) break;
-          logMessage(`🔍 Mencari produk: "${query}"...`);
-
-          prodInput.focus();
-          prodInput.select();
-          document.execCommand('selectAll', false, null);
-          document.execCommand('delete', false, null);
-          document.execCommand('insertText', false, query);
-          prodInput.value = query;
-          prodInput.dispatchEvent(new Event('input', { bubbles: true }));
-          prodInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
-          prodInput.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
-
-          // Explicitly trigger jQuery UI autocomplete search if available
-          try {
-            if (window.jQuery) {
-              window.jQuery(prodInput).autocomplete('search', query);
+        if (fallbackLower.includes('brs') || targetLower.includes('brs')) {
+          if (targetLower.includes('7') || fallbackLower.includes('7')) {
+            addQuery('[PRODUK LK] BRS ORI 7 PCS 500 g LK');
+            addQuery('BRS ORI 7 PCS 500 g LK');
+            addQuery('BRS ORI 7');
+            if (preferLk) addQuery('[PRODUK LK] BRS ORI 7');
+            addQuery('BRS 7');
+            if (preferLk) addQuery('[PRODUK LK] BRS 7');
+          } else if (targetLower.includes('13') || fallbackLower.includes('13')) {
+            addQuery('BRS 13');
+            if (preferLk) addQuery('[PRODUK LK] BRS 13');
+          } else if (targetLower.includes('24') || fallbackLower.includes('24')) {
+            const isMerah = targetLower.includes('merah') || fallbackLower.includes('merah');
+            if (isMerah) {
+              addQuery('[PRODUK LK] BRS Merah 24 PCS @ 500 g LK');
+              addQuery('[PRODUK LK] BRS Merah 24');
+              addQuery('BRS Merah 24');
+              addQuery('BRS Merah');
+            } else {
+              addQuery('[PRODUK LK] BRS 24 PCS @ 500 g LK');
+              addQuery('[PRODUK LK] BRS 24');
+              addQuery('BRS 24');
             }
-          } catch (_) {}
+          } else if (targetLower.includes('30') || fallbackLower.includes('30')) {
+            addQuery('BRS 30');
+            if (preferLk) addQuery('[PRODUK LK] BRS 30');
+          } else if (targetLower.includes('6') || fallbackLower.includes('6')) {
+            addQuery('BRS 6');
+            if (preferLk) addQuery('[PRODUK LK] BRS 6');
+          }
+        }
 
-          // Poll up to 14 times (3.5s) per query
-          for (let attempt = 0; attempt < 14; attempt++) {
-            await sleep(250);
-            dismissDiscardModal();
+        if (fallbackLower.includes('rolade') || fallbackLower.includes('rollade') || targetLower.includes('rolade') || targetLower.includes('rollade')) {
+          const isAyam = targetLower.includes('ayam') || fallbackLower.includes('ayam');
+          const isSapi = targetLower.includes('sapi') || fallbackLower.includes('sapi');
+          const meat = isAyam ? 'Ayam' : (isSapi ? 'Sapi' : '');
+          const has250 = targetLower.includes('250') || fallbackLower.includes('250');
+          const has1000 = targetLower.includes('1000') || fallbackLower.includes('1000');
+          const weight = has250 ? '250' : (has1000 ? '1000' : '');
 
-            const dropdownOptions = Array.from(document.querySelectorAll('.ui-autocomplete .ui-menu-item:not(.o_m2o_dropdown_option), .o-autocomplete--dropdown-menu .dropdown-item, ul.ui-autocomplete li.ui-menu-item'))
-              .filter(opt => {
-                const rect = opt.getBoundingClientRect();
-                return rect.width > 0 && rect.height > 0 && opt.style.display !== 'none';
-              });
+          if (meat) {
+            if (weight) {
+              addQuery(`[PRODUK LK] Rolade ${meat} ${weight} g LK`);
+              addQuery(`[PRODUK LK] Rolade ${meat} ${weight}`);
+              addQuery(`Rolade ${meat} ${weight}`);
+            }
+            addQuery(`[PRODUK LK] Rolade ${meat}`);
+            addQuery(`Rolade ${meat}`);
+          }
+        }
 
-            if (dropdownOptions.length > 0) {
-              const scored = dropdownOptions.map(opt => ({
-                opt,
-                text: opt.innerText.trim(),
-                score: scoreCandidate(opt.innerText)
-              })).filter(x => x.score > 0);
+        const normalizedExact = exactCleanName.replace(/rollade/gi, 'Rolade').replace(/\(.*?\)/g, '').trim();
+        addQuery(normalizedExact);
+        const normalizedCore = coreQuery.replace(/rollade/gi, 'Rolade').replace(/\(.*?\)/g, '').trim();
+        if (normalizedCore) {
+          addQuery(normalizedCore);
+          if (preferLk) addQuery(`[PRODUK LK] ${normalizedCore}`);
+        }
 
-              scored.sort((a, b) => b.score - a.score);
-              if (scored.length > 0) {
-                // If input is still actively loading autocomplete from server, give it a brief moment
-                if (prodInput.classList.contains('ui-autocomplete-loading') && attempt < 3) {
-                  await sleep(250);
-                  continue;
+        let matchedItem = null;
+
+        if (prodInput && prodInput.tagName === 'INPUT') {
+          for (const query of searchQueries) {
+            if (matchedItem) break;
+            logMessage(`🔍 Mencari produk: "${query}"...`);
+
+            prodInput.focus();
+            prodInput.select();
+            document.execCommand('selectAll', false, null);
+            document.execCommand('delete', false, null);
+            document.execCommand('insertText', false, query);
+            prodInput.value = query;
+            prodInput.dispatchEvent(new Event('input', { bubbles: true }));
+            prodInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+            prodInput.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
+
+            try {
+              if (window.jQuery) {
+                window.jQuery(prodInput).autocomplete('search', query);
+              }
+            } catch (_) {}
+
+            for (let attempt = 0; attempt < 14; attempt++) {
+              await sleep(250);
+              dismissDiscardModal();
+
+              const dropdownOptions = Array.from(document.querySelectorAll('.ui-autocomplete .ui-menu-item:not(.o_m2o_dropdown_option), .o-autocomplete--dropdown-menu .dropdown-item, ul.ui-autocomplete li.ui-menu-item'))
+                .filter(opt => {
+                  const rect = opt.getBoundingClientRect();
+                  return rect.width > 0 && rect.height > 0 && opt.style.display !== 'none';
+                });
+
+              if (dropdownOptions.length > 0) {
+                const scored = dropdownOptions.map(opt => ({
+                  opt,
+                  text: opt.innerText.trim(),
+                  score: scoreCandidate(opt.innerText)
+                })).filter(x => x.score > 0);
+
+                scored.sort((a, b) => b.score - a.score);
+                if (scored.length > 0) {
+                  if (prodInput.classList.contains('ui-autocomplete-loading') && attempt < 3) {
+                    await sleep(250);
+                    continue;
+                  }
+                  matchedItem = scored[0].opt;
+                  logMessage(`🎯 Menemukan kecocokan: "${scored[0].text}" (Skor: ${scored[0].score})`);
+                  break;
                 }
-                matchedItem = scored[0].opt;
-                logMessage(`🎯 Menemukan kecocokan: "${scored[0].text}" (Skor: ${scored[0].score})`);
-                break;
               }
             }
           }
-        }
 
-        if (matchedItem) {
-          logMessage(`✓ Memilih: ${matchedItem.innerText.trim().substring(0, 35)}...`);
-          const link = matchedItem.querySelector('a') || matchedItem;
-          link.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true, view: window }));
-          link.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
-          link.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
-          link.click();
-          matchedItem.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
-          matchedItem.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
-          matchedItem.click();
+          if (matchedItem) {
+            logMessage(`✓ Memilih: ${matchedItem.innerText.trim().substring(0, 35)}...`);
+            const link = matchedItem.querySelector('a') || matchedItem;
+            link.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true, view: window }));
+            link.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+            link.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+            link.click();
+            matchedItem.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+            matchedItem.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+            matchedItem.click();
 
-          try {
-            if (window.jQuery && window.jQuery(matchedItem).data('ui-autocomplete-item')) {
-              const itemData = window.jQuery(matchedItem).data('ui-autocomplete-item');
-              window.jQuery(prodInput).trigger(window.jQuery.Event('autocompleteselect', { item: itemData }));
+            try {
+              if (window.jQuery && window.jQuery(matchedItem).data('ui-autocomplete-item')) {
+                const itemData = window.jQuery(matchedItem).data('ui-autocomplete-item');
+                window.jQuery(prodInput).trigger(window.jQuery.Event('autocompleteselect', { item: itemData }));
+              }
+            } catch (_) {}
+
+            logMessage(`⏳ Menunggu Odoo memuat data produk #${i + 1}...`);
+            await waitForProductOnchange(i, keyTokens, timing);
+            await waitForOdooRpcSettled(250);
+            dismissDiscardModal();
+          } else {
+            logMessage(`❌ Opsi [PRODUK LK] "${exactOdooName}" tidak muncul di dropdown. Proses berhenti di baris ${i + 1}.`, false, true);
+            const trashBtn = activeRow.querySelector('.o_list_record_delete, .fa-trash-o, .fa-trash, button[name="delete"]');
+            if (trashBtn) {
+              trashBtn.click();
+              await sleep(300);
+              await waitForOdooRpcSettled(300);
+            } else {
+              releaseRowFocus();
             }
-          } catch (_) {}
-          
-          // VERIFY Odoo onchange RPC finishes and updates description/price/uom
-          logMessage(`⏳ Menunggu Odoo memuat data produk #${i + 1}...`);
-          await waitForProductOnchange(i, keyTokens, timing);
-          dismissDiscardModal();
+            return successfulRows;
+          }
         } else {
-          logMessage(`⚠️ Opsi [PRODUK LK] "${exactOdooName}" tidak muncul di dropdown.`);
-          // CRITICAL: Clean up the empty invalid row so Odoo does NOT block subsequent rows!
-          const trashBtn = activeRow.querySelector('.o_list_record_delete, .fa-trash-o, .fa-trash, button[name="delete"]');
-          if (trashBtn) {
-            trashBtn.click();
-            await sleep(300);
+          logMessage(`⚠️ Input produk baris ke-${i + 1} tidak ditemukan. Proses berhenti.`, false, true);
+          return successfulRows;
+        }
+      }
+
+      // Helper to fill & verify Qty, Price, Disc, and passive Tax check for row i
+      async function fillAndVerifyColumnsForRow() {
+        releaseRowFocus();
+        // 3. SET QUANTITY & WAIT FOR ODOO PRICELIST RPC BEFORE TOUCHING PRICE!
+        logMessage(`✏️ Mengisi Qty: ${qty} Units...`);
+        const qtyOk = await setAndVerifyCell(
+          i,
+          'td[name="product_qty"], td[data-name="product_qty"], td[name="product_uom_qty"], td[data-name="product_uom_qty"]',
+          ['quantity', 'qty', 'kuantitas', 'jumlah'],
+          qty,
+          'Quantity',
+          timing
+        );
+        // Critical: wait for Odoo's product_uom_qty onchange RPC so pricelist default doesn't overwrite Unit Price right after!
+        await waitForOdooRpcSettled(Math.min(timing.delayCellInput || 500, 500));
+
+        // 4. SET UNIT PRICE & VERIFY
+        logMessage(`✏️ Mengisi Harga: Rp ${Math.round(price).toLocaleString('id-ID')}...`);
+        const priceOk = await setAndVerifyCell(
+          i,
+          'td[name="price_unit"], td[data-name="price_unit"]',
+          ['unit price', 'harga', 'price'],
+          Math.round(price),
+          'Unit Price',
+          timing
+        );
+
+        // 5. DISCOUNT (%): In PT SO, follow invoice discount; in PT PO & CV SO, no discount
+        let discOk = true;
+        if (mode === 'PT_SO') {
+          const discVal = Number(item.discountPercent !== undefined && item.discountPercent !== null ? item.discountPercent : (item.discount || 0));
+          if (discVal > 0) {
+            logMessage(`✏️ Mengisi Diskon: ${discVal}%...`);
+            discOk = await setAndVerifyCell(
+              i,
+              'td[name="discount"], td[data-name="discount"]',
+              ['disc', 'discount', 'diskon'],
+              discVal,
+              'Discount (%)',
+              timing
+            );
             await waitForOdooRpcSettled(300);
           } else {
-            prodInput.focus();
-            document.execCommand('selectAll', false, null);
-            document.execCommand('delete', false, null);
-            prodInput.value = '';
-            prodInput.dispatchEvent(new Event('input', { bubbles: true }));
+            logMessage(`✓ Diskon baris ${i + 1}: 0%`);
           }
+        }
+
+        // 6. TAXES: Otomatis dari Odoo Fiva (PT PO, PT SO, CV SO) -> HANYA cek, isi cadangan hanya bila benar-benar kosong setelah RPC selesai
+        await waitForOdooRpcSettled(350);
+        const rowsBeforeTax = getOrderLineRows();
+        const stTax = inspectRowState(rowsBeforeTax[i]);
+        if (!stTax.taxOk && (isPtPo || mode === 'PT_SO')) {
+          logMessage(`✏️ Taxes 11% belum muncul otomatis di baris ${i + 1}, mengisi cadangan...`);
+          await setTaxesField(i, timing, '11%');
+          await waitForOdooRpcSettled(350);
+        }
+
+        releaseRowFocus();
+        await waitForOdooRpcSettled(timing.delayAfterRowCommit);
+        dismissOdooModals();
+        return qtyOk && priceOk && discOk;
+      }
+
+      let colsOk = await fillAndVerifyColumnsForRow();
+      let postState = inspectRowState(getOrderLineRows()[i]);
+
+      // Instant micro-repair on same row if late Odoo RPC reverted Qty/Price/Disc!
+      if (!colsOk || !postState.allOk) {
+        logMessage(`🔄 Baris ${i + 1} belum terkunci penuh, memperbaiki ulang kolom yg meleset...`);
+        await fillAndVerifyColumnsForRow();
+        postState = inspectRowState(getOrderLineRows()[i]);
+      }
+
+      if (postState.allOk) {
+        successfulRows++;
+        logMessage(`✅ Baris ${i + 1}/${items.length} selesai & tervalidasi.`);
+      } else {
+        const failParts = [];
+        if (!postState.productOk) failParts.push('Produk');
+        if (!postState.qtyOk) failParts.push(`Qty (${postState.qtyNum} ≠ ${qty})`);
+        if (!postState.priceOk) failParts.push(`Harga (${postState.priceNum} ≠ ${Math.round(price)})`);
+        if (!postState.discOk) failParts.push('Diskon');
+        if (!postState.taxOk) failParts.push('Tax 11%');
+        if (postState.hasInvalid) failParts.push('Kotak Merah');
+        logMessage(`⚠️ Baris ${i + 1} masih bermasalah [${failParts.join(', ')}].`, false, true);
+      }
+    }
+    return successfulRows;
+  }
+
+  // Fast DOM Audit + Delta-Only Repair (checks header + every item qty/price/disc/tax vs "Siapkan ke Odoo" payload)
+  async function scanAndRepairOrder(mode, options = {}) {
+    const { maxRepairPasses = 2, checkOtherInfo = true } = options;
+    const p = currentPayload;
+    if (!p || !Array.isArray(p.items)) {
+      return { ok: false, issues: ['Payload tidak ditemukan'], verifiedCount: 0 };
+    }
+
+    const effectiveItems = p.items.filter(it => {
+      const isBonus = it.isBonus === true ||
+        (it.productName && it.productName.toUpperCase().includes('(BONUS)')) ||
+        (it.priceUnit === 0 && (it.pricePoSo === 0 || !it.pricePoSo) && it.subtotal === 0);
+      return !isBonus;
+    });
+
+    function checkVisibleOrderLines() {
+      const rows = getOrderLineRows();
+      const rowIssues = [];
+      let validCount = 0;
+
+      for (let i = 0; i < effectiveItems.length; i++) {
+        const item = effectiveItems[i];
+        const qty = (item.quantityPack !== undefined && item.quantityPack !== null)
+          ? item.quantityPack
+          : ((item.qty !== undefined && item.qty !== null) ? item.qty : item.quantityCarton);
+        let price = item.pricePoSo || item.priceUnit;
+        if (mode === 'PT_SO') {
+          price = item.priceSalePrePpn || (item.priceUnit / 1.11);
+        }
+        const targetRoundedPrice = Math.round(price);
+
+        const row = rows[i];
+        if (!row) {
+          rowIssues.push({ index: i, label: `Baris ${i + 1} kosong/belum dibuat`, type: 'missing_row' });
           continue;
         }
-      } else {
-        logMessage(`⚠️ Input produk baris ke-${i + 1} tidak ditemukan.`);
-        continue;
-      }
+        const prodCell = row.querySelector('td[name="product_id"], td[data-name="product_id"]') || findCellByColumnHeader(row, ['product', 'produk', 'barang']);
+        const qtyCell = row.querySelector('td[name="product_qty"], td[data-name="product_qty"], td[name="product_uom_qty"], td[data-name="product_uom_qty"]') || findCellByColumnHeader(row, ['quantity', 'qty', 'kuantitas', 'jumlah']);
+        const priceCell = row.querySelector('td[name="price_unit"], td[data-name="price_unit"]') || findCellByColumnHeader(row, ['unit price', 'harga', 'price']);
+        const discCell = row.querySelector('td[name="discount"], td[data-name="discount"]') || findCellByColumnHeader(row, ['disc', 'discount', 'diskon']);
+        const taxCell = row.querySelector('td[name="tax_id"], td[name="taxes_id"], td[data-name="tax_id"], td[data-name="taxes_id"]') || findCellByColumnHeader(row, ['taxes', 'pajak']);
 
-      // 3. SET QUANTITY & VERIFY
-      logMessage(`✏️ Mengisi Qty: ${qty} Units...`);
-      await setAndVerifyCell(
-        i,
-        'td[name="product_qty"], td[data-name="product_qty"], td[name="product_uom_qty"], td[data-name="product_uom_qty"]',
-        ['quantity', 'qty', 'kuantitas', 'jumlah'],
-        qty,
-        'Quantity',
-        timing
-      );
+        const prodText = (prodCell?.querySelector('input')?.value || prodCell?.innerText || '').trim();
+        const qtyNum = parseOdooNumber(qtyCell?.querySelector('input')?.value || qtyCell?.innerText || '');
+        const priceNum = parseOdooNumber(priceCell?.querySelector('input')?.value || priceCell?.innerText || '');
+        const targetDisc = mode === 'PT_SO' ? Number(item.discountPercent !== undefined && item.discountPercent !== null ? item.discountPercent : (item.discount || 0)) : 0;
+        const discNum = mode === 'PT_SO' ? parseOdooNumber(discCell?.querySelector('input')?.value || discCell?.innerText || '0') : 0;
+        const taxText = (taxCell?.innerText || '').trim();
+        const taxBadges = taxCell ? Array.from(taxCell.querySelectorAll('.badge, .o_tag, .badge-pill, .o_badge')) : [];
 
-      // 4. SET UNIT PRICE & VERIFY
-      logMessage(`✏️ Mengisi Harga: Rp ${Math.round(price).toLocaleString('id-ID')}...`);
-      await setAndVerifyCell(
-        i,
-        'td[name="price_unit"], td[data-name="price_unit"]',
-        ['unit price', 'harga', 'price'],
-        Math.round(price),
-        'Unit Price',
-        timing
-      );
+        const missingFields = [];
+        if (prodText.length <= 3 || prodText.toLowerCase().includes('add a product') || (prodText.toLowerCase().includes('[produk jadi]') && !(item.odooProductName || '').toLowerCase().includes('[produk jadi]'))) {
+          missingFields.push('product');
+        }
+        if (isNaN(qtyNum) || Math.abs(qtyNum - qty) > 0.05) {
+          missingFields.push(`qty(${qtyNum}≠${qty})`);
+        }
+        const priceTol = Math.max(2, Math.abs(targetRoundedPrice) * 0.0005);
+        if (isNaN(priceNum) || Math.abs(priceNum - targetRoundedPrice) > priceTol) {
+          missingFields.push(`harga(${priceNum}≠${targetRoundedPrice})`);
+        }
+        if (mode === 'PT_SO' && (isNaN(discNum) || Math.abs(discNum - targetDisc) > 0.1)) {
+          missingFields.push(`disc(${discNum}≠${targetDisc})`);
+        }
+        if (taxCell && !taxText.includes('11') && !taxBadges.some(b => b.innerText.includes('11'))) {
+          missingFields.push('tax11%');
+        }
+        if (row.querySelector('.o_field_invalid')) {
+          missingFields.push('invalid');
+        }
 
-      // 5. DISCOUNT (%): In PT SO, follow invoice discount; in PT PO & CV SO, no discount
-      if (mode === 'PT_SO') {
-        const discVal = Number(item.discountPercent !== undefined && item.discountPercent !== null ? item.discountPercent : (item.discount || 0));
-        if (discVal > 0) {
-          logMessage(`✏️ Mengisi Diskon: ${discVal}%...`);
-          await setAndVerifyCell(
-            i,
-            'td[name="discount"], td[data-name="discount"]',
-            ['disc', 'discount', 'diskon'],
-            discVal,
-            'Discount (%)',
-            timing
-          );
-          await waitForOdooRpcSettled(300);
+        if (missingFields.length > 0) {
+          rowIssues.push({ index: i, missingFields, label: `Baris ${i + 1}: ${missingFields.join(', ')}` });
         } else {
-          logMessage(`✓ Diskon baris ${i + 1}: 0%`);
+          validCount++;
         }
       }
 
-      // 6. TAXES: In PT PO & PT SO always 11%; in CV SO Taxes & Disc.(%) are skipped (keeps Odoo default 11%)
-      if (isPtPo || mode === 'PT_SO') {
-        logMessage(`✏️ Memastikan Taxes: 11%...`);
-        await setTaxesField(i, timing, '11%');
-        await waitForOdooRpcSettled(400);
-      } else {
-        // CV SO: Skip Taxes & Disc.(%) (membiarkan default bawaan Odoo 11% dan tanpa diskon)
-        logMessage(`✓ Baris ${i + 1}: Taxes & Disc.(%) dilewati (mengikuti default Odoo 11%)`);
-      }
+      return { rowIssues, validCount };
+    }
 
-      // 6. COMMIT & SETTLE ROW
+    let finalIssues = [];
+    let finalVerifiedCount = 0;
+
+    for (let pass = 0; pass <= maxRepairPasses; pass++) {
+      await waitForOdooRpcSettled(250);
+      finalIssues = [];
+
+      // Clear any lingering open inline input/dropdown focus
       if (document.activeElement && typeof document.activeElement.blur === 'function') {
         document.activeElement.blur();
       }
-      await waitForOdooRpcSettled(timing.delayAfterRowCommit);
       dismissOdooModals();
 
-      successfulRows++;
-      logMessage(`✅ Baris ${i + 1}/${items.length} selesai diverifikasi.`);
+      // 1. Check Header fields (always fast DOM check)
+      const headerMissing = [];
+      if (mode === 'PT_PO') {
+        if (!isMany2OneValid('partner_id', ['vendor', 'rekanan'], ['fivafood'])) headerMissing.push('Vendor');
+        const refInput = findFieldInput('partner_ref');
+        if (!refInput || !(refInput.value || '').trim()) headerMissing.push('Vendor Ref');
+        if (!isMany2OneValid('currency_id', ['currency', 'mata uang'], ['idp'])) headerMissing.push('Currency IDP');
+      } else if (mode === 'PT_SO') {
+        if (!isMany2OneValid('partner_id', ['customer', 'pelanggan'])) headerMissing.push('Customer');
+      } else if (mode === 'CV_SO') {
+        if (!isMany2OneValid('partner_id', ['customer', 'pelanggan'], ['putra', 'fiva'])) headerMissing.push('Customer PT PFS');
+        if (!isMany2OneValid('partner_shipping_id', ['delivery address', 'alamat pengiriman'])) headerMissing.push('Delivery Address');
+      }
+
+      // Check Other Info tab if requested (manual scan or after header issue)
+      if (checkOtherInfo || headerMissing.length > 0) {
+        if (mode === 'PT_PO') {
+          clickTab('Other Information');
+          await sleep(250);
+          if (!isMany2OneValid('picking_type_id', ['deliver to', 'kirim ke'], ['jawa', 'jateng'])) {
+            headerMissing.push('Deliver To (Jateng)');
+          }
+          clickTab('Products');
+          await sleep(250);
+        } else if (mode === 'PT_SO' || mode === 'CV_SO') {
+          clickTab('Other Info');
+          await sleep(250);
+          const tagContainer = document.querySelector('div[name="tag_ids"], .o_field_many2manytags[name="tag_ids"], .o_field_many2manytags');
+          const tagBadges = tagContainer ? Array.from(tagContainer.querySelectorAll('.badge, .o_tag, .badge-pill, .o_badge')) : [];
+          const jokoTags = tagBadges.filter(b => b.innerText.toLowerCase().includes('joko'));
+          if (jokoTags.length !== 1 || tagBadges.length !== 1) {
+            headerMissing.push(jokoTags.length > 1 ? 'Tag Joko ganda' : 'Tag Joko Setiawan');
+          }
+          const expectedAna = mode === 'PT_SO' ? ['pfs', 'jateng'] : ['jateng'];
+          if (!isMany2OneValid('analytic_account_id', ['analytic account', 'akun analitis'], expectedAna)) {
+            headerMissing.push('Analytic Account');
+          }
+          clickTab('Order Lines');
+          await sleep(250);
+        }
+      }
+
+      if (headerMissing.length > 0) {
+        headerMissing.forEach(h => finalIssues.push(`Header: ${h}`));
+      }
+
+      // 2. Check Order Lines (Delta-Only!)
+      const { rowIssues, validCount } = checkVisibleOrderLines();
+      finalVerifiedCount = validCount;
+      rowIssues.forEach(ri => finalIssues.push(ri.label));
+
+      // All clean -> return immediately (zero extra delay!)
+      if (finalIssues.length === 0) {
+        return { ok: true, issues: [], verifiedCount: finalVerifiedCount };
+      }
+
+      if (pass === maxRepairPasses) {
+        return { ok: false, issues: finalIssues, verifiedCount: finalVerifiedCount };
+      }
+
+      // 3. Delta-Only Repair: touch ONLY missing header or mismatched rows!
+      logMessage(`🛠️ Auto-Perbaiki (${pass + 1}/${maxRepairPasses}): ${finalIssues.slice(0, 3).join(', ')}...`);
+      if (headerMissing.length > 0) {
+        await ensureHeaderFields(mode, p, 1);
+        if (mode === 'PT_PO') {
+          clickTab('Products');
+          await sleep(250);
+        }
+      }
+      if (rowIssues.length > 0) {
+        // fillOrderLines skips every row whose Product+Qty+Price+Disc+Tax already passes!
+        await fillOrderLines(effectiveItems, mode);
+      }
     }
-    return successfulRows;
+
+    return { ok: finalIssues.length === 0, issues: finalIssues, verifiedCount: finalVerifiedCount };
   }
 
   // Initialize
