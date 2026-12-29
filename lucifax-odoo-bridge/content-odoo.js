@@ -42,7 +42,7 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
           <span style="font-size: 18px; line-height: 1;">⚡</span>
           <div style="display: flex; flex-direction: column; line-height: 1.2;">
             <strong style="color: #38BDF8; font-size: 13.5px; font-weight: 800; letter-spacing: 0.5px;">L.O.R.A</strong>
-            <span style="color: #94A3B8; font-size: 9.5px; font-weight: normal; margin-top: 1px;">(Lucifax Odoo Robotic Assistant) v.1.2.13</span>
+            <span style="color: #94A3B8; font-size: 9.5px; font-weight: normal; margin-top: 1px;">(Lucifax Odoo Robotic Assistant) v.1.2.14</span>
           </div>
         </div>
         <div style="display: flex; gap: 6px;">
@@ -168,32 +168,19 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
           </select>
         </div>
 
-        <div style="margin-top: 10px; display: flex; justify-content: space-between; align-items: center; gap: 6px;">
+        <div style="margin-top: 10px; display: flex; justify-content: space-between; align-items: center;">
           <button id="btn-paste-clipboard" style="
             background: #1E293B;
             border: 1px solid #38BDF8;
             color: #38BDF8;
             border-radius: 4px;
-            padding: 5px 8px;
-            font-size: 10.5px;
+            padding: 5px 9px;
+            font-size: 11px;
             font-weight: bold;
             cursor: pointer;
-            flex: 1;
-          ">📋 Tempel</button>
-
-          <button id="btn-scan-verify" style="
-            background: #1E293B;
-            border: 1px solid #F59E0B;
-            color: #FBBF24;
-            border-radius: 4px;
-            padding: 5px 8px;
-            font-size: 10.5px;
-            font-weight: bold;
-            cursor: pointer;
-            flex: 1.3;
-          " title="Scan ulang isi form Odoo vs data Siapkan ke Odoo dan perbaiki hanya bagian yang kosong/salah">🔍 Scan &amp; Perbaiki</button>
+          ">📋 Ambil / Tempel (Ctrl+V)</button>
           
-          <span style="font-size: 9.5px; color: #64748B; white-space: nowrap;">Draft Only</span>
+          <span style="font-size: 10px; color: #64748B;">Mode: Draft Only</span>
         </div>
 
         <div id="lucifax-log" style="
@@ -253,7 +240,6 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
     document.getElementById('btn-fill-pt-so').addEventListener('click', () => runAutoFill('PT_SO'));
     document.getElementById('btn-fill-cv-so').addEventListener('click', () => runAutoFill('CV_SO'));
     document.getElementById('btn-paste-clipboard').addEventListener('click', () => pasteFromClipboard(true));
-    document.getElementById('btn-scan-verify').addEventListener('click', () => runManualScanAndRepair());
 
     const pasteInput = document.getElementById('lucifax-paste-input');
     if (pasteInput) {
@@ -296,14 +282,12 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
   }
 
   let isAutoFillRunning = false;
-  let lastUsedMode = null;
   function setButtonsRunningState(running, activeMode = null) {
     isAutoFillRunning = running;
     const poBtn = document.getElementById('btn-fill-pt-po');
     const soBtn = document.getElementById('btn-fill-pt-so');
     const cvBtn = document.getElementById('btn-fill-cv-so');
     const pasteBtn = document.getElementById('btn-paste-clipboard');
-    const scanBtn = document.getElementById('btn-scan-verify');
 
     if (poBtn) {
       poBtn.disabled = running;
@@ -327,12 +311,6 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
       pasteBtn.disabled = running;
       pasteBtn.style.opacity = running ? '0.5' : '1';
       pasteBtn.style.cursor = running ? 'not-allowed' : 'pointer';
-    }
-    if (scanBtn) {
-      scanBtn.disabled = running;
-      scanBtn.style.opacity = running ? '0.5' : '1';
-      scanBtn.style.cursor = running ? 'not-allowed' : 'pointer';
-      scanBtn.innerHTML = running && activeMode === 'SCAN' ? '⏳ Scanning...' : '🔍 Scan &amp; Perbaiki';
     }
   }
 
@@ -807,32 +785,48 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
     return false;
   }
 
+  // Helper: Find strict Many2Many Tags container (never accidentally match tax_id in Order Lines!)
+  function getTagFieldContainer(fieldName = 'tag_ids') {
+    return document.querySelector(`div[name="${fieldName}"]`)
+      || document.querySelector(`[data-name="${fieldName}"]`)
+      || document.querySelector(`.o_field_many2manytags[name="${fieldName}"]`)
+      || document.querySelector(`.o_field_widget[name="${fieldName}"]`);
+  }
+
+  // Helper: Deduplicate nested badge spans so each Odoo pill counts strictly once
+  function getDistinctTagBadges(container) {
+    if (!container) return [];
+    const raw = Array.from(container.querySelectorAll('.badge, .o_tag, .badge-pill, .o_badge'));
+    return raw.filter(el => !raw.some(other => other !== el && other.contains(el)));
+  }
+
+  // Helper: Tag matches strictly when ALL expected words exist (so "JOKO" does NOT match "Joko Setiawan"!)
+  function isExactTargetTagText(badgeText, targetTagText = 'Joko Setiawan') {
+    const clean = (badgeText || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    const tokens = targetTagText.toLowerCase().split(/\s+/).filter(t => t.length > 1);
+    return tokens.length > 0 && tokens.every(tok => clean.includes(tok));
+  }
+
   // Dedicated Helper to set Odoo Many2Many Tags (tag_ids: "Joko Setiawan")
   async function setTagsField(fieldName, tagText, labelKeywords = ['tags', 'tag']) {
     if (!tagText) return false;
     dismissOdooModals();
 
-    function getTagContainer() {
-      return document.querySelector(
-        `div[name="${fieldName}"], [data-name="${fieldName}"], .o_field_many2manytags[name="${fieldName}"], .o_field_widget[name="${fieldName}"]`
-      ) || document.querySelector('.o_field_many2manytags');
-    }
+    const getTagContainer = () => getTagFieldContainer(fieldName);
 
     let container = getTagContainer();
     const targetNorm = tagText.toLowerCase().replace(/\s+/g, ' ').trim();
-    const targetTokens = targetNorm.split(' ').filter(t => t.length > 1);
 
-    // Helper: Purge unwanted tags (e.g. "Follow Up", "Selesai", or anything not matching target, or duplicates)
+    // Helper: Purge unwanted tags (e.g. "Follow Up", "JOKO" incomplete tag, or duplicates)
     async function purgeUnwantedTags() {
       for (let pass = 0; pass < 5; pass++) {
         const c = getTagContainer();
         if (!c) return;
-        const badges = Array.from(c.querySelectorAll('.badge, .o_tag, .badge-pill, .o_badge'));
+        const badges = getDistinctTagBadges(c);
         let removedAny = false;
         let targetCount = 0;
         for (const b of badges) {
-          const text = b.innerText.toLowerCase().trim();
-          const isTarget = targetTokens.length > 0 && targetTokens.some(tok => text.includes(tok));
+          const isTarget = isExactTargetTagText(b.innerText, tagText);
           if (!isTarget) {
             removedAny = true;
             logMessage(`🧹 Menghapus tag tidak sesuai: "${b.innerText.trim()}"...`);
@@ -875,22 +869,22 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
       }
     }
 
-    // Pre-clean: Remove any unwanted tag (e.g. Follow Up) or duplicate before starting
+    // Pre-clean: Remove any unwanted tag (e.g. Follow Up, JOKO) or duplicate before starting
     await purgeUnwantedTags();
 
     // Check if target tag is ALREADY attached and no unwanted or duplicate tag exists
     container = getTagContainer();
     if (container) {
-      const badges = Array.from(container.querySelectorAll('.badge, .o_tag, .badge-pill, .o_badge'));
-      const targetMatches = badges.filter(b => targetTokens.some(tok => b.innerText.toLowerCase().includes(tok)));
+      const badges = getDistinctTagBadges(container);
+      const targetMatches = badges.filter(b => isExactTargetTagText(b.innerText, tagText));
       if (targetMatches.length === 1 && badges.length === 1) {
         logMessage(`✓ Tag [${tagText}] sudah sesuai (1 tag).`);
         return true;
       }
       if (targetMatches.length > 0) {
         await purgeUnwantedTags();
-        const freshBadges = Array.from(getTagContainer()?.querySelectorAll('.badge, .o_tag, .badge-pill, .o_badge') || []);
-        const freshMatches = freshBadges.filter(b => targetTokens.some(tok => b.innerText.toLowerCase().includes(tok)));
+        const freshBadges = getDistinctTagBadges(getTagContainer());
+        const freshMatches = freshBadges.filter(b => isExactTargetTagText(b.innerText, tagText));
         if (freshMatches.length === 1 && freshBadges.length === 1) {
           logMessage(`✓ Tag [${tagText}] sudah sesuai (1 tag).`);
           return true;
@@ -898,8 +892,8 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
       }
     }
 
-    // 2. Search strategies: try short keyword "Joko" first (most reliable in Odoo M2M), fallback to full name
-    const searchKeywords = ['Joko', tagText];
+    // 2. Search full tagText FIRST ("Joko Setiawan"), fallback to short keyword only if needed
+    const searchKeywords = [tagText, 'Joko'];
     let matchedOption = null;
 
     for (const kw of searchKeywords) {
@@ -1001,8 +995,8 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
       // Wait for DOM & Odoo RPC to render the newly clicked tag BEFORE deciding whether fallback is needed (prevents duplicate tags!)
       await waitForOdooRpcSettled(450);
       const postClickContainer = getTagContainer();
-      const tagAlreadySelected = postClickContainer && Array.from(postClickContainer.querySelectorAll('.badge, .o_tag, .badge-pill, .o_badge'))
-        .some(b => b.innerText.toLowerCase().includes('joko'));
+      const tagAlreadySelected = postClickContainer && getDistinctTagBadges(postClickContainer)
+        .some(b => isExactTargetTagText(b.innerText, tagText));
 
       // If click truly didn't trigger selection after RPC settled, fallback to jQuery UI autocompleteselect
       if (!tagAlreadySelected) {
@@ -1030,8 +1024,8 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
       // Final check
       const postContainer = getTagContainer();
       if (postContainer) {
-        const badges = Array.from(postContainer.querySelectorAll('.badge, .o_tag, .badge-pill, .o_badge'));
-        if (badges.some(b => b.innerText.toLowerCase().includes('joko'))) {
+        const badges = getDistinctTagBadges(postContainer);
+        if (badges.some(b => isExactTargetTagText(b.innerText, tagText))) {
           logMessage(`✓ Berhasil memasang Tag "${tagText}"!`, true);
           return true;
         }
@@ -1427,7 +1421,6 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
       }
     }
 
-    lastUsedMode = mode;
     setButtonsRunningState(true, mode);
     const p = currentPayload;
     logMessage(`Memulai Auto-Fill ${mode} untuk Invoice #${p.invoiceNo}...`);
@@ -1462,69 +1455,18 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
       // Fill Order Lines (with per-column RPC verification)
       await fillOrderLines(effectiveItems, mode);
 
-      // Delta-Only Auto-Scan & Repair at end (fast: reads DOM <50ms, repairs ONLY mismatches/empty cells up to 2 passes)
-      logMessage('🔍 Menjalankan Audit & Auto-Perbaiki akhir...');
+      // Full Otomatis Delta-Only Auto-Scan & Repair at end (fast: reads DOM <50ms, repairs ONLY mismatches/empty cells up to 2 passes)
+      logMessage('🔍 Menjalankan Audit & Auto-Perbaiki otomatis...');
       const auditResult = await scanAndRepairOrder(mode, { maxRepairPasses: 2, checkOtherInfo: false });
       if (auditResult.ok) {
         logMessage(`✅ AUDIT 100% COCOK (${auditResult.verifiedCount}/${effectiveItems.length} Baris: Produk, Qty, Harga${mode === 'PT_SO' ? ', Diskon' : ''}, Tax Valid) — Aman Klik SAVE!`, true);
       } else {
         const preview = auditResult.issues.slice(0, 3).join(' | ');
-        logMessage(`⚠️ AUDIT DITEMUKAN MASALAH: ${preview}. Cek form atau klik [Scan & Perbaiki].`, false, true);
+        logMessage(`⚠️ AUDIT DITEMUKAN MASALAH: ${preview}. Klik ulang tombol Auto-Fill untuk memperbaiki sisa yg belum cocok.`, false, true);
       }
     } catch (err) {
       console.error('[Lucifax-Odoo] Error during auto-fill:', err);
       logMessage(`Error: ${err.message}`, false, true);
-    } finally {
-      setButtonsRunningState(false);
-    }
-  }
-
-  // Detect active Odoo mode from URL & Company switcher when user clicks manual "Scan & Perbaiki"
-  function detectCurrentOdooMode() {
-    const href = (window.location.href || '').toLowerCase();
-    const headerTitle = (document.querySelector('.o_menu_brand, .breadcrumb, .o_control_panel')?.innerText || '').toLowerCase();
-    const companyText = (document.querySelector('.o_switch_company_menu, .oe_topbar_name, header')?.innerText || '').toLowerCase();
-
-    if (href.includes('purchase') || headerTitle.includes('requests for quotation') || headerTitle.includes('purchase order')) {
-      return 'PT_PO';
-    }
-    if (href.includes('sale') || headerTitle.includes('quotations') || headerTitle.includes('sales order')) {
-      if (companyText.includes('cv fiva') || companyText.includes('fivafood and meat')) return 'CV_SO';
-      if (companyText.includes('putra fiva')) return 'PT_SO';
-      if (lastUsedMode === 'PT_SO' || lastUsedMode === 'CV_SO') return lastUsedMode;
-      return 'PT_SO';
-    }
-    return lastUsedMode || null;
-  }
-
-  async function runManualScanAndRepair() {
-    if (isAutoFillRunning) {
-      logMessage('⚠️ Proses lain masih berjalan, tunggu sebentar...', false, true);
-      return;
-    }
-    await pasteFromClipboard(false);
-    if (!currentPayload || !currentPayload.items || currentPayload.items.length === 0) {
-      logMessage('⚠️ Belum ada data Invoice "Siapkan ke Odoo". Tempel payload dulu!', false, true);
-      return;
-    }
-    const mode = detectCurrentOdooMode();
-    if (!mode) {
-      logMessage('⚠️ Halaman Odoo belum terdeteksi sebagai Purchase / Sales. Klik tombol Auto-Fill sesuai form dulu.', false, true);
-      return;
-    }
-    setButtonsRunningState(true, 'SCAN');
-    try {
-      logMessage(`🔍 Scan Ulang penuh (${mode}) vs Invoice #${currentPayload.invoiceNo}...`);
-      const res = await scanAndRepairOrder(mode, { maxRepairPasses: 2, checkOtherInfo: true });
-      const billableCount = (currentPayload.items || []).filter(it => !(it.isBonus === true || (it.productName && it.productName.toUpperCase().includes('(BONUS)')) || (it.priceUnit === 0 && (it.pricePoSo === 0 || !it.pricePoSo) && it.subtotal === 0))).length;
-      if (res.ok) {
-        logMessage(`✅ SCAN COCOK! Header & ${res.verifiedCount}/${billableCount} baris (Produk, Qty, Harga, Diskon, Tax) tervalidasi. Aman SAVE!`, true);
-      } else {
-        const preview = res.issues.slice(0, 3).join(' | ');
-        logMessage(`⚠️ Masih ada ketidaksesuaian setelah scan: ${preview}`, false, true);
-      }
-    } catch (err) {
-      logMessage(`Error saat scan: ${err.message}`, false, true);
     } finally {
       setButtonsRunningState(false);
     }
@@ -2711,11 +2653,11 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
         } else if (mode === 'PT_SO' || mode === 'CV_SO') {
           clickTab('Other Info');
           await sleep(250);
-          const tagContainer = document.querySelector('div[name="tag_ids"], .o_field_many2manytags[name="tag_ids"], .o_field_many2manytags');
-          const tagBadges = tagContainer ? Array.from(tagContainer.querySelectorAll('.badge, .o_tag, .badge-pill, .o_badge')) : [];
-          const jokoTags = tagBadges.filter(b => b.innerText.toLowerCase().includes('joko'));
+          const tagContainer = getTagFieldContainer('tag_ids');
+          const tagBadges = getDistinctTagBadges(tagContainer);
+          const jokoTags = tagBadges.filter(b => isExactTargetTagText(b.innerText, 'Joko Setiawan'));
           if (jokoTags.length !== 1 || tagBadges.length !== 1) {
-            headerMissing.push(jokoTags.length > 1 ? 'Tag Joko ganda' : 'Tag Joko Setiawan');
+            headerMissing.push(jokoTags.length > 1 ? 'Tag Joko Setiawan ganda' : 'Tag Joko Setiawan');
           }
           const expectedAna = mode === 'PT_SO' ? ['pfs', 'jateng'] : ['jateng'];
           if (!isMany2OneValid('analytic_account_id', ['analytic account', 'akun analitis'], expectedAna)) {
