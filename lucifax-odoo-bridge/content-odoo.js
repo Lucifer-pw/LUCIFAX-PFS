@@ -42,7 +42,7 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
           <span style="font-size: 18px; line-height: 1;">⚡</span>
           <div style="display: flex; flex-direction: column; line-height: 1.2;">
             <strong style="color: #38BDF8; font-size: 13.5px; font-weight: 800; letter-spacing: 0.5px;">L.O.R.A</strong>
-            <span style="color: #94A3B8; font-size: 9.5px; font-weight: normal; margin-top: 1px;">(Lucifax Odoo Robotic Assistant) v.1.2.14</span>
+            <span style="color: #94A3B8; font-size: 9.5px; font-weight: normal; margin-top: 1px;">(Lucifax Odoo Robotic Assistant) v.1.2.15</span>
           </div>
         </div>
         <div style="display: flex; gap: 6px;">
@@ -168,7 +168,7 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
           </select>
         </div>
 
-        <div style="margin-top: 10px; display: flex; justify-content: space-between; align-items: center;">
+        <div style="margin-top: 10px; display: flex; justify-content: space-between; align-items: center; gap: 6px;">
           <button id="btn-paste-clipboard" style="
             background: #1E293B;
             border: 1px solid #38BDF8;
@@ -179,6 +179,18 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
             font-weight: bold;
             cursor: pointer;
           ">📋 Ambil / Tempel (Ctrl+V)</button>
+
+          <button id="btn-cancel-autofill" style="
+            display: none;
+            background: #7F1D1D;
+            border: 1px solid #F87171;
+            color: #FECACA;
+            border-radius: 4px;
+            padding: 5px 9px;
+            font-size: 11px;
+            font-weight: bold;
+            cursor: pointer;
+          ">⏹ Batalkan</button>
           
           <span style="font-size: 10px; color: #64748B;">Mode: Draft Only</span>
         </div>
@@ -240,6 +252,10 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
     document.getElementById('btn-fill-pt-so').addEventListener('click', () => runAutoFill('PT_SO'));
     document.getElementById('btn-fill-cv-so').addEventListener('click', () => runAutoFill('CV_SO'));
     document.getElementById('btn-paste-clipboard').addEventListener('click', () => pasteFromClipboard(true));
+    document.getElementById('btn-cancel-autofill').addEventListener('click', () => {
+      cancelRequested = true;
+      logMessage('⏹ Membatalkan proses pengisian sesuai permintaan...', false, true);
+    });
 
     const pasteInput = document.getElementById('lucifax-paste-input');
     if (pasteInput) {
@@ -282,12 +298,16 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
   }
 
   let isAutoFillRunning = false;
+  let cancelRequested = false;
+  let activeFormUrlSnapshot = '';
   function setButtonsRunningState(running, activeMode = null) {
     isAutoFillRunning = running;
+    if (!running) cancelRequested = false;
     const poBtn = document.getElementById('btn-fill-pt-po');
     const soBtn = document.getElementById('btn-fill-pt-so');
     const cvBtn = document.getElementById('btn-fill-cv-so');
     const pasteBtn = document.getElementById('btn-paste-clipboard');
+    const cancelBtn = document.getElementById('btn-cancel-autofill');
 
     if (poBtn) {
       poBtn.disabled = running;
@@ -308,9 +328,96 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
       cvBtn.innerHTML = running && activeMode === 'CV_SO' ? '<span>⏳</span> Mengisi CV SO...' : '<span>⚡</span> Auto-Fill CV SO (Sales CV)';
     }
     if (pasteBtn) {
+      pasteBtn.style.display = running ? 'none' : 'inline-block';
       pasteBtn.disabled = running;
-      pasteBtn.style.opacity = running ? '0.5' : '1';
-      pasteBtn.style.cursor = running ? 'not-allowed' : 'pointer';
+    }
+    if (cancelBtn) {
+      cancelBtn.style.display = running ? 'inline-block' : 'none';
+    }
+  }
+
+  function getOdooFormSignature() {
+    const h = (window.location.hash || '').split('&').filter(p => p.startsWith('model=') || p.startsWith('view_type=') || p.startsWith('id=')).join('&');
+    return `${window.location.pathname}#${h}`;
+  }
+
+  function hasFatalOdooErrorDialog() {
+    const dialogs = Array.from(document.querySelectorAll('.modal, .modal-dialog, .o_error_dialog, [role="dialog"]'));
+    for (const d of dialogs) {
+      const rect = d.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0 || d.style.display === 'none') continue;
+      const txt = (d.innerText || '').toLowerCase();
+      if (txt.includes('session expired') || txt.includes('sesi telah berakhir') ||
+          txt.includes('odoo server error') || txt.includes('xmlhttprequesterror') ||
+          txt.includes('traceback') || txt.includes('internal server error')) {
+        return txt.includes('session') || txt.includes('sesi')
+          ? 'Sesi login Odoo habis (Session Expired). Silakan refresh halaman lalu login ulang.'
+          : 'Terjadi Odoo Server Error. Tutup dialog error / refresh halaman lalu coba lagi.';
+      }
+    }
+    return null;
+  }
+
+  function throwIfAbortedOrNavigated() {
+    if (cancelRequested) {
+      throw new Error('Proses dibatalkan oleh pengguna.');
+    }
+    if (activeFormUrlSnapshot && getOdooFormSignature() !== activeFormUrlSnapshot) {
+      throw new Error('Halaman Odoo berpindah menu / form berubah. Proses dihentikan aman.');
+    }
+    const fatalErr = hasFatalOdooErrorDialog();
+    if (fatalErr) {
+      throw new Error(fatalErr);
+    }
+  }
+
+  function isConnectionLostState() {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+    const notices = Array.from(document.querySelectorAll('.o_notification, .o_notification_manager .toast, .alert, .o_connection_lost'));
+    for (const n of notices) {
+      const rect = n.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) continue;
+      const t = (n.innerText || '').toLowerCase();
+      if (t.includes('connection lost') || t.includes('trying to reconnect') || t.includes('koneksi terputus') || t.includes('menghubungkan kembali')) {
+        return true;
+      }
+    }
+    return isOdooLoading();
+  }
+
+  // Safely set input value across Odoo widgets without failing when OS focus moves
+  function setInputValueSafely(input, text, triggerAutocomplete = true) {
+    if (!input) return;
+    if (document.hasFocus()) {
+      try {
+        input.focus();
+        input.select();
+        document.execCommand('selectAll', false, null);
+        document.execCommand('delete', false, null);
+        document.execCommand('insertText', false, text);
+      } catch (_) {}
+    }
+    try {
+      const proto = input.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+      if (setter) setter.call(input, text);
+      else input.value = text;
+    } catch (_) {
+      input.value = text;
+    }
+    try {
+      input.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType: 'insertText' }));
+    } catch (_) {
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keyup', { key: 'h', bubbles: true }));
+    if (triggerAutocomplete) {
+      try {
+        if (window.jQuery && typeof window.jQuery(input).autocomplete === 'function') {
+          window.jQuery(input).autocomplete('search', text);
+        }
+      } catch (_) {}
     }
   }
 
@@ -599,24 +706,28 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
     return false;
   }
 
-  // Helper: Wait until Odoo's network RPCs, loading overlays, and "Still loading..." are completely settled
-  async function waitForOdooRpcSettled(extraDelay = 400, maxWaitMs = 12000) {
+  // Helper: Wait until Odoo's network RPCs, loading overlays, and temporary disconnects are settled (with Cancel & Fatal Error guards)
+  async function waitForOdooRpcSettled(extraDelay = 400, maxWaitMs = 35000) {
     const startTime = Date.now();
     let lastLogTime = 0;
 
     while (Date.now() - startTime < maxWaitMs) {
+      throwIfAbortedOrNavigated();
       dismissOdooModals();
-      const loading = isOdooLoading();
-      if (!loading) {
-        break; // Langsung lanjut begitu loading screen hilang!
+      if (!isConnectionLostState()) {
+        break;
       }
       if (Date.now() - lastLogTime > 2000) {
-        logMessage('⏳ Odoo sedang proses server (Still loading...), menunggu jaringan selesai...');
+        const offlineNote = (typeof navigator !== 'undefined' && navigator.onLine === false)
+          ? '⏳ Internet terputus! Menunggu koneksi kembali (Auto-Reconnect)...'
+          : '⏳ Menunggu server Odoo merespons / koneksi pulih...';
+        logMessage(offlineNote);
         lastLogTime = Date.now();
       }
-      await sleep(150);
+      await sleep(200);
     }
-    await sleep(extraDelay); // Jeda aman singkat 0.4s agar rendering DOM Odoo tuntas
+    throwIfAbortedOrNavigated();
+    await sleep(extraDelay);
     dismissOdooModals();
   }
 
@@ -661,26 +772,15 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
       dismissOdooModals();
       await waitForOdooRpcSettled(200);
 
-      input.focus();
       input.click();
       await sleep(100);
-      input.select();
-      document.execCommand('selectAll', false, null);
-      document.execCommand('delete', false, null);
-      document.execCommand('insertText', false, searchText);
-      input.value = searchText;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      input.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
+      setInputValueSafely(input, searchText, true);
 
-      try {
-        if (window.jQuery) {
-          window.jQuery(input).autocomplete('search', searchText);
-        }
-      } catch (_) {}
-
-      // Poll up to 20 times (5 seconds) for autocomplete dropdown menu to appear
+      // Poll up to 20 times (5s normal; auto-extends up to 35s if server still loading/reconnecting, but stops promptly if server already answered empty)
       let matchedItem = null;
-      for (let attempt = 0; attempt < 20; attempt++) {
+      const pollStart = Date.now();
+      for (let attempt = 0; attempt < 20 || (isConnectionLostState() && Date.now() - pollStart < 35000); attempt++) {
+        throwIfAbortedOrNavigated();
         await sleep(250);
         dismissOdooModals();
 
@@ -699,6 +799,15 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
               const rect = el.getBoundingClientRect();
               return rect.width > 0 && rect.height > 0;
             });
+        }
+
+        // Fast-exit if Odoo ALREADY finished RPC and showed only "Create..." / no matches (don't fake-wait 35s for nonexistent record!)
+        if (attempt >= 8 && !isConnectionLostState() && visibleMenus.length > 0 && options.length > 0) {
+          const onlyCreateOrSearch = options.every(opt => {
+            const t = opt.innerText.toLowerCase().trim();
+            return t.startsWith('create ') || t.startsWith('buat ') || t.includes('search more') || t.includes('cari lebih banyak') || t.includes('no results');
+          });
+          if (onlyCreateOrSearch) break;
         }
 
         const cleanOptions = options.filter(opt => {
@@ -907,27 +1016,9 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
         return false;
       }
 
-      liveInput.focus();
       liveInput.click();
       await sleep(100);
-
-      // Type keyword with select & insertText
-      try {
-        liveInput.select();
-        document.execCommand('selectAll', false, null);
-        document.execCommand('delete', false, null);
-        document.execCommand('insertText', false, kw);
-      } catch (_) {}
-      liveInput.value = kw;
-      liveInput.dispatchEvent(new Event('input', { bubbles: true }));
-      liveInput.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
-
-      // Explicitly trigger jQuery UI autocomplete search
-      try {
-        if (window.jQuery && typeof window.jQuery(liveInput).autocomplete === 'function') {
-          window.jQuery(liveInput).autocomplete('search', kw);
-        }
-      } catch (_) {}
+      setInputValueSafely(liveInput, kw, true);
 
       // Poll for autocomplete dropdown
       for (let attempt = 0; attempt < 18; attempt++) {
@@ -1167,46 +1258,42 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
              isMany2OneValid('picking_type_id', ['deliver to', 'kirim ke'], ['jawa', 'jateng']);
     }
 
-    // 2. Strategy A: Clear existing default ("Surabaya: Receipts") and search "Jawa Tengah" directly
+    // 2. Strategy A: Clear existing default ("Surabaya: Receipts") and search "Jawa Tengah" directly (2 passes + patient reconnect wait)
     const searchKeywords = ['Jawa Tengah', 'Jawa Tengah: Receipts'];
-    for (const kw of searchKeywords) {
-      input = findDeliverInput();
-      if (!input) break;
-      dismissOdooModals();
+    for (let outerAttempt = 1; outerAttempt <= 2; outerAttempt++) {
+      for (const kw of searchKeywords) {
+        await waitForOdooRpcSettled(200);
+        input = findDeliverInput();
+        if (!input) break;
+        dismissOdooModals();
 
-      input.focus();
-      input.click();
-      await sleep(100);
-      input.select();
-      document.execCommand('selectAll', false, null);
-      document.execCommand('delete', false, null);
-      document.execCommand('insertText', false, kw);
-      input.value = kw;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      input.dispatchEvent(new KeyboardEvent('keyup', { key: 'h', bubbles: true }));
+        input.click();
+        await sleep(100);
+        setInputValueSafely(input, kw, true);
 
-      try {
-        if (window.jQuery) {
-          window.jQuery(input).autocomplete('search', kw);
+        let matched = null;
+        const pollStart = Date.now();
+        for (let wait = 0; wait < 22 || (isConnectionLostState() && Date.now() - pollStart < 35000); wait++) {
+          throwIfAbortedOrNavigated();
+          await sleep(250);
+          const opts = getCleanDropdownOptions();
+          matched = findJatengOption(opts);
+          if (matched) break;
         }
-      } catch (_) {}
 
-      let matched = null;
-      for (let wait = 0; wait < 14; wait++) {
-        await sleep(200);
-        const opts = getCleanDropdownOptions();
-        matched = findJatengOption(opts);
-        if (matched) break;
+        if (matched) {
+          const ok = await selectDropdownOption(matched, input);
+          if (ok) {
+            clickTab('Products');
+            await sleep(350);
+            await waitForOdooRpcSettled(300);
+            return true;
+          }
+        }
       }
-
-      if (matched) {
-        const ok = await selectDropdownOption(matched, input);
-        if (ok) {
-          clickTab('Products');
-          await sleep(350);
-          await waitForOdooRpcSettled(300);
-          return true;
-        }
+      if (outerAttempt < 2) {
+        logMessage('⏳ Deliver To belum terkunci, mencoba ulang...');
+        await waitForOdooRpcSettled(400);
       }
     }
 
@@ -1303,41 +1390,42 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
     return parseFloat(numPart);
   }
 
-  // Helper: Ensure header + Other Info fields match expected values for a given mode
+  // Helper: Ensure header + Other Info fields match expected values.
+  // Separates CRITICAL fields (Vendor / Customer / CV Delivery Address) from SECONDARY fields (Deliver To / Currency / Tags / Analytic)
+  // so temporary lag on Other Info doesn't block filling Products (secondary fields get auto-repaired during end-of-fill Scan!).
   async function ensureHeaderFields(mode, p, maxPasses = 2) {
-    const errors = [];
+    const criticalErrors = [];
+    const secondaryErrors = [];
     if (mode === 'PT_PO') {
       const expectedRef = p.vendorRef || `${p.customerAlias || p.customerName} ${p.city}`;
       for (let pass = 1; pass <= maxPasses; pass++) {
-        errors.length = 0;
+        criticalErrors.length = 0;
+        secondaryErrors.length = 0;
         const vOk = await setMany2OneField('partner_id', 'CV Fivafood and Meat Supply', ['vendor', 'rekanan'], false, null, 2);
         if (!vOk || !isMany2OneValid('partner_id', ['vendor', 'rekanan'], ['fivafood'])) {
-          errors.push('Vendor (CV Fivafood) gagal/kosong');
+          criticalErrors.push('Vendor (CV Fivafood) gagal/kosong');
         }
         setTextField('partner_ref', expectedRef);
         await setMany2OneField('currency_id', 'IDP', ['currency', 'mata uang'], false, null, 2);
         if (!isMany2OneValid('currency_id', ['currency', 'mata uang'], ['idp'])) {
-          errors.push('Currency (IDP) gagal/kosong');
+          secondaryErrors.push('Currency (IDP)');
         }
         const delivOk = await setDeliverToField();
         if (!delivOk) {
-          errors.push('Deliver To (Jawa Tengah) gagal/kosong');
-        }
-        // Re-check Vendor & Currency after switching back from Other Information (in case late RPC wiped Currency!)
-        if (!isMany2OneValid('partner_id', ['vendor', 'rekanan'], ['fivafood'])) {
-          await setMany2OneField('partner_id', 'CV Fivafood and Meat Supply', ['vendor', 'rekanan'], false, null, 2);
+          secondaryErrors.push('Deliver To (Jawa Tengah)');
         }
         if (!isMany2OneValid('currency_id', ['currency', 'mata uang'], ['idp'])) {
           await setMany2OneField('currency_id', 'IDP', ['currency', 'mata uang'], false, null, 2);
         }
-        if (isMany2OneValid('partner_id', ['vendor', 'rekanan'], ['fivafood']) &&
-            isMany2OneValid('currency_id', ['currency', 'mata uang'], ['idp']) &&
-            delivOk) {
-          return { ok: true, errors: [] };
+        if (criticalErrors.length === 0 && secondaryErrors.length === 0) {
+          return { ok: true, criticalOk: true, criticalErrors: [], secondaryErrors: [] };
         }
-        logMessage(`⏳ Header PT PO belum lengkap (putaran ${pass}/${maxPasses}): ${errors.join(', ')}`);
+        if (criticalErrors.length === 0 && pass === maxPasses) {
+          return { ok: false, criticalOk: true, criticalErrors: [], secondaryErrors };
+        }
+        logMessage(`⏳ Header PT PO belum lengkap (putaran ${pass}/${maxPasses})...`);
       }
-      return { ok: false, errors };
+      return { ok: false, criticalOk: criticalErrors.length === 0, criticalErrors, secondaryErrors };
     }
 
     if (mode === 'PT_SO') {
@@ -1345,61 +1433,75 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
       const cOk = await setMany2OneField('partner_id', targetCust, ['customer', 'pelanggan'], false, null, 3);
       await waitForOdooRpcSettled(500);
       if (!cOk || !isMany2OneValid('partner_id', ['customer', 'pelanggan'])) {
-        errors.push(`Customer PT SO ("${targetCust}") gagal/kosong`);
+        criticalErrors.push(`Customer PT SO ("${targetCust}") gagal/kosong`);
       }
 
-      clickTab('Other Info');
-      await sleep(300);
-      await waitForOdooRpcSettled(300);
+      if (criticalErrors.length === 0) {
+        clickTab('Other Info');
+        await sleep(300);
+        await waitForOdooRpcSettled(300);
 
-      const tagOk = await setTagsField('tag_ids', 'Joko Setiawan', ['tags', 'tag']);
-      if (!tagOk) errors.push('Tag "Joko Setiawan" gagal');
+        const tagOk = await setTagsField('tag_ids', 'Joko Setiawan', ['tags', 'tag']);
+        if (!tagOk) secondaryErrors.push('Tag "Joko Setiawan"');
 
-      const anaOk = await setMany2OneField('analytic_account_id', 'PFS-Jateng', ['analytic account', 'akun analitis'], false, null, 3);
-      if (!anaOk || !isMany2OneValid('analytic_account_id', ['analytic account', 'akun analitis'], ['pfs', 'jateng'])) {
-        errors.push('Analytic Account (PFS-Jateng) gagal/kosong');
+        const anaOk = await setMany2OneField('analytic_account_id', 'PFS-Jateng', ['analytic account', 'akun analitis'], false, null, 3);
+        if (!anaOk || !isMany2OneValid('analytic_account_id', ['analytic account', 'akun analitis'], ['pfs', 'jateng'])) {
+          secondaryErrors.push('Analytic Account (PFS-Jateng)');
+        }
+
+        clickTab('Order Lines');
+        await sleep(300);
+        await waitForOdooRpcSettled(300);
       }
-
-      clickTab('Order Lines');
-      await sleep(300);
-      await waitForOdooRpcSettled(300);
-      return { ok: errors.length === 0, errors };
+      return {
+        ok: criticalErrors.length === 0 && secondaryErrors.length === 0,
+        criticalOk: criticalErrors.length === 0,
+        criticalErrors,
+        secondaryErrors
+      };
     }
 
     if (mode === 'CV_SO') {
       const cOk = await setMany2OneField('partner_id', 'PT Putra Fiva Sejahtera ( JAWA TENGAH )', ['customer', 'pelanggan'], false, null, 3);
       await waitForOdooRpcSettled(500);
       if (!cOk || !isMany2OneValid('partner_id', ['customer', 'pelanggan'], ['putra', 'fiva'])) {
-        errors.push('Customer (PT Putra Fiva) gagal/kosong');
+        criticalErrors.push('Customer (PT Putra Fiva) gagal/kosong');
       }
 
       const deliveryTarget = p.cvSoDelivery || p.customerAlias || p.customerName;
-      if (deliveryTarget) {
+      if (deliveryTarget && criticalErrors.length === 0) {
         const dOk = await setMany2OneField('partner_shipping_id', deliveryTarget, ['delivery address', 'alamat pengiriman'], false, null, 3);
         if (!dOk || !isMany2OneValid('partner_shipping_id', ['delivery address', 'alamat pengiriman'])) {
-          errors.push(`Delivery Address ("${deliveryTarget}") gagal/kosong`);
+          criticalErrors.push(`Delivery Address ("${deliveryTarget}") gagal/kosong`);
         }
       }
 
-      clickTab('Other Info');
-      await sleep(300);
-      await waitForOdooRpcSettled(300);
+      if (criticalErrors.length === 0) {
+        clickTab('Other Info');
+        await sleep(300);
+        await waitForOdooRpcSettled(300);
 
-      const tagOk = await setTagsField('tag_ids', 'Joko Setiawan', ['tags', 'tag']);
-      if (!tagOk) errors.push('Tag "Joko Setiawan" gagal');
+        const tagOk = await setTagsField('tag_ids', 'Joko Setiawan', ['tags', 'tag']);
+        if (!tagOk) secondaryErrors.push('Tag "Joko Setiawan"');
 
-      const anaOk = await setMany2OneField('analytic_account_id', 'Jateng', ['analytic account', 'akun analitis'], false, null, 3);
-      if (!anaOk || !isMany2OneValid('analytic_account_id', ['analytic account', 'akun analitis'], ['jateng'])) {
-        errors.push('Analytic Account (Jateng) gagal/kosong');
+        const anaOk = await setMany2OneField('analytic_account_id', 'Jateng', ['analytic account', 'akun analitis'], false, null, 3);
+        if (!anaOk || !isMany2OneValid('analytic_account_id', ['analytic account', 'akun analitis'], ['jateng'])) {
+          secondaryErrors.push('Analytic Account (Jateng)');
+        }
+
+        clickTab('Order Lines');
+        await sleep(300);
+        await waitForOdooRpcSettled(300);
       }
-
-      clickTab('Order Lines');
-      await sleep(300);
-      await waitForOdooRpcSettled(300);
-      return { ok: errors.length === 0, errors };
+      return {
+        ok: criticalErrors.length === 0 && secondaryErrors.length === 0,
+        criticalOk: criticalErrors.length === 0,
+        criticalErrors,
+        secondaryErrors
+      };
     }
 
-    return { ok: false, errors: ['Mode tidak dikenal'] };
+    return { ok: false, criticalOk: false, criticalErrors: ['Mode tidak dikenal'], secondaryErrors: [] };
   }
 
   // MAIN AUTO-FILL FUNCTION
@@ -1421,6 +1523,8 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
       }
     }
 
+    activeFormUrlSnapshot = getOdooFormSignature();
+    cancelRequested = false;
     setButtonsRunningState(true, mode);
     const p = currentPayload;
     logMessage(`Memulai Auto-Fill ${mode} untuk Invoice #${p.invoiceNo}...`);
@@ -1438,11 +1542,20 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
     }
 
     try {
-      logMessage(`1. Mengunci & memverifikasi Header ${mode}...`);
-      const headerStatus = await ensureHeaderFields(mode, p, 2);
-      if (!headerStatus.ok) {
-        logMessage(`🛑 STOP: Header belum valid (${headerStatus.errors.join('; ')}). Perbaiki atau tunggu jaringan stabil lalu klik Auto-Fill lagi!`, false, true);
+      const fatalErr = hasFatalOdooErrorDialog();
+      if (fatalErr) {
+        logMessage(`🛑 ${fatalErr}`, false, true);
         return;
+      }
+
+      logMessage(`1. Mengunci Header ${mode}...`);
+      const headerStatus = await ensureHeaderFields(mode, p, 2);
+      if (!headerStatus.criticalOk) {
+        logMessage(`🛑 STOP: ${headerStatus.criticalErrors.join('; ')}. Pastikan koneksi & data master Odoo tersedia lalu klik Auto-Fill lagi!`, false, true);
+        return;
+      }
+      if (headerStatus.secondaryErrors.length > 0) {
+        logMessage(`⚠️ ${headerStatus.secondaryErrors.join(', ')} tertunda saat lag — lanjut isi barang dulu, nanti Auto-Scan susulkan di akhir.`);
       }
 
       if (mode === 'PT_PO') {
@@ -1455,19 +1568,23 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
       // Fill Order Lines (with per-column RPC verification)
       await fillOrderLines(effectiveItems, mode);
 
-      // Full Otomatis Delta-Only Auto-Scan & Repair at end (fast: reads DOM <50ms, repairs ONLY mismatches/empty cells up to 2 passes)
+      // Full Otomatis Delta-Only Auto-Scan & Repair at end (also re-checks Other Info if any secondary field lagged!)
       logMessage('🔍 Menjalankan Audit & Auto-Perbaiki otomatis...');
-      const auditResult = await scanAndRepairOrder(mode, { maxRepairPasses: 2, checkOtherInfo: false });
+      const auditResult = await scanAndRepairOrder(mode, {
+        maxRepairPasses: 2,
+        checkOtherInfo: headerStatus.secondaryErrors.length > 0
+      });
       if (auditResult.ok) {
         logMessage(`✅ AUDIT 100% COCOK (${auditResult.verifiedCount}/${effectiveItems.length} Baris: Produk, Qty, Harga${mode === 'PT_SO' ? ', Diskon' : ''}, Tax Valid) — Aman Klik SAVE!`, true);
       } else {
         const preview = auditResult.issues.slice(0, 3).join(' | ');
-        logMessage(`⚠️ AUDIT DITEMUKAN MASALAH: ${preview}. Klik ulang tombol Auto-Fill untuk memperbaiki sisa yg belum cocok.`, false, true);
+        logMessage(`⚠️ AUDIT DITEMUKAN MASALAH: ${preview}. Klik ulang tombol Auto-Fill untuk melengkapi sisanya.`, false, true);
       }
     } catch (err) {
       console.error('[Lucifax-Odoo] Error during auto-fill:', err);
-      logMessage(`Error: ${err.message}`, false, true);
+      logMessage(`⚠️ ${err.message}`, false, true);
     } finally {
+      activeFormUrlSnapshot = '';
       setButtonsRunningState(false);
     }
   }
@@ -1547,6 +1664,7 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
   // Helper: Add new row and VERIFY it appears before proceeding
   async function addNewRowWithVerification(targetIndex, timing) {
     for (let attempt = 1; attempt <= timing.retries; attempt++) {
+      throwIfAbortedOrNavigated();
       dismissDiscardModal();
       // Wait for any pending Odoo loading / tax RPC to finish first!
       await waitForOdooRpcSettled(300);
@@ -1649,6 +1767,7 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
     }
 
     for (let attempt = 1; attempt <= timing.retries; attempt++) {
+      throwIfAbortedOrNavigated();
       dismissDiscardModal();
 
       // ALWAYS query fresh row from DOM to prevent detached node reference
@@ -1687,13 +1806,7 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
       }
 
       if (input && (input.tagName === 'INPUT' || input.tagName === 'TEXTAREA')) {
-        input.focus();
-        input.select();
-        document.execCommand('selectAll', false, null);
-        document.execCommand('delete', false, null);
-        document.execCommand('insertText', false, formattedVal);
-        input.value = formattedVal;
-        input.dispatchEvent(new Event('input', { bubbles: true }));
+        setInputValueSafely(input, formattedVal, false);
         input.dispatchEvent(new Event('change', { bubbles: true }));
         input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', keyCode: 9, bubbles: true }));
         input.dispatchEvent(new Event('blur', { bubbles: true }));
@@ -1743,6 +1856,7 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
     }
 
     for (let attempt = 1; attempt <= timing.retries; attempt++) {
+      throwIfAbortedOrNavigated();
       dismissDiscardModal();
       await waitForOdooRpcSettled(200);
 
@@ -1844,6 +1958,7 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
   // Helper: Clear Taxes field (in PT SO & CV SO, Taxes must be empty!)
   async function clearTaxesField(rowIndex, timing) {
     for (let attempt = 1; attempt <= timing.retries; attempt++) {
+      throwIfAbortedOrNavigated();
       dismissDiscardModal();
       await waitForOdooRpcSettled(200);
 
@@ -2353,25 +2468,14 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
         if (prodInput && prodInput.tagName === 'INPUT') {
           for (const query of searchQueries) {
             if (matchedItem) break;
+            throwIfAbortedOrNavigated();
             logMessage(`🔍 Mencari produk: "${query}"...`);
 
-            prodInput.focus();
-            prodInput.select();
-            document.execCommand('selectAll', false, null);
-            document.execCommand('delete', false, null);
-            document.execCommand('insertText', false, query);
-            prodInput.value = query;
-            prodInput.dispatchEvent(new Event('input', { bubbles: true }));
-            prodInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
-            prodInput.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
+            setInputValueSafely(prodInput, query, true);
 
-            try {
-              if (window.jQuery) {
-                window.jQuery(prodInput).autocomplete('search', query);
-              }
-            } catch (_) {}
-
-            for (let attempt = 0; attempt < 14; attempt++) {
+            const pollStart = Date.now();
+            for (let attempt = 0; attempt < 16 || (isConnectionLostState() && Date.now() - pollStart < 35000); attempt++) {
+              throwIfAbortedOrNavigated();
               await sleep(250);
               dismissDiscardModal();
 
@@ -2672,6 +2776,23 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
         headerMissing.forEach(h => finalIssues.push(`Header: ${h}`));
       }
 
+      // Clean up any trailing empty phantom rows leftover after reconnect/retry
+      const allRowsNow = getOrderLineRows();
+      if (allRowsNow.length > effectiveItems.length) {
+        for (let rIdx = allRowsNow.length - 1; rIdx >= effectiveItems.length; rIdx--) {
+          const extraRow = allRowsNow[rIdx];
+          const extraProd = (extraRow.querySelector('td[name="product_id"], td[data-name="product_id"]')?.innerText || '').trim();
+          if (!extraProd || extraProd.toLowerCase().includes('add a product')) {
+            const trashBtn = extraRow.querySelector('.o_list_record_delete, .fa-trash-o, .fa-trash, button[name="delete"]');
+            if (trashBtn) {
+              trashBtn.click();
+              await sleep(200);
+            }
+          }
+        }
+        await waitForOdooRpcSettled(250);
+      }
+
       // 2. Check Order Lines (Delta-Only!)
       const { rowIssues, validCount } = checkVisibleOrderLines();
       finalVerifiedCount = validCount;
@@ -2693,7 +2814,9 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
         if (mode === 'PT_PO') {
           clickTab('Products');
           await sleep(250);
+          await waitForOdooRpcSettled(250);
         }
+        // Re-check Order Lines on next loop if Deliver To / header changed
       }
       if (rowIssues.length > 0) {
         // fillOrderLines skips every row whose Product+Qty+Price+Disc+Tax already passes!
