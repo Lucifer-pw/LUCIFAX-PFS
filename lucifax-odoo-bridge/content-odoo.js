@@ -42,7 +42,7 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
           <span style="font-size: 18px; line-height: 1;">⚡</span>
           <div style="display: flex; flex-direction: column; line-height: 1.2;">
             <strong style="color: #38BDF8; font-size: 13.5px; font-weight: 800; letter-spacing: 0.5px;">L.O.R.A</strong>
-            <span style="color: #94A3B8; font-size: 9.5px; font-weight: normal; margin-top: 1px;">(Lucifax Odoo Robotic Assistant) v.1.2.17</span>
+            <span style="color: #94A3B8; font-size: 9.5px; font-weight: normal; margin-top: 1px;">(Lucifax Odoo Robotic Assistant) v.1.2.18</span>
           </div>
         </div>
         <div style="display: flex; gap: 6px;">
@@ -414,16 +414,20 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
     return isOdooLoading();
   }
 
-  // Safely set input value across Odoo widgets without failing when OS focus moves
+  // Safely set input value across Odoo widgets without EVER selecting the whole page when focus fails
   function setInputValueSafely(input, text, triggerAutocomplete = true) {
     if (!input) return;
-    if (document.hasFocus()) {
+    if (document.hasFocus() && !input.disabled && !input.readOnly) {
       try {
         input.focus();
-        input.select();
-        document.execCommand('selectAll', false, null);
-        document.execCommand('delete', false, null);
-        document.execCommand('insertText', false, text);
+        if (document.activeElement === input) {
+          if (typeof input.setSelectionRange === 'function') {
+            input.setSelectionRange(0, (input.value || '').length);
+          } else {
+            input.select();
+          }
+          document.execCommand('insertText', false, text);
+        }
       } catch (_) {}
     }
     try {
@@ -973,6 +977,35 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
     let container = getTagContainer();
     const targetNorm = tagText.toLowerCase().replace(/\s+/g, ' ').trim();
 
+    // Helper: Find ONLY the explicit delete "x" button inside a tag badge (NEVER click badge text <a> which opens Odoo Color Picker!)
+    async function clickTagDeleteIcon(b) {
+      // Dismiss any open color-picker popover first
+      const openColorPicker = document.querySelector('.o_colorlist, .popover.show, .o_field_many2manytags .dropdown-menu.show');
+      if (openColorPicker) {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+        await sleep(100);
+      }
+      const delBtn = b.querySelector('.o_delete')
+        || b.querySelector('a.fa-times, a.fa-times-circle, button.o_delete, span.o_delete')
+        || b.querySelector('.fa-times, .fa-times-circle, .fa-close, [title*="Delete" i], [title*="Hapus" i], [aria-label*="Delete" i]');
+      if (!delBtn) {
+        logMessage(`⚠️ Tombol hapus tag (x) tidak ditemukan untuk "${b.innerText.trim()}".`);
+        return false;
+      }
+      delBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+      delBtn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+      delBtn.click();
+      await sleep(250);
+      // Only fallback to jQuery if badge is still in DOM
+      if (document.body.contains(b) && window.jQuery) {
+        try {
+          window.jQuery(delBtn).trigger('click');
+          await sleep(200);
+        } catch (_) {}
+      }
+      return true;
+    }
+
     // Helper: Purge unwanted tags (e.g. "Follow Up", "JOKO" incomplete tag, or duplicates)
     async function purgeUnwantedTags() {
       for (let pass = 0; pass < 5; pass++) {
@@ -984,38 +1017,18 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
         for (const b of badges) {
           const isTarget = isExactTargetTagText(b.innerText, tagText);
           if (!isTarget) {
-            removedAny = true;
             logMessage(`🧹 Menghapus tag tidak sesuai: "${b.innerText.trim()}"...`);
-            const delBtn = b.querySelector('.o_delete, .fa-times, .fa-times-circle, .close, a') || b;
-            delBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
-            delBtn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
-            delBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
-            delBtn.click();
-            if (window.jQuery) {
-              try {
-                window.jQuery(delBtn).trigger('click');
-                window.jQuery(b).find('.o_delete, .fa-times, .fa-times-circle').trigger('click');
-              } catch (_) {}
+            if (await clickTagDeleteIcon(b)) {
+              removedAny = true;
             }
-            await sleep(250);
           } else {
             targetCount++;
             if (targetCount > 1) {
               // DUPLICATE TARGET TAG: Remove extra "Joko Setiawan"!
-              removedAny = true;
               logMessage(`🧹 Menghapus tag ganda: "${b.innerText.trim()}"...`);
-              const delBtn = b.querySelector('.o_delete, .fa-times, .fa-times-circle, .close, a') || b;
-              delBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
-              delBtn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
-              delBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
-              delBtn.click();
-              if (window.jQuery) {
-                try {
-                  window.jQuery(delBtn).trigger('click');
-                  window.jQuery(b).find('.o_delete, .fa-times, .fa-times-circle').trigger('click');
-                } catch (_) {}
+              if (await clickTagDeleteIcon(b)) {
+                removedAny = true;
               }
-              await sleep(250);
             }
           }
         }
@@ -1486,12 +1499,7 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
     // 3. Strategy B: Clear input & open full dropdown via empty search / caret button (NEVER fallback to Surabaya)
     input = findDeliverInput();
     if (input) {
-      input.focus();
-      input.select();
-      document.execCommand('selectAll', false, null);
-      document.execCommand('delete', false, null);
-      input.value = '';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
+      setInputValueSafely(input, '', false);
 
       const dropBtn = container?.querySelector('.o_dropdown_button, button, .fa-caret-down');
       if (dropBtn) {
@@ -2117,13 +2125,7 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
       }
 
       if (input && (input.tagName === 'INPUT' || input.tagName === 'TEXTAREA')) {
-        input.focus();
-        document.execCommand('selectAll', false, null);
-        document.execCommand('delete', false, null);
-        document.execCommand('insertText', false, taxTarget);
-        input.value = taxTarget;
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        input.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
+        setInputValueSafely(input, taxTarget, false);
 
         // Check dropdown options with polling
         let taxOption = null;
