@@ -42,7 +42,7 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
           <span style="font-size: 18px; line-height: 1;">⚡</span>
           <div style="display: flex; flex-direction: column; line-height: 1.2;">
             <strong style="color: #38BDF8; font-size: 13.5px; font-weight: 800; letter-spacing: 0.5px;">L.O.R.A</strong>
-            <span style="color: #94A3B8; font-size: 9.5px; font-weight: normal; margin-top: 1px;">(Lucifax Odoo Robotic Assistant) v.1.2.16</span>
+            <span style="color: #94A3B8; font-size: 9.5px; font-weight: normal; margin-top: 1px;">(Lucifax Odoo Robotic Assistant) v.1.2.17</span>
           </div>
         </div>
         <div style="display: flex; gap: 6px;">
@@ -553,6 +553,7 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
       }
       if (response && response.payload && response.payload.invoiceNo) {
         updateInvoiceBox(response.payload);
+        setTimeout(maybeAutoCaptureSavedPtPoOnLoad, 400);
       } else {
         updateInvoiceBox(null);
         pasteFromClipboard(false);
@@ -985,7 +986,7 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
           if (!isTarget) {
             removedAny = true;
             logMessage(`🧹 Menghapus tag tidak sesuai: "${b.innerText.trim()}"...`);
-            const delBtn = b.querySelector('.o_delete') || b.querySelector('.fa-times') || b.querySelector('a') || b;
+            const delBtn = b.querySelector('.o_delete, .fa-times, .fa-times-circle, .close, a') || b;
             delBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
             delBtn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
             delBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
@@ -993,17 +994,17 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
             if (window.jQuery) {
               try {
                 window.jQuery(delBtn).trigger('click');
-                window.jQuery(b).find('.o_delete, .fa-times').trigger('click');
+                window.jQuery(b).find('.o_delete, .fa-times, .fa-times-circle').trigger('click');
               } catch (_) {}
             }
-            await sleep(200);
+            await sleep(250);
           } else {
             targetCount++;
             if (targetCount > 1) {
               // DUPLICATE TARGET TAG: Remove extra "Joko Setiawan"!
               removedAny = true;
               logMessage(`🧹 Menghapus tag ganda: "${b.innerText.trim()}"...`);
-              const delBtn = b.querySelector('.o_delete') || b.querySelector('.fa-times') || b.querySelector('a') || b;
+              const delBtn = b.querySelector('.o_delete, .fa-times, .fa-times-circle, .close, a') || b;
               delBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
               delBtn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
               delBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
@@ -1011,10 +1012,10 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
               if (window.jQuery) {
                 try {
                   window.jQuery(delBtn).trigger('click');
-                  window.jQuery(b).find('.o_delete, .fa-times').trigger('click');
+                  window.jQuery(b).find('.o_delete, .fa-times, .fa-times-circle').trigger('click');
                 } catch (_) {}
               }
-              await sleep(200);
+              await sleep(250);
             }
           }
         }
@@ -1158,16 +1159,18 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
       }
       await purgeUnwantedTags();
 
-      // Final check
+      // Strict final check: MUST have strictly 1 tag and it MUST be "Joko Setiawan" (no leftover Follow Up!)
       const postContainer = getTagContainer();
       if (postContainer) {
         const badges = getDistinctTagBadges(postContainer);
-        if (badges.some(b => isExactTargetTagText(b.innerText, tagText))) {
+        const exactMatches = badges.filter(b => isExactTargetTagText(b.innerText, tagText));
+        if (badges.length === 1 && exactMatches.length === 1) {
           logMessage(`✓ Berhasil memasang Tag "${tagText}"!`, true);
           return true;
         }
+        logMessage(`⚠️ Tag di Other Info masih berisi [${badges.map(b => b.innerText.trim()).join(', ')}] (harus hanya "${tagText}").`, false, true);
       }
-      return true;
+      return false;
     } else {
       logMessage(`⚠️ Tag "${tagText}" tidak ditemukan di dropdown autocomplete. Menutup dropdown.`);
       if (currentLiveInput) {
@@ -1767,11 +1770,11 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
       // Fill Order Lines (with per-column RPC verification)
       await fillOrderLines(effectiveItems, mode);
 
-      // Full Otomatis Delta-Only Auto-Scan & Repair at end (also re-checks Other Info if any secondary field lagged!)
+      // Full Otomatis Delta-Only Auto-Scan & Repair at end (always verify Other Info on PT SO / CV SO to catch late Follow Up tags or Customer Ref!)
       logMessage('🔍 Menjalankan Audit & Auto-Perbaiki otomatis...');
       const auditResult = await scanAndRepairOrder(mode, {
         maxRepairPasses: 2,
-        checkOtherInfo: headerStatus.secondaryErrors.length > 0
+        checkOtherInfo: mode === 'PT_SO' || mode === 'CV_SO' || headerStatus.secondaryErrors.length > 0
       });
       if (auditResult.ok) {
         if (mode === 'PT_PO') {
@@ -3053,6 +3056,25 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
     return { ok: finalIssues.length === 0, issues: finalIssues, verifiedCount: finalVerifiedCount };
   }
 
+  function maybeAutoCaptureSavedPtPoOnLoad() {
+    if (isAutoFillRunning || !currentPayload || !currentPayload.invoiceNo) return;
+    if (getMatchingPtPoRef()) return;
+    if (!isPurchaseOrderPage()) return;
+    const captured = extractSavedPtPoReference();
+    if (!captured || !captured.poNumber) return;
+
+    const expectedRef = (currentPayload.vendorRef || `${currentPayload.customerAlias || currentPayload.customerName || ''} ${currentPayload.city || ''}`)
+      .toLowerCase().replace(/\s+/g, ' ').trim();
+    const capturedRef = (captured.vendorRef || captured.fullReference || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const aliasTok = (currentPayload.customerAlias || currentPayload.customerName || '').toLowerCase().trim();
+    const matchesCurrentInvoice = (expectedRef && capturedRef.includes(expectedRef)) || (aliasTok && capturedRef.includes(aliasTok));
+    if (!matchesCurrentInvoice) return;
+
+    captured.invoiceNo = String(currentPayload.invoiceNo);
+    storePtPoRef(captured);
+    logMessage(`🔗 Ref PT PO tersinkron otomatis: ${captured.fullReference}`, true);
+  }
+
   let isSyncingCustomerRef = false;
   async function handlePendingSalesRefSync() {
     if (isAutoFillRunning || isSyncingCustomerRef) return;
@@ -3105,11 +3127,13 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
   // Auto-sync clipboard & pending Customer Reference when switching back to tab/window
   window.addEventListener('focus', () => {
     pasteFromClipboard(false);
+    maybeAutoCaptureSavedPtPoOnLoad();
     handlePendingSalesRefSync();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       pasteFromClipboard(false);
+      maybeAutoCaptureSavedPtPoOnLoad();
       handlePendingSalesRefSync();
     }
   });
