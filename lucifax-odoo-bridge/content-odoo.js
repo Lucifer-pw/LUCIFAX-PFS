@@ -42,7 +42,7 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
           <span style="font-size: 18px; line-height: 1;">⚡</span>
           <div style="display: flex; flex-direction: column; line-height: 1.2;">
             <strong style="color: #38BDF8; font-size: 13.5px; font-weight: 800; letter-spacing: 0.5px;">L.O.R.A</strong>
-            <span style="color: #94A3B8; font-size: 9.5px; font-weight: normal; margin-top: 1px;">(Lucifax Odoo Robotic Assistant) v.1.2.15</span>
+            <span style="color: #94A3B8; font-size: 9.5px; font-weight: normal; margin-top: 1px;">(Lucifax Odoo Robotic Assistant) v.1.2.16</span>
           </div>
         </div>
         <div style="display: flex; gap: 6px;">
@@ -166,6 +166,10 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
             <option value="ultra_safe">🐢 Mode Sangat Santai (Extra Verifikasi)</option>
             <option value="fast">⚡ Mode Cepat (Jaringan Cepat)</option>
           </select>
+          <label style="display: flex; align-items: center; gap: 6px; margin-top: 6px; padding-top: 5px; border-top: 1px solid #1E293B; cursor: pointer; user-select: none;">
+            <input id="lucifax-autosave-ptpo" type="checkbox" checked style="margin: 0; accent-color: #10B981; cursor: pointer;" />
+            <span style="font-size: 10.5px; color: #E2E8F0;">Auto-Save <b>PT PO</b> jika 100% Cocok</span>
+          </label>
         </div>
 
         <div style="margin-top: 10px; display: flex; justify-content: space-between; align-items: center; gap: 6px;">
@@ -192,7 +196,7 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
             cursor: pointer;
           ">⏹ Batalkan</button>
           
-          <span style="font-size: 10px; color: #64748B;">Mode: Draft Only</span>
+          <span id="lucifax-mode-label" style="font-size: 9.5px; color: #64748B;">PT PO: Auto | SO: Draft</span>
         </div>
 
         <div id="lucifax-log" style="
@@ -285,6 +289,15 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
         else speedBadge.innerText = '🛡️ Mode Aman';
       });
     }
+
+    const autoSaveCb = document.getElementById('lucifax-autosave-ptpo');
+    if (autoSaveCb) {
+      autoSaveCb.addEventListener('change', () => {
+        autoSavePtPoEnabled = !!autoSaveCb.checked;
+        updateModeLabel();
+        safeSendMessage({ action: 'SET_AUTO_SAVE_PT_PO', enabled: autoSavePtPoEnabled });
+      });
+    }
   }
 
   // Helper log
@@ -300,6 +313,22 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
   let isAutoFillRunning = false;
   let cancelRequested = false;
   let activeFormUrlSnapshot = '';
+  let currentPtPoRef = null;
+  let autoSavePtPoEnabled = true;
+  let pendingCustomerRefToApply = null;
+
+  function updateModeLabel() {
+    const lbl = document.getElementById('lucifax-mode-label');
+    if (lbl) {
+      lbl.innerText = autoSavePtPoEnabled ? 'PT PO: Auto | SO: Draft' : 'Mode: Draft Only';
+    }
+  }
+
+  function getMatchingPtPoRef() {
+    if (!currentPtPoRef || !currentPayload || !currentPayload.invoiceNo) return '';
+    if (String(currentPtPoRef.invoiceNo) !== String(currentPayload.invoiceNo)) return '';
+    return (currentPtPoRef.fullReference || '').trim();
+  }
   function setButtonsRunningState(running, activeMode = null) {
     isAutoFillRunning = running;
     if (!running) cancelRequested = false;
@@ -424,6 +453,9 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
   // Update UI with payload info
   function updateInvoiceBox(payload, isNewData = false) {
     const isDifferentInvoice = payload && (!currentPayload || currentPayload.invoiceNo !== payload.invoiceNo);
+    if (isDifferentInvoice && currentPtPoRef && String(currentPtPoRef.invoiceNo) !== String(payload.invoiceNo)) {
+      currentPtPoRef = null;
+    }
     currentPayload = payload;
     const box = document.getElementById('lucifax-invoice-status');
     const invoiceBox = document.getElementById('lucifax-invoice-box');
@@ -438,6 +470,10 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
 
       const now = new Date();
       const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')} WIB`;
+      const matchedPoRef = getMatchingPtPoRef();
+      const poRefBanner = matchedPoRef
+        ? `<div style="margin-top: 5px; padding: 3px 6px; background: rgba(16,185,129,0.14); border: 1px solid rgba(16,185,129,0.45); border-radius: 4px; color: #6EE7B7; font-size: 10px; font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${matchedPoRef}">🔗 Ref PO: ${matchedPoRef}</div>`
+        : '';
 
       box.innerHTML = `
         <div style="font-weight: bold; color: #38BDF8; font-size: 12px; margin-bottom: 2px; display: flex; justify-content: space-between; align-items: center;">
@@ -455,6 +491,7 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
             ⏱️ ${timeStr}
           </span>
         </div>
+        ${poRefBanner}
       `;
 
       if (pasteInput) {
@@ -505,6 +542,15 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
   // Check storage on load
   function loadStoredPayload() {
     safeSendMessage({ action: 'GET_INVOICE_PAYLOAD' }, (response) => {
+      if (response) {
+        if (response.ptPoRef) currentPtPoRef = response.ptPoRef;
+        if (typeof response.autoSavePtPo === 'boolean') {
+          autoSavePtPoEnabled = response.autoSavePtPo;
+          const cb = document.getElementById('lucifax-autosave-ptpo');
+          if (cb) cb.checked = autoSavePtPoEnabled;
+          updateModeLabel();
+        }
+      }
       if (response && response.payload && response.payload.invoiceNo) {
         updateInvoiceBox(response.payload);
       } else {
@@ -1139,15 +1185,152 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
     }
   }
 
-  // Helper to set plain text field
+  // Helper to set plain text field safely
   function setTextField(fieldName, value) {
     if (!value) return false;
     const input = findFieldInput(fieldName);
     if (!input) return false;
-    input.focus();
-    input.value = value;
-    triggerEvents(input);
+    setInputValueSafely(input, value, false);
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    input.dispatchEvent(new Event('blur', { bubbles: true }));
     return true;
+  }
+
+  function isPurchaseOrderPage() {
+    const href = (window.location.href || '').toLowerCase();
+    const title = (document.querySelector('.o_menu_brand, .breadcrumb, .o_control_panel')?.innerText || '').toLowerCase();
+    return href.includes('purchase.order') || href.includes('purchase') || title.includes('requests for quotation') || title.includes('purchase order');
+  }
+
+  function isSalesEditableDraftPage() {
+    const href = (window.location.href || '').toLowerCase();
+    const title = (document.querySelector('.o_menu_brand, .breadcrumb, .o_control_panel')?.innerText || '').toLowerCase();
+    const isSales = href.includes('sale.order') || href.includes('sale') || title.includes('quotations') || title.includes('sales order');
+    if (!isSales) return false;
+    const saveBtn = document.querySelector('button.o_form_button_save');
+    const saveRect = saveBtn ? saveBtn.getBoundingClientRect() : null;
+    const isEditMode = (saveRect && saveRect.width > 0 && saveRect.height > 0) || !!document.querySelector('.o_form_view.o_form_editable');
+    return isEditMode;
+  }
+
+  function extractSavedPtPoReference() {
+    if (!isPurchaseOrderPage()) return null;
+    // Read PO Number from breadcrumb or header title (e.g. P18618)
+    const activeBreadcrumb = (document.querySelector('ol.breadcrumb li.active, .breadcrumb-item.active, .o_control_panel .breadcrumb li:last-child')?.innerText || '').trim();
+    const titleText = (document.querySelector('.o_form_sheet span[name="name"], .o_form_sheet h1, h1 [name="name"]')?.innerText || '').trim();
+
+    let poNumber = '';
+    const titleMatch = titleText.match(/\b([A-Z]*\d{3,})\b/i);
+    if (titleMatch) {
+      poNumber = titleMatch[1].trim();
+    } else {
+      const bcMatch = activeBreadcrumb.match(/\b([A-Z]*\d{3,})\b/i);
+      if (bcMatch) poNumber = bcMatch[1].trim();
+    }
+    if (!poNumber || /^new$/i.test(poNumber)) return null;
+
+    // Read Vendor Reference (e.g. UMI KHAUREEN JEPARA)
+    const refInput = findFieldInput('partner_ref');
+    const refSpan = document.querySelector('[name="partner_ref"], [data-name="partner_ref"]');
+    const vendorRefDom = (refInput?.value || refSpan?.innerText || '').trim();
+    const expectedVendorRef = vendorRefDom || (currentPayload?.vendorRef || `${currentPayload?.customerAlias || currentPayload?.customerName || ''} ${currentPayload?.city || ''}`.trim());
+
+    let fullReference = '';
+    if (activeBreadcrumb && activeBreadcrumb.toUpperCase().includes(poNumber.toUpperCase()) && activeBreadcrumb.includes('(')) {
+      fullReference = activeBreadcrumb.replace(/^\s*\/\s*/, '').replace(/\s+/g, ' ').trim();
+    } else {
+      fullReference = expectedVendorRef ? `${poNumber} (${expectedVendorRef})` : poNumber;
+    }
+
+    return {
+      invoiceNo: currentPayload?.invoiceNo ? String(currentPayload.invoiceNo) : '',
+      vendorRef: expectedVendorRef,
+      poNumber,
+      fullReference,
+      capturedAt: Date.now()
+    };
+  }
+
+  function storePtPoRef(poRef) {
+    if (!poRef || !poRef.fullReference) return;
+    currentPtPoRef = poRef;
+    safeSendMessage({ action: 'STORE_PT_PO_REF', poRef }, () => {
+      updateInvoiceBox(currentPayload, true);
+    });
+  }
+
+  async function tryAutoSavePtPoAndCaptureRef() {
+    const saveBtn = Array.from(document.querySelectorAll('button.o_form_button_save')).find(b => {
+      const r = b.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && !b.disabled;
+    });
+    if (!saveBtn) {
+      // Maybe already saved
+      const existing = extractSavedPtPoReference();
+      if (existing) {
+        if (!existing.invoiceNo && currentPayload?.invoiceNo) existing.invoiceNo = String(currentPayload.invoiceNo);
+        storePtPoRef(existing);
+        return existing;
+      }
+      return null;
+    }
+
+    // Safety check: ensure Total > 0 before auto-saving!
+    const totalEl = Array.from(document.querySelectorAll('.oe_subtotal_footer_separator .o_field_monetary, [name="amount_total"]')).pop();
+    const totalNum = parseOdooNumber(totalEl?.innerText || '');
+    if (!isNaN(totalNum) && totalNum <= 0) {
+      logMessage('⚠️ Total PT PO Rp 0, Auto-Save dibatalkan demi keamanan.', false, true);
+      return null;
+    }
+
+    logMessage('💾 Audit 100% cocok! Otomatis menekan SAVE PT PO...');
+    saveBtn.click();
+    await sleep(450);
+    await waitForOdooRpcSettled(400, 20000);
+
+    // Poll briefly for Odoo to assign P-number (e.g. P18618) after Save completes
+    for (let w = 0; w < 24; w++) {
+      throwIfAbortedOrNavigated();
+      await sleep(250);
+      if (isOdooLoading()) continue;
+      const captured = extractSavedPtPoReference();
+      if (captured) {
+        if (!captured.invoiceNo && currentPayload?.invoiceNo) {
+          captured.invoiceNo = String(currentPayload.invoiceNo);
+        }
+        storePtPoRef(captured);
+        return captured;
+      }
+    }
+    return null;
+  }
+
+  async function applyCustomerReferenceToSalesForm(refText) {
+    if (!refText || !isSalesEditableDraftPage()) return false;
+    try {
+      const curTabIsOther = (document.querySelector('.nav-tabs .active, .nav-link.active, [role="tab"][aria-selected="true"]')?.innerText || '').toLowerCase().includes('other info');
+      if (!curTabIsOther) {
+        clickTab('Other Info');
+        await sleep(250);
+      }
+      const existingVal = (findFieldInput('client_order_ref')?.value || '').trim();
+      if (existingVal === refText) {
+        if (!curTabIsOther) {
+          clickTab('Order Lines');
+          await sleep(200);
+        }
+        return true;
+      }
+      const ok = setTextField('client_order_ref', refText);
+      await sleep(200);
+      if (!curTabIsOther) {
+        clickTab('Order Lines');
+        await sleep(200);
+      }
+      return ok;
+    } catch (_) {
+      return false;
+    }
   }
 
   // Helper to click tab
@@ -1449,6 +1632,14 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
           secondaryErrors.push('Analytic Account (PFS-Jateng)');
         }
 
+        const matchedRef = getMatchingPtPoRef();
+        if (matchedRef) {
+          setTextField('client_order_ref', matchedRef);
+          logMessage(`🔗 Customer Reference diisi otomatis: ${matchedRef}`);
+        } else {
+          logMessage('⏳ Customer Ref menunggu PT PO di-Save...');
+        }
+
         clickTab('Order Lines');
         await sleep(300);
         await waitForOdooRpcSettled(300);
@@ -1487,6 +1678,14 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
         const anaOk = await setMany2OneField('analytic_account_id', 'Jateng', ['analytic account', 'akun analitis'], false, null, 3);
         if (!anaOk || !isMany2OneValid('analytic_account_id', ['analytic account', 'akun analitis'], ['jateng'])) {
           secondaryErrors.push('Analytic Account (Jateng)');
+        }
+
+        const matchedRef = getMatchingPtPoRef();
+        if (matchedRef) {
+          setTextField('client_order_ref', matchedRef);
+          logMessage(`🔗 Customer Reference diisi otomatis: ${matchedRef}`);
+        } else {
+          logMessage('⏳ Customer Ref menunggu PT PO di-Save...');
         }
 
         clickTab('Order Lines');
@@ -1575,7 +1774,27 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
         checkOtherInfo: headerStatus.secondaryErrors.length > 0
       });
       if (auditResult.ok) {
-        logMessage(`✅ AUDIT 100% COCOK (${auditResult.verifiedCount}/${effectiveItems.length} Baris: Produk, Qty, Harga${mode === 'PT_SO' ? ', Diskon' : ''}, Tax Valid) — Aman Klik SAVE!`, true);
+        if (mode === 'PT_PO') {
+          const autoSaveChecked = document.getElementById('lucifax-autosave-ptpo')?.checked ?? autoSavePtPoEnabled;
+          if (autoSaveChecked) {
+            // Release form URL snapshot check right before Save changes URL from #id= to #id=12345
+            activeFormUrlSnapshot = '';
+            const savedRef = await tryAutoSavePtPoAndCaptureRef();
+            if (savedRef) {
+              logMessage(`✅ PT PO SAVED (${savedRef.fullReference})! Customer Reference siap otomatis di PT SO & CV SO.`, true);
+            } else {
+              logMessage(`✅ AUDIT 100% COCOK (${auditResult.verifiedCount}/${effectiveItems.length} Baris), tapi nomor PO belum terbaca setelah Save — cek manual sebentar.`, false, true);
+            }
+          } else {
+            logMessage(`✅ AUDIT 100% COCOK (${auditResult.verifiedCount}/${effectiveItems.length} Baris). Klik SAVE untuk menerbitkan Ref PO!`, true);
+          }
+        } else {
+          const refVal = getMatchingPtPoRef();
+          const refNote = refVal
+            ? `Ref PO: ${refVal}`
+            : 'Customer Ref akan ikut terisi otomatis setelah PT PO di-Save';
+          logMessage(`✅ AUDIT 100% COCOK (${auditResult.verifiedCount}/${effectiveItems.length} Baris) | ${refNote} — Aman Klik SAVE!`, true);
+        }
       } else {
         const preview = auditResult.issues.slice(0, 3).join(' | ');
         logMessage(`⚠️ AUDIT DITEMUKAN MASALAH: ${preview}. Klik ulang tombol Auto-Fill untuk melengkapi sisanya.`, false, true);
@@ -2767,6 +2986,13 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
           if (!isMany2OneValid('analytic_account_id', ['analytic account', 'akun analitis'], expectedAna)) {
             headerMissing.push('Analytic Account');
           }
+          const matchedRef = getMatchingPtPoRef();
+          if (matchedRef) {
+            const curCustRef = (findFieldInput('client_order_ref')?.value || '').trim();
+            if (curCustRef !== matchedRef) {
+              headerMissing.push('Customer Reference');
+            }
+          }
           clickTab('Order Lines');
           await sleep(250);
         }
@@ -2827,27 +3053,90 @@ console.log('[Lucifax-Odoo] L.O.R.A (Lucifax Odoo Robotic Assistant) loaded on O
     return { ok: finalIssues.length === 0, issues: finalIssues, verifiedCount: finalVerifiedCount };
   }
 
+  let isSyncingCustomerRef = false;
+  async function handlePendingSalesRefSync() {
+    if (isAutoFillRunning || isSyncingCustomerRef) return;
+    const refText = pendingCustomerRefToApply || getMatchingPtPoRef();
+    if (!refText || !isSalesEditableDraftPage()) return;
+    // Only auto-apply to a Sales Draft that already has a Customer selected (already filled by L.O.R.A!)
+    if (!isMany2OneValid('partner_id', ['customer', 'pelanggan'])) return;
+    isSyncingCustomerRef = true;
+    try {
+      const applied = await applyCustomerReferenceToSalesForm(refText);
+      if (applied) {
+        pendingCustomerRefToApply = null;
+        logMessage(`🔗 Customer Reference otomatis terisi dari PT PO: ${refText} — Aman Klik SAVE!`, true);
+      }
+    } finally {
+      isSyncingCustomerRef = false;
+    }
+  }
+
   // Initialize
   setTimeout(() => {
     createFloatingWidget();
     loadStoredPayload();
   }, 1000);
 
-  // Auto-sync clipboard when switching between windows / Chrome profiles
+  // Passive capture when user manually clicks Odoo's Save button on PT PO
+  document.addEventListener('click', (e) => {
+    const saveBtn = e.target && e.target.closest ? e.target.closest('button.o_form_button_save') : null;
+    if (!saveBtn || isAutoFillRunning || !isPurchaseOrderPage()) return;
+    setTimeout(async () => {
+      try {
+        await waitForOdooRpcSettled(400, 15000);
+        for (let w = 0; w < 16; w++) {
+          await sleep(250);
+          if (isOdooLoading()) continue;
+          const captured = extractSavedPtPoReference();
+          if (captured) {
+            if (!captured.invoiceNo && currentPayload?.invoiceNo) {
+              captured.invoiceNo = String(currentPayload.invoiceNo);
+            }
+            storePtPoRef(captured);
+            logMessage(`🔗 Ref PT PO tertangkap: ${captured.fullReference}`, true);
+            break;
+          }
+        }
+      } catch (_) {}
+    }, 500);
+  }, true);
+
+  // Auto-sync clipboard & pending Customer Reference when switching back to tab/window
   window.addEventListener('focus', () => {
     pasteFromClipboard(false);
+    handlePendingSalesRefSync();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       pasteFromClipboard(false);
+      handlePendingSalesRefSync();
     }
   });
 
-  // Real-time synchronization across Odoo tabs when new invoice is saved in background
+  // Real-time synchronization across Odoo tabs (new invoice payload, PT PO ref, & auto-save toggle)
   try {
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
       chrome.storage.onChanged.addListener((changes, areaName) => {
-        if (areaName === 'local' && changes.latestInvoicePayload && changes.latestInvoicePayload.newValue) {
+        if (areaName !== 'local') return;
+        if (changes.autoSavePtPo && typeof changes.autoSavePtPo.newValue === 'boolean') {
+          autoSavePtPoEnabled = changes.autoSavePtPo.newValue;
+          const cb = document.getElementById('lucifax-autosave-ptpo');
+          if (cb) cb.checked = autoSavePtPoEnabled;
+          updateModeLabel();
+        }
+        if (changes.latestPtPoRef) {
+          currentPtPoRef = changes.latestPtPoRef.newValue || null;
+          updateInvoiceBox(currentPayload, !!currentPtPoRef);
+          const matchedRef = getMatchingPtPoRef();
+          if (matchedRef && isSalesEditableDraftPage() && !isAutoFillRunning) {
+            pendingCustomerRefToApply = matchedRef;
+            if (document.visibilityState === 'visible') {
+              handlePendingSalesRefSync();
+            }
+          }
+        }
+        if (changes.latestInvoicePayload && changes.latestInvoicePayload.newValue) {
           updateInvoiceBox(changes.latestInvoicePayload.newValue, true);
         }
       });
