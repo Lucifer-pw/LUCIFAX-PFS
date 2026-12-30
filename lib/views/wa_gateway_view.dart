@@ -3630,6 +3630,7 @@ Kirim besok pagi ya pak bc''';
         }
       }
     }
+    bool hasAppliedInitialAutoSelect = selectedInvs.isNotEmpty;
 
     double targetAmount = ((chat.transferInfo?['amount'] as num?) ?? 0).toDouble();
     if (targetAmount <= 0 && chat.quotedOcrText != null && chat.quotedOcrText!.isNotEmpty) {
@@ -3886,15 +3887,24 @@ Kirim besok pagi ya pak bc''';
                           return b.invoiceNo.compareTo(a.invoiceNo);
                         });
 
-                        // Auto-select match tunggal terbaik jika belum ada yang terpilih dan cocok tepat
-                        if (selectedInvs.isEmpty && filtered.isNotEmpty && filtered.first.isExactMatch) {
+                        // Opsi A: Auto-select HANYA 1x di awal dan HANYA jika ada tepat 1 faktur unik dengan nominal cocok.
+                        // Jika ada >= 2 faktur bernominal kembar (atau setelah user melepas centang), jangan paksa mencentang!
+                        final allExactMatches = candidateMap.values.where((c) => c.isExactMatch).toList();
+                        final filteredExactMatches = filtered.where((c) => c.isExactMatch).toList();
+                        if (!hasAppliedInitialAutoSelect &&
+                            selectedInvs.isEmpty &&
+                            allExactMatches.length == 1 &&
+                            filteredExactMatches.length == 1) {
+                          hasAppliedInitialAutoSelect = true;
                           WidgetsBinding.instance.addPostFrameCallback((_) {
                             if (selectedInvs.isEmpty && dialogCtx.mounted) {
                               setDialogState(() {
-                                selectedInvs.add(filtered.first.invoiceNo);
+                                selectedInvs.add(filteredExactMatches.first.invoiceNo);
                               });
                             }
                           });
+                        } else if (!hasAppliedInitialAutoSelect && allExactMatches.length > 1) {
+                          hasAppliedInitialAutoSelect = true;
                         }
 
                         final double selectedTotal = selectedInvs.fold<double>(
@@ -3946,6 +3956,7 @@ Kirim besok pagi ya pak bc''';
                                         return InkWell(
                                           onTap: () {
                                             setDialogState(() {
+                                              hasAppliedInitialAutoSelect = true;
                                               selectedInvs
                                                 ..clear()
                                                 ..addAll(nos);
@@ -3966,6 +3977,29 @@ Kirim besok pagi ya pak bc''';
                                           ),
                                         );
                                       }).toList(),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            if (filteredExactMatches.length > 1 && selectedInvs.isEmpty) ...[
+                              Container(
+                                margin: const EdgeInsets.only(bottom: 8),
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF78350F).withOpacity(0.35),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: const Color(0xFFF59E0B).withOpacity(0.7)),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.info_outline_rounded, color: Color(0xFFFBBF24), size: 15),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        'Ditemukan ${filteredExactMatches.length} faktur dengan nominal identik. Silakan centang nomor faktur yang dimaksud.',
+                                        style: const TextStyle(color: Color(0xFFFDE68A), fontSize: 11, fontWeight: FontWeight.w600),
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -4003,6 +4037,7 @@ Kirim besok pagi ya pak bc''';
 
                                         return InkWell(
                                           onTap: () => setDialogState(() {
+                                            hasAppliedInitialAutoSelect = true;
                                             if (isSel) {
                                               selectedInvs.remove(cand.invoiceNo);
                                             } else {
