@@ -4113,19 +4113,54 @@ class WavisInteractiveEngine {
   }
 
   /**
-   * Kirim File Dokumen (PDF) WhatsApp via Baileys Socket
+   * Kirim File Dokumen (PDF/Excel/PNG) WhatsApp via Baileys Socket
    */
   async sendDocumentReply(remoteJid, documentObj, caption = '', quotedMsg = null, senderPhone = null) {
-    if (!remoteJid || !documentObj || !documentObj.buffer) return false;
+    if (!documentObj || !documentObj.buffer) return false;
+    return this._sendMediaReply(
+      remoteJid,
+      {
+        mediaType: 'document',
+        buffer: documentObj.buffer,
+        mimetype: documentObj.mimetype || 'application/pdf',
+        fileName: documentObj.fileName || 'dokumen.pdf',
+        caption: caption || documentObj.caption || ''
+      },
+      quotedMsg,
+      senderPhone
+    );
+  }
+
+  /**
+   * Kirim Foto Gambar (PNG/JPG) Langsung di Chat WhatsApp via Baileys Socket
+   */
+  async sendImageReply(remoteJid, imageObj, caption = '', quotedMsg = null, senderPhone = null) {
+    if (!imageObj || !imageObj.buffer) return false;
+    return this._sendMediaReply(
+      remoteJid,
+      {
+        mediaType: 'image',
+        buffer: imageObj.buffer,
+        mimetype: imageObj.mimetype || 'image/png',
+        fileName: imageObj.fileName || 'gambar.png',
+        caption: caption || imageObj.caption || ''
+      },
+      quotedMsg,
+      senderPhone
+    );
+  }
+
+  async _sendMediaReply(remoteJid, { mediaType, buffer, mimetype, fileName, caption }, quotedMsg = null, senderPhone = null) {
+    if (!remoteJid || !buffer) return false;
     const sock = this.sockGetter ? this.sockGetter() : null;
     if (!sock) {
-      console.warn('[L-W.A.V.I.S] ⚠️ Socket WhatsApp tidak terhubung. Kirim PDF dibatalkan.');
+      console.warn(`[L-W.A.V.I.S] ⚠️ Socket WhatsApp tidak terhubung. Kirim ${mediaType} dibatalkan.`);
       return false;
     }
 
     // STRICT: JANGAN PERNAH mengirim balasan interaktif bot ke grup WhatsApp (@g.us)!
     if (remoteJid.endsWith('@g.us')) {
-      console.log(`[L-W.A.V.I.S SKIP] 🛑 Membatalkan pengiriman dokumen PDF ke grup WhatsApp (${remoteJid}).`);
+      console.log(`[L-W.A.V.I.S SKIP] 🛑 Membatalkan pengiriman ${mediaType} ke grup WhatsApp (${remoteJid}).`);
       return false;
     }
 
@@ -4143,15 +4178,12 @@ class WavisInteractiveEngine {
         options.quoted = quotedMsg;
       }
 
-      const docPayload = {
-        document: documentObj.buffer,
-        mimetype: documentObj.mimetype || 'application/pdf',
-        fileName: documentObj.fileName || 'dokumen.pdf',
-        caption: caption || documentObj.caption || ''
-      };
+      const payload = mediaType === 'image'
+        ? { image: buffer, mimetype: mimetype || 'image/png', caption: caption || '' }
+        : { document: buffer, mimetype: mimetype || 'application/pdf', fileName: fileName || 'dokumen.pdf', caption: caption || '' };
 
-      const sentMsg = await sock.sendMessage(targetJid, docPayload, options);
-      console.log(`[L-W.A.V.I.S SUCCESS] 📄 File dokumen "${docPayload.fileName}" berhasil dikirim ke ${targetJid}!`);
+      const sentMsg = await sock.sendMessage(targetJid, payload, options);
+      console.log(`[L-W.A.V.I.S SUCCESS] ${mediaType === 'image' ? '🖼️ Foto' : '📄 File dokumen'} "${fileName}" berhasil dikirim ke ${targetJid}!`);
 
       if (sentMsg && sentMsg.key && sentMsg.message && typeof this.rawMessageStore === 'function') {
         const msgId = sentMsg.key.id;
@@ -4170,7 +4202,7 @@ class WavisInteractiveEngine {
 
       return true;
     } catch (err) {
-      console.error('[L-W.A.V.I.S SEND PDF ERROR]', err.message);
+      console.error(`[L-W.A.V.I.S SEND ${mediaType.toUpperCase()} ERROR]`, err.message);
       return false;
     }
   }

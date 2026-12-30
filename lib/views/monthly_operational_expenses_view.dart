@@ -1381,6 +1381,70 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
     return rendered;
   }
 
+  Future<List<Uint8List>> _buildPngPagesFromPdf(
+    Uint8List pdfBytes, {
+    double dpi = 150,
+  }) async {
+    final List<Uint8List> pages = [];
+    await for (final page in Printing.raster(pdfBytes, dpi: dpi)) {
+      pages.add(await page.toPng());
+    }
+    return pages;
+  }
+
+  Widget _buildBoAttachmentOptionChip({
+    required String label,
+    required IconData icon,
+    required Color iconColor,
+    required Color activeColor,
+    required bool selected,
+    required bool disabled,
+    required VoidCallback onTap,
+    bool compact = false,
+  }) {
+    return InkWell(
+      onTap: disabled ? null : onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 10, vertical: compact ? 6 : 8),
+        decoration: BoxDecoration(
+          color: selected ? const Color(0xFF0F172A) : const Color(0xFF0F172A).withOpacity(0.45),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected ? activeColor : const Color(0xFF334155),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Checkbox(
+              value: selected,
+              activeColor: activeColor,
+              checkColor: Colors.black,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              visualDensity: VisualDensity.compact,
+              onChanged: disabled ? null : (_) => onTap(),
+            ),
+            const SizedBox(width: 4),
+            Icon(icon, color: iconColor, size: compact ? 15 : 17),
+            const SizedBox(width: 5),
+            Flexible(
+              child: Text(
+                label,
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: compact ? 11.5 : 12.5,
+                  fontWeight: FontWeight.bold,
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _showSendBoWaDialog() {
     BoWaContact? selectedContact;
     String? lastSyncedContactId;
@@ -1390,6 +1454,7 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
     bool userEditedMessage = false;
     bool includePdf = true;
     bool includeExcel = false;
+    bool includePng = false;
     bool isSendingWa = false;
 
     final List<String> greetings = [
@@ -1434,6 +1499,7 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
                   phoneCtrl.text = selectedContact!.phone;
                   includePdf = selectedContact!.includePdfByDefault;
                   includeExcel = selectedContact!.includeExcelByDefault;
+                  includePng = selectedContact!.includePngByDefault;
                   if (!userEditedMessage) {
                     customMessageCtrl.text = _renderBoWaMessage(
                       greeting: selectedGreeting,
@@ -1443,7 +1509,7 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
                 }
 
                 final periodeCap = '${_monthNames[_selectedMonth - 1]} $_selectedYear';
-                final fileCount = (includePdf ? 1 : 0) + (includeExcel ? 1 : 0);
+                final fileCount = (includePdf ? 1 : 0) + (includeExcel ? 1 : 0) + (includePng ? 1 : 0);
 
                 return AlertDialog(
                   backgroundColor: const Color(0xFF1E293B),
@@ -1550,13 +1616,10 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
                                 ),
                                 style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
                                 items: contacts.map((c) {
-                                  final badge = c.defaultFileType == 'both'
-                                      ? 'PDF+Excel'
-                                      : (c.defaultFileType == 'excel' ? 'Excel' : 'PDF');
                                   return DropdownMenuItem<String>(
                                     value: c.id,
                                     child: Text(
-                                      '${c.name} (${c.phone})${c.role.isNotEmpty ? ' - ${c.role}' : ''} [$badge]',
+                                      '${c.name} (${c.phone})${c.role.isNotEmpty ? ' - ${c.role}' : ''} [${c.formatBadgeLabel}]',
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                   );
@@ -1572,6 +1635,7 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
                                           phoneCtrl.text = chosen.phone;
                                           includePdf = chosen.includePdfByDefault;
                                           includeExcel = chosen.includeExcelByDefault;
+                                          includePng = chosen.includePngByDefault;
                                           userEditedMessage = false;
                                           customMessageCtrl.text = _renderBoWaMessage(
                                             greeting: selectedGreeting,
@@ -1662,89 +1726,47 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
                           ),
                           const SizedBox(height: 12),
 
-                          // Pilihan Lampiran File (PDF & Excel)
+                          // Pilihan Lampiran File (PDF, Excel, & Foto PNG)
                           const Text(
-                            'Lampiran File Laporan (Otomatis sesuai kontak, bisa diubah):',
+                            'Lampiran Laporan (Otomatis sesuai kontak, bisa diubah):',
                             style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12, fontWeight: FontWeight.w600),
                           ),
                           const SizedBox(height: 6),
                           Row(
                             children: [
                               Expanded(
-                                child: InkWell(
-                                  onTap: isSendingWa ? null : () => setDialogState(() => includePdf = !includePdf),
-                                  borderRadius: BorderRadius.circular(10),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                    decoration: BoxDecoration(
-                                      color: includePdf ? const Color(0xFF0F172A) : const Color(0xFF0F172A).withOpacity(0.45),
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(
-                                        color: includePdf ? const Color(0xFF38BDF8) : const Color(0xFF334155),
-                                      ),
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Checkbox(
-                                          value: includePdf,
-                                          activeColor: const Color(0xFF38BDF8),
-                                          checkColor: Colors.black,
-                                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                          visualDensity: VisualDensity.compact,
-                                          onChanged: isSendingWa ? null : (v) => setDialogState(() => includePdf = v ?? false),
-                                        ),
-                                        const SizedBox(width: 4),
-                                        const Icon(Icons.picture_as_pdf_rounded, color: Color(0xFFF87171), size: 17),
-                                        const SizedBox(width: 6),
-                                        const Expanded(
-                                          child: Text(
-                                            'File PDF (.pdf)',
-                                            style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.bold),
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
+                                child: _buildBoAttachmentOptionChip(
+                                  label: 'PDF (.pdf)',
+                                  icon: Icons.picture_as_pdf_rounded,
+                                  iconColor: const Color(0xFFF87171),
+                                  activeColor: const Color(0xFF38BDF8),
+                                  selected: includePdf,
+                                  disabled: isSendingWa,
+                                  onTap: () => setDialogState(() => includePdf = !includePdf),
                                 ),
                               ),
-                              const SizedBox(width: 10),
+                              const SizedBox(width: 8),
                               Expanded(
-                                child: InkWell(
-                                  onTap: isSendingWa ? null : () => setDialogState(() => includeExcel = !includeExcel),
-                                  borderRadius: BorderRadius.circular(10),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                    decoration: BoxDecoration(
-                                      color: includeExcel ? const Color(0xFF0F172A) : const Color(0xFF0F172A).withOpacity(0.45),
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(
-                                        color: includeExcel ? const Color(0xFF25D366) : const Color(0xFF334155),
-                                      ),
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Checkbox(
-                                          value: includeExcel,
-                                          activeColor: const Color(0xFF25D366),
-                                          checkColor: Colors.black,
-                                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                          visualDensity: VisualDensity.compact,
-                                          onChanged: isSendingWa ? null : (v) => setDialogState(() => includeExcel = v ?? false),
-                                        ),
-                                        const SizedBox(width: 4),
-                                        const Icon(Icons.table_view_rounded, color: Color(0xFF4ADE80), size: 17),
-                                        const SizedBox(width: 6),
-                                        const Expanded(
-                                          child: Text(
-                                            'File Excel (.xlsx)',
-                                            style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.bold),
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
+                                child: _buildBoAttachmentOptionChip(
+                                  label: 'Excel (.xlsx)',
+                                  icon: Icons.table_view_rounded,
+                                  iconColor: const Color(0xFF4ADE80),
+                                  activeColor: const Color(0xFF25D366),
+                                  selected: includeExcel,
+                                  disabled: isSendingWa,
+                                  onTap: () => setDialogState(() => includeExcel = !includeExcel),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: _buildBoAttachmentOptionChip(
+                                  label: 'Foto PNG',
+                                  icon: Icons.image_rounded,
+                                  iconColor: Colors.amberAccent,
+                                  activeColor: Colors.amberAccent,
+                                  selected: includePng,
+                                  disabled: isSendingWa,
+                                  onTap: () => setDialogState(() => includePng = !includePng),
                                 ),
                               ),
                             ],
@@ -1838,7 +1860,7 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
                               }
 
                               final textToSend = customMessageCtrl.text.trim();
-                              if (!includePdf && !includeExcel) {
+                              if (!includePdf && !includeExcel && !includePng) {
                                 final waAppUrl = 'whatsapp://send?phone=$formattedPhone&text=${Uri.encodeComponent(textToSend)}';
                                 try {
                                   await launchUrl(Uri.parse(waAppUrl), mode: LaunchMode.externalApplication);
@@ -1868,12 +1890,17 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
                                 }
 
                                 final List<Map<String, dynamic>> attachments = [];
-                                if (includePdf) {
-                                  final pdfBytes = await _buildPdfBytes();
+                                Uint8List? cachedPdfBytes;
+                                if (includePdf || includePng) {
+                                  cachedPdfBytes = await _buildPdfBytes();
+                                }
+
+                                if (includePdf && cachedPdfBytes != null) {
                                   attachments.add({
+                                    'sendAs': 'document',
                                     'fileName': 'BIAYA OPERASIONAL BULAN $_monthYearTitle.pdf',
                                     'mimetype': 'application/pdf',
-                                    'base64': base64Encode(pdfBytes),
+                                    'base64': base64Encode(cachedPdfBytes),
                                     'caption': '📄 Laporan Biaya Operasional Bulan $_monthYearTitle (PDF)',
                                   });
                                 }
@@ -1881,10 +1908,30 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
                                   final excelBytes = await _buildExcelBytes();
                                   if (excelBytes != null) {
                                     attachments.add({
+                                      'sendAs': 'document',
                                       'fileName': 'BIAYA OPERASIONAL BULAN $_monthYearTitle.xlsx',
                                       'mimetype': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                                       'base64': base64Encode(excelBytes),
                                       'caption': '📊 Laporan Biaya Operasional Bulan $_monthYearTitle (Excel)',
+                                    });
+                                  }
+                                }
+                                if (includePng && cachedPdfBytes != null) {
+                                  List<Uint8List> pngPages = await _buildPngPagesFromPdf(cachedPdfBytes, dpi: 150);
+                                  int totalBytes = pngPages.fold<int>(0, (sum, p) => sum + p.length);
+                                  if (totalBytes > 600000) {
+                                    pngPages = await _buildPngPagesFromPdf(cachedPdfBytes, dpi: 110);
+                                  }
+                                  for (int i = 0; i < pngPages.length; i++) {
+                                    final pageLabel = pngPages.length > 1 ? ' (Hal ${i + 1}/${pngPages.length})' : '';
+                                    attachments.add({
+                                      'sendAs': 'image',
+                                      'fileName': pngPages.length > 1
+                                          ? 'BIAYA OPERASIONAL BULAN $_monthYearTitle Hal ${i + 1}.png'
+                                          : 'BIAYA OPERASIONAL BULAN $_monthYearTitle.png',
+                                      'mimetype': 'image/png',
+                                      'base64': base64Encode(pngPages[i]),
+                                      'caption': '🖼️ Laporan Biaya Operasional Bulan $_monthYearTitle$pageLabel',
                                     });
                                   }
                                 }
@@ -1941,7 +1988,9 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
     final phoneCtrl = TextEditingController();
     final roleCtrl = TextEditingController();
     final templateCtrl = TextEditingController();
-    String selectedFileType = 'pdf'; // 'pdf', 'excel', 'both'
+    bool defaultPdf = true;
+    bool defaultExcel = false;
+    bool defaultPng = false;
     String? editingContactId;
     bool isSaving = false;
 
@@ -2025,46 +2074,62 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
                             ],
                           ),
                           const SizedBox(height: 10),
+                          TextField(
+                            controller: roleCtrl,
+                            style: const TextStyle(color: Colors.white, fontSize: 13),
+                            decoration: InputDecoration(
+                              labelText: 'Jabatan / Keterangan (Opsional)',
+                              labelStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                              filled: true,
+                              fillColor: const Color(0xFF1E293B),
+                              isDense: true,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          const Text(
+                            'Format Bawaan saat Kontak Dipilih:',
+                            style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5, fontWeight: FontWeight.w600),
+                          ),
+                          const SizedBox(height: 6),
                           Row(
                             children: [
                               Expanded(
-                                child: TextField(
-                                  controller: roleCtrl,
-                                  style: const TextStyle(color: Colors.white, fontSize: 13),
-                                  decoration: InputDecoration(
-                                    labelText: 'Jabatan / Keterangan (Opsional)',
-                                    labelStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
-                                    filled: true,
-                                    fillColor: const Color(0xFF1E293B),
-                                    isDense: true,
-                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
-                                  ),
+                                child: _buildBoAttachmentOptionChip(
+                                  label: 'PDF (.pdf)',
+                                  icon: Icons.picture_as_pdf_rounded,
+                                  iconColor: const Color(0xFFF87171),
+                                  activeColor: const Color(0xFF38BDF8),
+                                  selected: defaultPdf,
+                                  disabled: isSaving,
+                                  compact: true,
+                                  onTap: () => setDialogState(() => defaultPdf = !defaultPdf),
                                 ),
                               ),
-                              const SizedBox(width: 10),
+                              const SizedBox(width: 8),
                               Expanded(
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF1E293B),
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: DropdownButtonHideUnderline(
-                                    child: DropdownButton<String>(
-                                      value: selectedFileType,
-                                      isExpanded: true,
-                                      dropdownColor: const Color(0xFF1E293B),
-                                      style: const TextStyle(color: Colors.white, fontSize: 12.5),
-                                      items: const [
-                                        DropdownMenuItem(value: 'pdf', child: Text('📄 Default: File PDF (.pdf)')),
-                                        DropdownMenuItem(value: 'excel', child: Text('📊 Default: File Excel (.xlsx)')),
-                                        DropdownMenuItem(value: 'both', child: Text('📄📊 Default: PDF & Excel')),
-                                      ],
-                                      onChanged: (val) {
-                                        if (val != null) setDialogState(() => selectedFileType = val);
-                                      },
-                                    ),
-                                  ),
+                                child: _buildBoAttachmentOptionChip(
+                                  label: 'Excel (.xlsx)',
+                                  icon: Icons.table_view_rounded,
+                                  iconColor: const Color(0xFF4ADE80),
+                                  activeColor: const Color(0xFF25D366),
+                                  selected: defaultExcel,
+                                  disabled: isSaving,
+                                  compact: true,
+                                  onTap: () => setDialogState(() => defaultExcel = !defaultExcel),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: _buildBoAttachmentOptionChip(
+                                  label: 'Foto PNG',
+                                  icon: Icons.image_rounded,
+                                  iconColor: Colors.amberAccent,
+                                  activeColor: Colors.amberAccent,
+                                  selected: defaultPng,
+                                  disabled: isSaving,
+                                  compact: true,
+                                  onTap: () => setDialogState(() => defaultPng = !defaultPng),
                                 ),
                               ),
                             ],
@@ -2122,7 +2187,9 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
                                       phoneCtrl.clear();
                                       roleCtrl.clear();
                                       templateCtrl.clear();
-                                      selectedFileType = 'pdf';
+                                      defaultPdf = true;
+                                      defaultExcel = false;
+                                      defaultPng = false;
                                     });
                                   },
                                   child: const Text('Batal Edit', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12)),
@@ -2153,7 +2220,11 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
                                             phone: phone,
                                             role: roleCtrl.text.trim(),
                                             template: templateCtrl.text.trim(),
-                                            defaultFileType: selectedFileType,
+                                            defaultFileType: BoWaContact.encodeDefaultFileTypes(
+                                              pdf: defaultPdf,
+                                              excel: defaultExcel,
+                                              png: defaultPng,
+                                            ),
                                           );
                                           await _firebaseService.saveBoWaContact(contact);
                                           if (contact.id.isNotEmpty) {
@@ -2174,7 +2245,9 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
                                             phoneCtrl.clear();
                                             roleCtrl.clear();
                                             templateCtrl.clear();
-                                            selectedFileType = 'pdf';
+                                            defaultPdf = true;
+                                            defaultExcel = false;
+                                            defaultPng = false;
                                             editingContactId = null;
                                             isSaving = false;
                                           });
@@ -2225,12 +2298,12 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
                             separatorBuilder: (_, __) => const SizedBox(height: 6),
                             itemBuilder: (_, idx) {
                               final c = list[idx];
-                              final typeLabel = c.defaultFileType == 'both'
-                                  ? 'PDF & EXCEL'
-                                  : (c.defaultFileType == 'excel' ? 'EXCEL' : 'PDF');
-                              final typeColor = c.defaultFileType == 'excel'
+                              final typeLabel = c.formatBadgeLabel.toUpperCase();
+                              final typeColor = c.includeExcelByDefault && !c.includePdfByDefault && !c.includePngByDefault
                                   ? const Color(0xFF4ADE80)
-                                  : (c.defaultFileType == 'both' ? Colors.amberAccent : const Color(0xFFF87171));
+                                  : (c.includePngByDefault && !c.includePdfByDefault && !c.includeExcelByDefault
+                                      ? Colors.amberAccent
+                                      : const Color(0xFFF87171));
                               return Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                                 decoration: BoxDecoration(
@@ -2284,7 +2357,9 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
                                           phoneCtrl.text = c.phone;
                                           roleCtrl.text = c.role;
                                           templateCtrl.text = c.template;
-                                          selectedFileType = c.defaultFileType;
+                                          defaultPdf = c.includePdfByDefault;
+                                          defaultExcel = c.includeExcelByDefault;
+                                          defaultPng = c.includePngByDefault;
                                         });
                                       },
                                     ),
@@ -2612,7 +2687,7 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
                                 Icon(Icons.send_to_mobile_rounded, color: Color(0xFF4ADE80), size: 16),
                                 SizedBox(width: 6),
                                 Text(
-                                  'Kirim WA (PDF/Excel)',
+                                  'Kirim WA (PDF/Excel/PNG)',
                                   style: TextStyle(color: Color(0xFF4ADE80), fontSize: 12, fontWeight: FontWeight.bold),
                                 ),
                               ],

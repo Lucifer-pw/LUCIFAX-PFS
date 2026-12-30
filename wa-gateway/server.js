@@ -33,7 +33,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.419'; // v3.3.419 - Dukungan perintah SEND_DOCUMENT_FILES (kirim file PDF & Excel Laporan BO Bulanan via WhatsApp)
+const GATEWAY_VERSION = '3.3.420'; // v3.3.420 - Dukung pengiriman Foto PNG langsung di chat WA pada SEND_DOCUMENT_FILES (PDF, Excel, & Foto PNG)
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
@@ -3474,14 +3474,23 @@ firebaseAdapter.listenToCommands(async (cmd, data) => {
         const fileName = String(att.fileName || 'Laporan.pdf').trim();
         const mimetype = String(att.mimetype || 'application/pdf').trim();
         const caption = String(att.caption || '').trim();
+        const sendAs = String(att.sendAs || 'document').toLowerCase();
 
-        const ok = await wavisEngine.sendDocumentReply(
-          targetJid,
-          { buffer: buf, mimetype, fileName, caption },
-          caption,
-          null,
-          cleanP
-        );
+        const ok = sendAs === 'image'
+          ? await wavisEngine.sendImageReply(
+              targetJid,
+              { buffer: buf, mimetype, fileName, caption },
+              caption,
+              null,
+              cleanP
+            )
+          : await wavisEngine.sendDocumentReply(
+              targetJid,
+              { buffer: buf, mimetype, fileName, caption },
+              caption,
+              null,
+              cleanP
+            );
         if (ok) sentCount++;
         else failedCount++;
       } catch (docErr) {
