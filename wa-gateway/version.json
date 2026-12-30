@@ -1,7 +1,7 @@
 {
-  "gateway": "3.3.420",
+  "gateway": "3.3.421",
   "files": {
-    "server.js": "3.3.420",
+    "server.js": "3.3.421",
     "autonomous-po-processor.js": "3.3.415",
     "wavis-interactive-engine.js": "3.3.420",
     "wavis-pdf-generator.js": "3.3.416",
@@ -14,6 +14,6 @@
     "update.sh": "3.3.398",
     "update.bat": "3.3.398"
   },
-  "updatedAt": "2026-12-30",
-  "changelog": "v3.3.420: Tambahkan metode sendImageReply & dukungan sendAs='image' pada SEND_DOCUMENT_FILES agar Foto PNG Laporan BO Bulanan tampil langsung di chat WA (mendukung kombinasi PDF, Excel, dan Foto PNG)."
+  "updatedAt": "2026-12-31",
+  "changelog": "v3.3.421: Mode Cara A pada SEND_DOCUMENT_FILES — jika kirim 1 file/foto saja, teks pengantar otomatis menempel sebagai caption (1 chat utuh); jika >= 2 file, teks pengantar tampil di atas diikuti semua lampiran."
 }

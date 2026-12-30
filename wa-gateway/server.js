@@ -33,7 +33,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.420'; // v3.3.420 - Dukung pengiriman Foto PNG langsung di chat WA pada SEND_DOCUMENT_FILES (PDF, Excel, & Foto PNG)
+const GATEWAY_VERSION = '3.3.421'; // v3.3.421 - Cara A pada SEND_DOCUMENT_FILES: 1 lampiran gabung jadi 1 chat (caption), >=2 lampiran pakai pengantar di atas
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
@@ -3451,9 +3451,13 @@ firebaseAdapter.listenToCommands(async (cmd, data) => {
     const textToSend = String(data?.text || '').trim();
     const attachments = Array.isArray(data?.attachments) ? data.attachments : [];
 
-    console.log(`[COMMAND SEND_DOCUMENT_FILES] 🚀 Mengirim pesan + ${attachments.length} dokumen ke +${cleanP} (${targetJid})...`);
+    // Cara A: Jika hanya ada 1 lampiran + teks pengantar, jadikan teks sebagai caption lampiran tersebut (1 chat utuh).
+    // Jika 0 lampiran atau >= 2 lampiran, kirim teks pengantar terpisah di atas lalu susul semua file di bawahnya.
+    const mergeSingleCaption = attachments.length === 1 && Boolean(textToSend);
 
-    if (textToSend) {
+    console.log(`[COMMAND SEND_DOCUMENT_FILES] 🚀 Mengirim pesan + ${attachments.length} dokumen ke +${cleanP} (${targetJid}) [Mode: ${mergeSingleCaption ? '1-Chat Caption' : 'Header + Lampiran'}]...`);
+
+    if (textToSend && !mergeSingleCaption) {
       await wavisEngine.sendReply(targetJid, textToSend, null, cleanP);
     }
 
@@ -3465,7 +3469,9 @@ firebaseAdapter.listenToCommands(async (cmd, data) => {
           failedCount++;
           continue;
         }
-        await new Promise(r => setTimeout(r, 1500));
+        if (!mergeSingleCaption) {
+          await new Promise(r => setTimeout(r, 1500));
+        }
         const buf = Buffer.from(String(att.base64), 'base64');
         if (buf.length === 0) {
           failedCount++;
@@ -3473,7 +3479,7 @@ firebaseAdapter.listenToCommands(async (cmd, data) => {
         }
         const fileName = String(att.fileName || 'Laporan.pdf').trim();
         const mimetype = String(att.mimetype || 'application/pdf').trim();
-        const caption = String(att.caption || '').trim();
+        const caption = mergeSingleCaption ? textToSend : String(att.caption || '').trim();
         const sendAs = String(att.sendAs || 'document').toLowerCase();
 
         const ok = sendAs === 'image'
@@ -3497,6 +3503,10 @@ firebaseAdapter.listenToCommands(async (cmd, data) => {
         console.error('[COMMAND SEND_DOCUMENT_FILES ERROR]', docErr.message);
         failedCount++;
       }
+    }
+
+    if (mergeSingleCaption && sentCount === 0 && textToSend) {
+      await wavisEngine.sendReply(targetJid, textToSend, null, cleanP);
     }
 
     console.log(`[COMMAND SEND_DOCUMENT_FILES] ✅ Selesai kirim ke +${cleanP} (terkirim: ${sentCount}, gagal: ${failedCount}).`);
