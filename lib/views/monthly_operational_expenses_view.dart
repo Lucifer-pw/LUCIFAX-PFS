@@ -11,7 +11,10 @@ import 'package:printing/printing.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../models/bo_wa_contact.dart';
 import '../providers/auth_provider.dart';
+import '../services/firebase_service.dart';
 
 class MonthlyOperationalExpensesView extends StatefulWidget {
   const MonthlyOperationalExpensesView({super.key});
@@ -22,6 +25,7 @@ class MonthlyOperationalExpensesView extends StatefulWidget {
 
 class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpensesView> {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
+  final FirebaseService _firebaseService = FirebaseService();
   final NumberFormat _currency = NumberFormat.currency(
     locale: 'id_ID',
     symbol: 'Rp ',
@@ -959,15 +963,14 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
   // -------------------------------------------------------------------
   // EXPORT EXCEL (.xlsx)
   // -------------------------------------------------------------------
-  Future<void> _exportToExcel() async {
-    try {
-      final sheetName = 'BO BULAN $_monthYearTitle';
-      var excel = excel_pkg.Excel.createExcel();
-      excel_pkg.Sheet sheetObject = excel[sheetName];
-      excel.setDefaultSheet(sheetName);
+  Future<Uint8List?> _buildExcelBytes() async {
+    final sheetName = 'BO BULAN $_monthYearTitle';
+    var excel = excel_pkg.Excel.createExcel();
+    excel_pkg.Sheet sheetObject = excel[sheetName];
+    excel.setDefaultSheet(sheetName);
 
-      final cellBorder = excel_pkg.Border(
-        borderStyle: excel_pkg.BorderStyle.Thin,
+    final cellBorder = excel_pkg.Border(
+      borderStyle: excel_pkg.BorderStyle.Thin,
         borderColorHex: excel_pkg.ExcelColor.fromHexString('#000000'),
       );
 
@@ -1119,10 +1122,15 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
       sheetObject.setColumnWidth(2, 25.0);
 
       List<int>? fileBytes = excel.encode();
-      if (fileBytes != null) {
-        final bytes = Uint8List.fromList(fileBytes);
-        final fileName = 'BIAYA OPERASIONAL BULAN $_monthYearTitle.xlsx';
+      if (fileBytes == null) return null;
+      return Uint8List.fromList(fileBytes);
+  }
 
+  Future<void> _exportToExcel() async {
+    try {
+      final bytes = await _buildExcelBytes();
+      if (bytes != null) {
+        final fileName = 'BIAYA OPERASIONAL BULAN $_monthYearTitle.xlsx';
         await Printing.sharePdf(bytes: bytes, filename: fileName);
       }
     } catch (e) {
@@ -1137,17 +1145,16 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
   // -------------------------------------------------------------------
   // CETAK PDF
   // -------------------------------------------------------------------
-  Future<void> _printPdf() async {
-    try {
-      final doc = pw.Document();
+  Future<Uint8List> _buildPdfBytes() async {
+    final doc = pw.Document();
 
-      doc.addPage(
-        pw.MultiPage(
-          pageFormat: PdfPageFormat.a4,
-          margin: const pw.EdgeInsets.all(24),
-          build: (pw.Context context) {
-            return [
-              // Header Document
+    doc.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.all(24),
+        build: (pw.Context context) {
+          return [
+            // Header Document
               pw.Row(
                 mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                 children: [
@@ -1300,11 +1307,16 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
         ),
       );
 
+      return await doc.save();
+  }
+
+  Future<void> _printPdf() async {
+    try {
       final fileName = 'BIAYA OPERASIONAL BULAN $_monthYearTitle.pdf';
       SystemChrome.setApplicationSwitcherDescription(
         ApplicationSwitcherDescription(label: 'BIAYA OPERASIONAL BULAN $_monthYearTitle'),
       );
-      final pdfBytes = await doc.save();
+      final pdfBytes = await _buildPdfBytes();
       await Printing.sharePdf(
         bytes: pdfBytes,
         filename: fileName,
@@ -1316,6 +1328,993 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
         );
       }
     }
+  }
+
+  // -------------------------------------------------------------------
+  // KIRIM WHATSAPP + LAMPIRAN PDF / EXCEL (KOLEKSI TERPISAH: bo_wa_contacts)
+  // -------------------------------------------------------------------
+  static const String _defaultBoWaTemplate =
+      '{salam} {nama}\n'
+      'Izin mengirimkan Laporan Biaya Operasional Bulanan periode *{periode}*:\n\n'
+      '• Total Biaya Operasional: {bo}\n'
+      '• Total Biaya Of Country: {of_country}\n'
+      '• *Grand Total: {grand_total}*\n\n'
+      'File laporan terlampir di bawah. Terima kasih.';
+
+  String _cleanWaPhone(String p) {
+    var clean = p.replaceAll(RegExp(r'\D'), '');
+    if (clean.startsWith('08')) {
+      clean = '628${clean.substring(2)}';
+    } else if (clean.startsWith('8')) {
+      clean = '62$clean';
+    }
+    return clean;
+  }
+
+  String _renderBoWaMessage({
+    required String greeting,
+    required BoWaContact? contact,
+  }) {
+    final periodeCap = '${_monthNames[_selectedMonth - 1]} $_selectedYear';
+    final nameStr = (contact?.name ?? '').trim();
+    final greetPrefix = greeting == '(Tanpa Sapaan)' ? '' : greeting.trim();
+    final rawTemplate = (contact?.template ?? '').trim().isNotEmpty
+        ? contact!.template.trim()
+        : _defaultBoWaTemplate;
+
+    String rendered = rawTemplate
+        .replaceAll('{salam}', greetPrefix)
+        .replaceAll('{nama}', nameStr)
+        .replaceAll('{periode}', periodeCap)
+        .replaceAll('{PERIODE}', _monthYearTitle)
+        .replaceAll('{bo}', _currency.format(_totalOperational))
+        .replaceAll('{of_country}', _currency.format(_totalOfCountry))
+        .replaceAll('{grand_total}', _currency.format(_grandTotal))
+        .replaceAll('{total}', _currency.format(_grandTotal));
+
+    // Rapikan spasi ganda jika {salam} atau {nama} kosong di baris awal
+    rendered = rendered
+        .split('\n')
+        .map((line) => line.replaceAll(RegExp(r' {2,}'), ' ').trimRight())
+        .join('\n')
+        .trim();
+    return rendered;
+  }
+
+  void _showSendBoWaDialog() {
+    BoWaContact? selectedContact;
+    String? lastSyncedContactId;
+    String selectedGreeting = 'Assalammualaikum';
+    final phoneCtrl = TextEditingController();
+    final customMessageCtrl = TextEditingController();
+    bool userEditedMessage = false;
+    bool includePdf = true;
+    bool includeExcel = false;
+    bool isSendingWa = false;
+
+    final List<String> greetings = [
+      'Assalammualaikum',
+      'Selamat Pagi',
+      'Selamat Siang',
+      'Selamat Sore',
+      'Selamat Malam',
+      'Halo',
+      '(Tanpa Sapaan)',
+    ];
+
+    customMessageCtrl.text = _renderBoWaMessage(
+      greeting: selectedGreeting,
+      contact: null,
+    );
+
+    showDialog(
+      context: context,
+      builder: (dialogCtx) {
+        return StreamBuilder<List<BoWaContact>>(
+          stream: _firebaseService.streamBoWaContacts(),
+          builder: (context, snapshot) {
+            final contacts = snapshot.data ?? [];
+
+            return StatefulBuilder(
+              builder: (context, setDialogState) {
+                if (selectedContact != null) {
+                  final updatedMatch = contacts.where((c) => c.id == selectedContact!.id).toList();
+                  if (updatedMatch.isNotEmpty) {
+                    selectedContact = updatedMatch.first;
+                  } else {
+                    selectedContact = null;
+                  }
+                }
+                if (selectedContact == null && contacts.isNotEmpty) {
+                  selectedContact = contacts.first;
+                }
+
+                if (selectedContact != null && lastSyncedContactId != selectedContact!.id) {
+                  lastSyncedContactId = selectedContact!.id;
+                  phoneCtrl.text = selectedContact!.phone;
+                  includePdf = selectedContact!.includePdfByDefault;
+                  includeExcel = selectedContact!.includeExcelByDefault;
+                  if (!userEditedMessage) {
+                    customMessageCtrl.text = _renderBoWaMessage(
+                      greeting: selectedGreeting,
+                      contact: selectedContact,
+                    );
+                  }
+                }
+
+                final periodeCap = '${_monthNames[_selectedMonth - 1]} $_selectedYear';
+                final fileCount = (includePdf ? 1 : 0) + (includeExcel ? 1 : 0);
+
+                return AlertDialog(
+                  backgroundColor: const Color(0xFF1E293B),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  title: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Expanded(
+                        child: Row(
+                          children: [
+                            Icon(Icons.send_to_mobile_rounded, color: Color(0xFF25D366), size: 22),
+                            SizedBox(width: 10),
+                            Flexible(
+                              child: Text(
+                                'Kirim WA Laporan BO Bulanan',
+                                style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded, color: Color(0xFF94A3B8)),
+                        onPressed: isSendingWa ? null : () => Navigator.pop(dialogCtx),
+                      ),
+                    ],
+                  ),
+                  content: SizedBox(
+                    width: 560,
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // Periode Summary Chip
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0F172A),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: const Color(0xFF0284C7).withOpacity(0.45)),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  'Periode: $periodeCap',
+                                  style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 12, fontWeight: FontWeight.bold),
+                                ),
+                                Text(
+                                  'Grand Total: ${_currency.format(_grandTotal)}',
+                                  style: const TextStyle(color: Colors.greenAccent, fontSize: 12, fontWeight: FontWeight.bold),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+
+                          // Dropdown Kontak Khusus BO + Tombol Kelola Kontak
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                'Pilih Kontak WhatsApp (BO) *',
+                                style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                              ),
+                              TextButton.icon(
+                                onPressed: isSendingWa
+                                    ? null
+                                    : () => _showManageBoContactsDialog(
+                                          onContactSavedOrUpdated: (saved) {
+                                            setDialogState(() {
+                                              selectedContact = saved;
+                                              lastSyncedContactId = null;
+                                              userEditedMessage = false;
+                                            });
+                                          },
+                                        ),
+                                icon: const Icon(Icons.person_add_rounded, color: Color(0xFF38BDF8), size: 16),
+                                label: const Text(
+                                  'Kelola Daftar Kontak',
+                                  style: TextStyle(color: Color(0xFF38BDF8), fontSize: 12, fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                            ],
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0F172A),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: const Color(0xFF334155)),
+                            ),
+                            child: DropdownButtonHideUnderline(
+                              child: DropdownButton<String>(
+                                value: selectedContact?.id,
+                                isExpanded: true,
+                                dropdownColor: const Color(0xFF0F172A),
+                                hint: const Text(
+                                  'Belum ada kontak BO — klik Kelola Daftar Kontak',
+                                  style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
+                                ),
+                                style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
+                                items: contacts.map((c) {
+                                  final badge = c.defaultFileType == 'both'
+                                      ? 'PDF+Excel'
+                                      : (c.defaultFileType == 'excel' ? 'Excel' : 'PDF');
+                                  return DropdownMenuItem<String>(
+                                    value: c.id,
+                                    child: Text(
+                                      '${c.name} (${c.phone})${c.role.isNotEmpty ? ' - ${c.role}' : ''} [$badge]',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  );
+                                }).toList(),
+                                onChanged: isSendingWa
+                                    ? null
+                                    : (val) {
+                                        if (val == null) return;
+                                        final chosen = contacts.firstWhere((c) => c.id == val);
+                                        setDialogState(() {
+                                          selectedContact = chosen;
+                                          lastSyncedContactId = chosen.id;
+                                          phoneCtrl.text = chosen.phone;
+                                          includePdf = chosen.includePdfByDefault;
+                                          includeExcel = chosen.includeExcelByDefault;
+                                          userEditedMessage = false;
+                                          customMessageCtrl.text = _renderBoWaMessage(
+                                            greeting: selectedGreeting,
+                                            contact: chosen,
+                                          );
+                                        });
+                                      },
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+
+                          // Nomor WA & Salam Sapaan
+                          Row(
+                            children: [
+                              Expanded(
+                                flex: 5,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'Nomor WhatsApp (Tujuan)',
+                                      style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12, fontWeight: FontWeight.w600),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    TextFormField(
+                                      controller: phoneCtrl,
+                                      keyboardType: TextInputType.phone,
+                                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                                      decoration: InputDecoration(
+                                        hintText: 'Contoh: 081234567890',
+                                        hintStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 12),
+                                        filled: true,
+                                        fillColor: const Color(0xFF0F172A),
+                                        isDense: true,
+                                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                flex: 4,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'Salam Sapaan',
+                                      style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12, fontWeight: FontWeight.w600),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF0F172A),
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: DropdownButtonHideUnderline(
+                                        child: DropdownButton<String>(
+                                          value: selectedGreeting,
+                                          isExpanded: true,
+                                          dropdownColor: const Color(0xFF0F172A),
+                                          style: const TextStyle(color: Colors.white, fontSize: 13),
+                                          items: greetings.map((g) => DropdownMenuItem(value: g, child: Text(g))).toList(),
+                                          onChanged: isSendingWa
+                                              ? null
+                                              : (val) {
+                                                  if (val == null) return;
+                                                  setDialogState(() {
+                                                    selectedGreeting = val;
+                                                    if (!userEditedMessage) {
+                                                      customMessageCtrl.text = _renderBoWaMessage(
+                                                        greeting: selectedGreeting,
+                                                        contact: selectedContact,
+                                                      );
+                                                    }
+                                                  });
+                                                },
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+
+                          // Pilihan Lampiran File (PDF & Excel)
+                          const Text(
+                            'Lampiran File Laporan (Otomatis sesuai kontak, bisa diubah):',
+                            style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: InkWell(
+                                  onTap: isSendingWa ? null : () => setDialogState(() => includePdf = !includePdf),
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                    decoration: BoxDecoration(
+                                      color: includePdf ? const Color(0xFF0F172A) : const Color(0xFF0F172A).withOpacity(0.45),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: includePdf ? const Color(0xFF38BDF8) : const Color(0xFF334155),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Checkbox(
+                                          value: includePdf,
+                                          activeColor: const Color(0xFF38BDF8),
+                                          checkColor: Colors.black,
+                                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                          visualDensity: VisualDensity.compact,
+                                          onChanged: isSendingWa ? null : (v) => setDialogState(() => includePdf = v ?? false),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        const Icon(Icons.picture_as_pdf_rounded, color: Color(0xFFF87171), size: 17),
+                                        const SizedBox(width: 6),
+                                        const Expanded(
+                                          child: Text(
+                                            'File PDF (.pdf)',
+                                            style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.bold),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: InkWell(
+                                  onTap: isSendingWa ? null : () => setDialogState(() => includeExcel = !includeExcel),
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                    decoration: BoxDecoration(
+                                      color: includeExcel ? const Color(0xFF0F172A) : const Color(0xFF0F172A).withOpacity(0.45),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: includeExcel ? const Color(0xFF25D366) : const Color(0xFF334155),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Checkbox(
+                                          value: includeExcel,
+                                          activeColor: const Color(0xFF25D366),
+                                          checkColor: Colors.black,
+                                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                          visualDensity: VisualDensity.compact,
+                                          onChanged: isSendingWa ? null : (v) => setDialogState(() => includeExcel = v ?? false),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        const Icon(Icons.table_view_rounded, color: Color(0xFF4ADE80), size: 17),
+                                        const SizedBox(width: 6),
+                                        const Expanded(
+                                          child: Text(
+                                            'File Excel (.xlsx)',
+                                            style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.bold),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+
+                          // Pratinjau & Editor Teks Pesan WA
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                'Pratinjau Teks Pesan WhatsApp:',
+                                style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12, fontWeight: FontWeight.w600),
+                              ),
+                              Row(
+                                children: [
+                                  if (userEditedMessage)
+                                    TextButton(
+                                      onPressed: () {
+                                        setDialogState(() {
+                                          userEditedMessage = false;
+                                          customMessageCtrl.text = _renderBoWaMessage(
+                                            greeting: selectedGreeting,
+                                            contact: selectedContact,
+                                          );
+                                        });
+                                      },
+                                      style: TextButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                                        minimumSize: Size.zero,
+                                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                      child: const Text('Reset ke Template', style: TextStyle(color: Colors.amberAccent, fontSize: 11)),
+                                    ),
+                                  IconButton(
+                                    icon: const Icon(Icons.copy_rounded, color: Color(0xFF38BDF8), size: 16),
+                                    tooltip: 'Salin Pesan',
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                                    onPressed: () {
+                                      Clipboard.setData(ClipboardData(text: customMessageCtrl.text));
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(content: Text('Teks pesan WhatsApp berhasil disalin!'), backgroundColor: Colors.teal),
+                                      );
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          TextFormField(
+                            controller: customMessageCtrl,
+                            maxLines: 6,
+                            style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 12.5, fontFamily: 'monospace'),
+                            decoration: InputDecoration(
+                              filled: true,
+                              fillColor: const Color(0xFF0F172A),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                borderSide: const BorderSide(color: Color(0xFF334155)),
+                              ),
+                            ),
+                            onChanged: (_) => userEditedMessage = true,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: isSendingWa ? null : () => Navigator.pop(dialogCtx),
+                      child: const Text('Batal', style: TextStyle(color: Color(0xFF94A3B8))),
+                    ),
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF25D366),
+                        disabledBackgroundColor: const Color(0xFF25D366).withOpacity(0.5),
+                        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      onPressed: isSendingWa
+                          ? null
+                          : () async {
+                              final formattedPhone = _cleanWaPhone(phoneCtrl.text.trim());
+                              if (formattedPhone.isEmpty) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('Isi nomor WhatsApp tujuan terlebih dahulu!'), backgroundColor: Colors.redAccent),
+                                );
+                                return;
+                              }
+
+                              final textToSend = customMessageCtrl.text.trim();
+                              if (!includePdf && !includeExcel) {
+                                final waAppUrl = 'whatsapp://send?phone=$formattedPhone&text=${Uri.encodeComponent(textToSend)}';
+                                try {
+                                  await launchUrl(Uri.parse(waAppUrl), mode: LaunchMode.externalApplication);
+                                } catch (_) {
+                                  final waWebUrl = 'https://wa.me/$formattedPhone?text=${Uri.encodeComponent(textToSend)}';
+                                  await launchUrl(Uri.parse(waWebUrl), mode: LaunchMode.externalApplication);
+                                }
+                                if (dialogCtx.mounted) Navigator.pop(dialogCtx);
+                                return;
+                              }
+
+                              setDialogState(() => isSendingWa = true);
+                              try {
+                                final gwSnap = await _db.collection('wa_bot_session').doc('gateway').get();
+                                final gwStatus = (gwSnap.data()?['status'] ?? '').toString().toUpperCase();
+                                if (gwStatus != 'CONNECTED') {
+                                  if (dialogCtx.mounted) setDialogState(() => isSendingWa = false);
+                                  if (mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text('WA Gateway sedang tidak CONNECTED. Nyalakan Gateway terlebih dahulu atau hapus centang file untuk kirim teks saja.'),
+                                        backgroundColor: Colors.orangeAccent,
+                                      ),
+                                    );
+                                  }
+                                  return;
+                                }
+
+                                final List<Map<String, dynamic>> attachments = [];
+                                if (includePdf) {
+                                  final pdfBytes = await _buildPdfBytes();
+                                  attachments.add({
+                                    'fileName': 'BIAYA OPERASIONAL BULAN $_monthYearTitle.pdf',
+                                    'mimetype': 'application/pdf',
+                                    'base64': base64Encode(pdfBytes),
+                                    'caption': '📄 Laporan Biaya Operasional Bulan $_monthYearTitle (PDF)',
+                                  });
+                                }
+                                if (includeExcel) {
+                                  final excelBytes = await _buildExcelBytes();
+                                  if (excelBytes != null) {
+                                    attachments.add({
+                                      'fileName': 'BIAYA OPERASIONAL BULAN $_monthYearTitle.xlsx',
+                                      'mimetype': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                                      'base64': base64Encode(excelBytes),
+                                      'caption': '📊 Laporan Biaya Operasional Bulan $_monthYearTitle (Excel)',
+                                    });
+                                  }
+                                }
+
+                                await _db.collection('wa_bot_session').doc('gateway_command').set({
+                                  'command': 'SEND_DOCUMENT_FILES',
+                                  'phone': formattedPhone,
+                                  'text': textToSend,
+                                  'attachments': attachments,
+                                  'executed': false,
+                                  'createdAt': FieldValue.serverTimestamp(),
+                                });
+
+                                if (dialogCtx.mounted) Navigator.pop(dialogCtx);
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('✅ Perintah kirim teks + ${attachments.length} file laporan dikirim ke L-W.A.V.I.S!'),
+                                      backgroundColor: const Color(0xFF16A34A),
+                                    ),
+                                  );
+                                }
+                              } catch (e) {
+                                if (dialogCtx.mounted) setDialogState(() => isSendingWa = false);
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('Gagal mengirim laporan ke Gateway: $e'), backgroundColor: Colors.redAccent),
+                                  );
+                                }
+                              }
+                            },
+                      icon: isSendingWa
+                          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                          : const Icon(Icons.send_rounded, color: Colors.white, size: 18),
+                      label: Text(
+                        isSendingWa
+                            ? 'Mengirim...'
+                            : (fileCount > 0 ? 'Kirim Teks + $fileCount File (L-W.A.V.I.S)' : 'Kirim Teks WA'),
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+
+  void _showManageBoContactsDialog({void Function(BoWaContact saved)? onContactSavedOrUpdated}) {
+    final nameCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    final roleCtrl = TextEditingController();
+    final templateCtrl = TextEditingController();
+    String selectedFileType = 'pdf'; // 'pdf', 'excel', 'both'
+    String? editingContactId;
+    bool isSaving = false;
+
+    showDialog(
+      context: context,
+      builder: (dialogCtx) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              backgroundColor: const Color(0xFF1E293B),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              title: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.contacts_rounded, color: Color(0xFF38BDF8), size: 20),
+                      SizedBox(width: 10),
+                      Text('Kelola Kontak WA (BO Bulanan)', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+                    ],
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded, color: Color(0xFF94A3B8)),
+                    onPressed: () => Navigator.pop(dialogCtx),
+                  ),
+                ],
+              ),
+              content: SizedBox(
+                width: 600,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Form Tambah / Edit Kontak BO
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0F172A),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFF334155)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            editingContactId != null ? 'Edit Kontak BO' : 'Tambah Kontak BO Baru',
+                            style: const TextStyle(color: Color(0xFF38BDF8), fontWeight: FontWeight.bold, fontSize: 13),
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: nameCtrl,
+                                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                                  decoration: InputDecoration(
+                                    labelText: 'Nama (cth: Pak BC / Bu Septi)',
+                                    labelStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                                    filled: true,
+                                    fillColor: const Color(0xFF1E293B),
+                                    isDense: true,
+                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: TextField(
+                                  controller: phoneCtrl,
+                                  keyboardType: TextInputType.phone,
+                                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                                  decoration: InputDecoration(
+                                    labelText: 'Nomor WA (cth: 08123456789)',
+                                    labelStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                                    filled: true,
+                                    fillColor: const Color(0xFF1E293B),
+                                    isDense: true,
+                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: roleCtrl,
+                                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                                  decoration: InputDecoration(
+                                    labelText: 'Jabatan / Keterangan (Opsional)',
+                                    labelStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                                    filled: true,
+                                    fillColor: const Color(0xFF1E293B),
+                                    isDense: true,
+                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF1E293B),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: DropdownButtonHideUnderline(
+                                    child: DropdownButton<String>(
+                                      value: selectedFileType,
+                                      isExpanded: true,
+                                      dropdownColor: const Color(0xFF1E293B),
+                                      style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                                      items: const [
+                                        DropdownMenuItem(value: 'pdf', child: Text('📄 Default: File PDF (.pdf)')),
+                                        DropdownMenuItem(value: 'excel', child: Text('📊 Default: File Excel (.xlsx)')),
+                                        DropdownMenuItem(value: 'both', child: Text('📄📊 Default: PDF & Excel')),
+                                      ],
+                                      onChanged: (val) {
+                                        if (val != null) setDialogState(() => selectedFileType = val);
+                                      },
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                'Template Pesan Tersimpan (Opsional)',
+                                style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5, fontWeight: FontWeight.w600),
+                              ),
+                              TextButton(
+                                onPressed: () {
+                                  setDialogState(() {
+                                    templateCtrl.text = _defaultBoWaTemplate;
+                                  });
+                                },
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                child: const Text(
+                                  'Isi Contoh Template',
+                                  style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11, fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          TextField(
+                            controller: templateCtrl,
+                            maxLines: 3,
+                            style: const TextStyle(color: Colors.white, fontSize: 12),
+                            decoration: InputDecoration(
+                              hintText: 'Kosongkan untuk pakai template standar. Placeholder: {salam} {nama} {periode} {bo} {of_country} {grand_total}',
+                              hintStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 11),
+                              filled: true,
+                              fillColor: const Color(0xFF1E293B),
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              if (editingContactId != null) ...[
+                                TextButton(
+                                  onPressed: () {
+                                    setDialogState(() {
+                                      editingContactId = null;
+                                      nameCtrl.clear();
+                                      phoneCtrl.clear();
+                                      roleCtrl.clear();
+                                      templateCtrl.clear();
+                                      selectedFileType = 'pdf';
+                                    });
+                                  },
+                                  child: const Text('Batal Edit', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12)),
+                                ),
+                                const SizedBox(width: 8),
+                              ],
+                              ElevatedButton.icon(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF38BDF8),
+                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                                ),
+                                onPressed: isSaving
+                                    ? null
+                                    : () async {
+                                        final name = nameCtrl.text.trim();
+                                        final phone = phoneCtrl.text.trim();
+                                        if (name.isEmpty || phone.isEmpty) {
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            const SnackBar(content: Text('Nama dan Nomor WA tidak boleh kosong!'), backgroundColor: Colors.redAccent),
+                                          );
+                                          return;
+                                        }
+                                        setDialogState(() => isSaving = true);
+                                        try {
+                                          final contact = BoWaContact(
+                                            id: editingContactId ?? '',
+                                            name: name,
+                                            phone: phone,
+                                            role: roleCtrl.text.trim(),
+                                            template: templateCtrl.text.trim(),
+                                            defaultFileType: selectedFileType,
+                                          );
+                                          await _firebaseService.saveBoWaContact(contact);
+                                          if (contact.id.isNotEmpty) {
+                                            onContactSavedOrUpdated?.call(contact);
+                                          }
+                                          if (mounted) {
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              SnackBar(
+                                                content: Text(editingContactId != null
+                                                    ? '✅ Kontak "$name" diperbarui!'
+                                                    : '✅ Kontak "$name" disimpan!'),
+                                                backgroundColor: Colors.teal,
+                                              ),
+                                            );
+                                          }
+                                          setDialogState(() {
+                                            nameCtrl.clear();
+                                            phoneCtrl.clear();
+                                            roleCtrl.clear();
+                                            templateCtrl.clear();
+                                            selectedFileType = 'pdf';
+                                            editingContactId = null;
+                                            isSaving = false;
+                                          });
+                                        } catch (e) {
+                                          setDialogState(() => isSaving = false);
+                                          if (mounted) {
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              SnackBar(content: Text('Gagal menyimpan kontak: $e'), backgroundColor: Colors.redAccent),
+                                            );
+                                          }
+                                        }
+                                      },
+                                icon: isSaving
+                                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black))
+                                    : Icon(editingContactId != null ? Icons.check_rounded : Icons.add_rounded, color: Colors.black, size: 16),
+                                label: Text(
+                                  isSaving ? 'Menyimpan...' : (editingContactId != null ? 'Update Kontak' : 'Simpan Kontak'),
+                                  style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 12),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Daftar Kontak BO Tersimpan
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 220),
+                      child: StreamBuilder<List<BoWaContact>>(
+                        stream: _firebaseService.streamBoWaContacts(),
+                        builder: (context, snapshot) {
+                          final list = snapshot.data ?? [];
+                          if (list.isEmpty) {
+                            return const Padding(
+                              padding: EdgeInsets.all(16),
+                              child: Text(
+                                'Belum ada kontak BO Bulanan. Tambahkan Pak BC (PDF) atau Bu Septi (Excel) di form atas.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: Color(0xFF64748B), fontSize: 12),
+                              ),
+                            );
+                          }
+                          return ListView.separated(
+                            shrinkWrap: true,
+                            itemCount: list.length,
+                            separatorBuilder: (_, __) => const SizedBox(height: 6),
+                            itemBuilder: (_, idx) {
+                              final c = list[idx];
+                              final typeLabel = c.defaultFileType == 'both'
+                                  ? 'PDF & EXCEL'
+                                  : (c.defaultFileType == 'excel' ? 'EXCEL' : 'PDF');
+                              final typeColor = c.defaultFileType == 'excel'
+                                  ? const Color(0xFF4ADE80)
+                                  : (c.defaultFileType == 'both' ? Colors.amberAccent : const Color(0xFFF87171));
+                              return Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF0F172A),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: const Color(0xFF334155)),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Text(
+                                                c.name,
+                                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                                decoration: BoxDecoration(
+                                                  color: typeColor.withOpacity(0.15),
+                                                  borderRadius: BorderRadius.circular(4),
+                                                  border: Border.all(color: typeColor.withOpacity(0.5)),
+                                                ),
+                                                child: Text(
+                                                  typeLabel,
+                                                  style: TextStyle(color: typeColor, fontSize: 10, fontWeight: FontWeight.bold),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            '${c.phone}${c.role.isNotEmpty ? ' • ${c.role}' : ''}${c.template.isNotEmpty ? ' • 📝 Template khusus' : ''}',
+                                            style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.edit_outlined, color: Color(0xFF38BDF8), size: 18),
+                                      tooltip: 'Edit Kontak',
+                                      onPressed: () {
+                                        setDialogState(() {
+                                          editingContactId = c.id;
+                                          nameCtrl.text = c.name;
+                                          phoneCtrl.text = c.phone;
+                                          roleCtrl.text = c.role;
+                                          templateCtrl.text = c.template;
+                                          selectedFileType = c.defaultFileType;
+                                        });
+                                      },
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 18),
+                                      tooltip: 'Hapus Kontak',
+                                      onPressed: () => _firebaseService.deleteBoWaContact(c.id),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogCtx),
+                  child: const Text('Tutup', style: TextStyle(color: Color(0xFF94A3B8))),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
   }
 
   @override
@@ -1401,6 +2400,29 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
                                   const Icon(Icons.arrow_drop_down_rounded, color: Color(0xFF38BDF8), size: 18),
                                 ],
                               ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        // Kirim WA Laporan (PDF / Excel) Button (Mobile)
+                        InkWell(
+                          onTap: _showSendBoWaDialog,
+                          borderRadius: BorderRadius.circular(8),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            height: 34,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF25D366).withOpacity(0.18),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: const Color(0xFF25D366)),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.send_rounded, color: Color(0xFF4ADE80), size: 14),
+                                SizedBox(width: 4),
+                                Text('Kirim WA', style: TextStyle(color: Color(0xFF4ADE80), fontSize: 11, fontWeight: FontWeight.bold)),
+                              ],
                             ),
                           ),
                         ),
@@ -1567,6 +2589,32 @@ class _MonthlyOperationalExpensesViewState extends State<MonthlyOperationalExpen
                                 ),
                                 const SizedBox(width: 6),
                                 const Icon(Icons.arrow_drop_down_rounded, color: Color(0xFF38BDF8), size: 18),
+                              ],
+                            ),
+                          ),
+                        ),
+
+                        // Kirim WA Laporan (PDF / Excel) Button (Desktop)
+                        InkWell(
+                          onTap: _showSendBoWaDialog,
+                          borderRadius: BorderRadius.circular(8),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF25D366).withOpacity(0.16),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: const Color(0xFF25D366)),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.send_to_mobile_rounded, color: Color(0xFF4ADE80), size: 16),
+                                SizedBox(width: 6),
+                                Text(
+                                  'Kirim WA (PDF/Excel)',
+                                  style: TextStyle(color: Color(0xFF4ADE80), fontSize: 12, fontWeight: FontWeight.bold),
+                                ),
                               ],
                             ),
                           ),

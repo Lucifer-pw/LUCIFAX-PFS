@@ -4151,7 +4151,7 @@ class WavisInteractiveEngine {
       };
 
       const sentMsg = await sock.sendMessage(targetJid, docPayload, options);
-      console.log(`[L-W.A.V.I.S SUCCESS] 📄 File PDF "${docPayload.fileName}" berhasil dikirim ke ${targetJid}!`);
+      console.log(`[L-W.A.V.I.S SUCCESS] 📄 File dokumen "${docPayload.fileName}" berhasil dikirim ke ${targetJid}!`);
 
       if (sentMsg && sentMsg.key && sentMsg.message && typeof this.rawMessageStore === 'function') {
         const msgId = sentMsg.key.id;

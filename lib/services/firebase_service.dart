@@ -20,6 +20,7 @@ import '../models/operational_category.dart';
 import '../models/operational_payment_method.dart';
 import '../models/stock_mutation.dart';
 import '../models/wa_contact.dart';
+import '../models/bo_wa_contact.dart';
 import '../models/invoice_print_log.dart';
 import '../models/remote_print_command.dart';
 import '../models/receivable.dart';
@@ -3374,6 +3375,26 @@ class FirebaseService {
 
   Future<void> deleteWaContact(String id) async {
     await _db.collection('wa_contacts').doc(id).delete();
+  }
+
+  // ==========================================
+  // BO WA CONTACTS (SEPARATE CONTACT LIST FOR BIAYA OPERASIONAL BULANAN)
+  // ==========================================
+  Stream<List<BoWaContact>> streamBoWaContacts() {
+    return _db.collection('bo_wa_contacts').orderBy('name').snapshots().map((snapshot) {
+      return snapshot.docs.map((doc) => BoWaContact.fromFirestore(doc)).toList();
+    });
+  }
+
+  Future<void> saveBoWaContact(BoWaContact contact) async {
+    final ref = contact.id.isNotEmpty
+        ? _db.collection('bo_wa_contacts').doc(contact.id)
+        : _db.collection('bo_wa_contacts').doc();
+    await ref.set(contact.toFirestore(), SetOptions(merge: true));
+  }
+
+  Future<void> deleteBoWaContact(String id) async {
+    await _db.collection('bo_wa_contacts').doc(id).delete();
   }
 
   Future<void> seedDefaultWaContactsIfEmpty() async {

@@ -33,7 +33,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.418'; // v3.3.418 - Tandai CASUAL_CHAT & INTERACTIVE_QUERY langsung dismissed + deteksi screenshot Master Barang & QRIS
+const GATEWAY_VERSION = '3.3.419'; // v3.3.419 - Dukungan perintah SEND_DOCUMENT_FILES (kirim file PDF & Excel Laporan BO Bulanan via WhatsApp)
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
@@ -3431,6 +3431,66 @@ firebaseAdapter.listenToCommands(async (cmd, data) => {
     }
 
     console.log(`[COMMAND SEND_ERP_WA_LIST] ✅ Selesai kirim ke +${cleanP} (PDF terkirim: ${sentPdfCount}, gagal: ${failedPdfCount}).`);
+  } else if (cmd === 'SEND_DOCUMENT_FILES') {
+    if (isStandby || gatewayStatus !== 'CONNECTED' || !currentSock) {
+      console.warn('[COMMAND SEND_DOCUMENT_FILES] ⚠️ Gateway sedang STANDBY / tidak terhubung. Perintah dilewati.');
+      return;
+    }
+
+    let cleanP = String(data?.phone || '').replace(/\D/g, '');
+    if (cleanP.startsWith('08')) cleanP = '628' + cleanP.slice(2);
+    else if (cleanP.startsWith('8')) cleanP = '62' + cleanP;
+    if (!cleanP) {
+      console.warn('[COMMAND SEND_DOCUMENT_FILES] ⚠️ Nomor WhatsApp tujuan kosong.');
+      return;
+    }
+
+    const targetJid = phoneToLidMap.has(cleanP)
+      ? `${phoneToLidMap.get(cleanP)}@lid`
+      : `${cleanP}@s.whatsapp.net`;
+    const textToSend = String(data?.text || '').trim();
+    const attachments = Array.isArray(data?.attachments) ? data.attachments : [];
+
+    console.log(`[COMMAND SEND_DOCUMENT_FILES] 🚀 Mengirim pesan + ${attachments.length} dokumen ke +${cleanP} (${targetJid})...`);
+
+    if (textToSend) {
+      await wavisEngine.sendReply(targetJid, textToSend, null, cleanP);
+    }
+
+    let sentCount = 0;
+    let failedCount = 0;
+    for (const att of attachments) {
+      try {
+        if (!att || !att.base64) {
+          failedCount++;
+          continue;
+        }
+        await new Promise(r => setTimeout(r, 1500));
+        const buf = Buffer.from(String(att.base64), 'base64');
+        if (buf.length === 0) {
+          failedCount++;
+          continue;
+        }
+        const fileName = String(att.fileName || 'Laporan.pdf').trim();
+        const mimetype = String(att.mimetype || 'application/pdf').trim();
+        const caption = String(att.caption || '').trim();
+
+        const ok = await wavisEngine.sendDocumentReply(
+          targetJid,
+          { buffer: buf, mimetype, fileName, caption },
+          caption,
+          null,
+          cleanP
+        );
+        if (ok) sentCount++;
+        else failedCount++;
+      } catch (docErr) {
+        console.error('[COMMAND SEND_DOCUMENT_FILES ERROR]', docErr.message);
+        failedCount++;
+      }
+    }
+
+    console.log(`[COMMAND SEND_DOCUMENT_FILES] ✅ Selesai kirim ke +${cleanP} (terkirim: ${sentCount}, gagal: ${failedCount}).`);
   } else if (cmd === 'SEND_PAYMENT_CONFIRMATION') {
     await sendTransferPaymentConfirmationIfOffice({
       invoiceNo: data?.invoiceNo,

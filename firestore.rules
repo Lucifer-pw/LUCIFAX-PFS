@@ -209,6 +209,14 @@ service cloud.firestore {
       allow write: if isAuthenticated();
     }
 
+    // ═══════════════════════════════════════════════════
+    // 20B. BO_WA_CONTACTS — Daftar Kontak WA Laporan BO Bulanan
+    // ═══════════════════════════════════════════════════
+    match /bo_wa_contacts/{contactId} {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated();
+    }
+
 
     // ═══════════════════════════════════════════════════
     // 21. MONTHLY_TARGETS — Target Bulanan Cabang
