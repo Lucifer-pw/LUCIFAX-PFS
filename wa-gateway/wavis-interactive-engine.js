@@ -975,15 +975,18 @@ class WavisInteractiveEngine {
         return getSec(b) - getSec(a);
       });
 
+      // Sinkronisasi sumber kebenaran piutang dari koleksi receivables
+      const receivablesMap = await this._fetchReceivablesByInvoiceMap(db, allCustomerTransactions);
+
       // Filter invoice yang belum lunas (Abaikan faktur yang berstatus DIPINDAH atau LOCKED)
       const unpaidInvoices = allCustomerTransactions.filter(inv => {
         if (inv.isLocked === true) return false;
-        const st = (inv.statusTransfer || '').toUpperCase();
         const status = (inv.status || '').toUpperCase();
         const note = (inv.note || '').toUpperCase();
         const isMoved = status === 'DIPINDAH' || note.startsWith('DIPINDAH') || Boolean(inv.movedToInvoice) || (Number(inv.grandTotal) || 0) <= 0;
-        const netTotal = Math.max(0, (Number(inv.grandTotal) || 0) - (Number(inv.returnAmount) || 0));
-        return !isMoved && st !== 'PAID' && netTotal > 0;
+        if (isMoved) return false;
+        const paySummary = this._resolveInvoicePaymentSummary(inv, receivablesMap);
+        return !paySummary.isLocked && !paySummary.isPaid && paySummary.netTotal > 0 && paySummary.remaining > 1;
       });
 
       // Urutkan faktur dari nomor invoice terkecil ke terbesar
@@ -993,39 +996,15 @@ class WavisInteractiveEngine {
         return numA - numB;
       });
 
-      const getInvPaySummary = (inv) => {
-        const netTotal = Math.max(0, (Number(inv.grandTotal) || 0) - (Number(inv.returnAmount) || 0));
-        const paid = Number(inv.transferBankDetails?.totalPaid || inv.transferBankDetails?.amount || inv.paidAmount || 0);
-        const remaining = Math.max(0, netTotal - paid);
-        return { netTotal, paid, remaining };
-      };
+      const getInvPaySummary = (inv) => this._resolveInvoicePaymentSummary(inv, receivablesMap);
 
       let totalRemaining = 0;
       unpaidInvoices.forEach(inv => {
         totalRemaining += getInvPaySummary(inv).remaining;
       });
 
-      // Cari info cicilan / pembayaran terakhir dari transaksi customer (yang tidak di-lock)
-      let lastPaymentInfo = null;
-      for (const inv of allCustomerTransactions) {
-        if (inv.isLocked === true) continue;
-        const lastAmt = Number(inv.transferBankDetails?.amount || inv.transferBankDetails?.totalPaid || inv.paidAmount || 0);
-        if (lastAmt > 0) {
-          const candidateDates = [
-            inv.transferBankDetails?.transferDate,
-            inv.transferBankDetails?.settledAt,
-            inv.transferDate,
-            inv.transferBankDetails?.rawDate,
-            inv.date,
-          ];
-          lastPaymentInfo = {
-            amount: lastAmt,
-            dates: candidateDates,
-            bank: inv.transferBankDetails?.bank || ''
-          };
-          break;
-        }
-      }
+      // Cari info cicilan / pembayaran terakhir yang valid (memverifikasi terhadap receivables agar data batal lunas tidak ikut)
+      const lastPaymentInfo = this._findLastValidPaymentInfo(allCustomerTransactions, receivablesMap);
 
       const formatPayDate = (dates) => {
         for (const raw of (dates || [])) {
@@ -1766,14 +1745,15 @@ class WavisInteractiveEngine {
       return 15;
     };
 
+    const monthlyReceivablesMap = await this._fetchReceivablesByInvoiceMap(db, monthlyInvoices);
+
     monthlyInvoices.forEach(inv => {
       const gTotal = Number(inv.grandTotal) || 0;
       totalOmset += gTotal;
 
-      const isPaid = (inv.statusTransfer || '').toUpperCase() === 'PAID';
-      if (!isPaid) {
-        const paidPart = Number(inv.transferBankDetails?.totalPaid || inv.transferBankDetails?.amount || inv.paidAmount || 0);
-        totalUnpaid += Math.max(0, gTotal - paidPart);
+      const paySummary = this._resolveInvoicePaymentSummary(inv, monthlyReceivablesMap);
+      if (!paySummary.isLocked && !paySummary.isPaid && paySummary.remaining > 1) {
+        totalUnpaid += paySummary.remaining;
         unpaidCount++;
       }
 
@@ -3535,6 +3515,150 @@ class WavisInteractiveEngine {
   }
 
   /**
+   * Mengambil dokumen receivables berdasarkan daftar invoice untuk menyamakan sumber kebenaran dengan Kartu Piutang Web/App.
+   */
+  async _fetchReceivablesByInvoiceMap(db, transactions = []) {
+    const map = {};
+    if (!db || !Array.isArray(transactions) || transactions.length === 0) return map;
+
+    const invKeys = Array.from(new Set(
+      transactions
+        .filter(t => {
+          const st = String(t.status || '').toUpperCase();
+          return st !== 'DIPINDAH' && !Boolean(t.movedToInvoice);
+        })
+        .map(t => String(t.invoiceNo || t.id || '').replace(/#/g, '').trim())
+        .filter(Boolean)
+    ));
+    if (invKeys.length === 0) return map;
+
+    try {
+      // Chunk 5 invoice -> 10 kandidat ('721' & '#721') agar aman di batas Firestore 'in' (10)
+      for (let i = 0; i < invKeys.length; i += 5) {
+        const batch = invKeys.slice(i, i + 5);
+        const candidates = [];
+        for (const k of batch) {
+          candidates.push(k);
+          candidates.push(`#${k}`);
+        }
+        let docs = [];
+        if (this.firebaseAdapter?.mode === 'admin') {
+          const snap = await db.collection('receivables').where('noInvoice', 'in', candidates).get();
+          docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        } else if (this.firebaseAdapter?.clientSdk) {
+          const { collection, query, where, getDocs } = this.firebaseAdapter.clientSdk;
+          const snap = await getDocs(query(collection(db, 'receivables'), where('noInvoice', 'in', candidates)));
+          docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        }
+        for (const doc of docs) {
+          const cleanNo = String(doc.noInvoice || '').replace(/#/g, '').trim();
+          if (cleanNo) map[cleanNo] = doc;
+        }
+      }
+    } catch (e) {
+      console.warn('[FETCH RECEIVABLES MAP WARN]', e.message);
+    }
+    return map;
+  }
+
+  /**
+   * Menghitung nominal bersih, terbayar, & sisa tagihan per faktur dengan memprioritaskan koleksi receivables
+   * serta mengabaikan transferBankDetails basi ketika faktur berstatus UNPAID.
+   */
+  _resolveInvoicePaymentSummary(tr, receivablesMap = {}) {
+    const cleanInv = String(tr.invoiceNo || tr.id || '').replace(/#/g, '').trim();
+    const rec = receivablesMap[cleanInv] || null;
+    if (tr.isLocked === true || rec?.isLocked === true) {
+      return { isLocked: true, isPaid: true, netTotal: 0, paid: 0, remaining: 0, rec };
+    }
+
+    const netFromTx = Math.max(0, (Number(tr.grandTotal) || 0) - (Number(tr.returnAmount) || 0));
+    const netFromRec = rec ? Math.max(0, (Number(rec.nominal) || 0) - (Number(rec.returnAmount) || 0)) : 0;
+    const netTotal = netFromTx > 0 ? netFromTx : netFromRec;
+
+    if (rec) {
+      const recPaymentsSum = Array.isArray(rec.payments)
+        ? rec.payments.reduce((acc, p) => acc + (Number(p?.amount) || 0), 0)
+        : 0;
+      const recPaid = Number(rec.paidAmount) > 0 ? Number(rec.paidAmount) : recPaymentsSum;
+      if (rec.isLunas === true) {
+        const paidFull = recPaid > 0 ? recPaid : netTotal;
+        return { isLocked: false, isPaid: true, netTotal, paid: paidFull, remaining: 0, rec };
+      }
+      const paid = Math.max(0, recPaid);
+      const remaining = Math.max(0, netTotal - paid);
+      const isPaid = remaining <= 1 && paid > 0;
+      return { isLocked: false, isPaid, netTotal, paid, remaining, rec };
+    }
+
+    const statusTransfer = String(tr.statusTransfer || 'UNPAID').toUpperCase();
+    if (statusTransfer === 'PAID') {
+      return { isLocked: false, isPaid: true, netTotal, paid: netTotal, remaining: 0, rec: null };
+    }
+
+    // Jika tidak ada record di receivables & statusTransfer UNPAID (bukan PARTIAL),
+    // jangan pakai sisa transferBankDetails.totalPaid yang mungkin belum terhapus setelah batal lunas.
+    const paid = statusTransfer === 'PARTIAL'
+      ? Number(tr.transferBankDetails?.totalPaid || tr.transferBankDetails?.amount || tr.paidAmount || 0)
+      : Number(tr.paidAmount || 0);
+    const remaining = Math.max(0, netTotal - paid);
+    const isPaid = remaining <= 1 && paid > 0;
+    return { isLocked: false, isPaid, netTotal, paid, remaining, rec: null };
+  }
+
+  _findLastValidPaymentInfo(allCustomerTransactions = [], receivablesMap = {}) {
+    for (const inv of allCustomerTransactions) {
+      const cleanInv = String(inv.invoiceNo || inv.id || '').replace(/#/g, '').trim();
+      const rec = receivablesMap[cleanInv] || null;
+      if (inv.isLocked === true || rec?.isLocked === true) continue;
+
+      if (rec) {
+        const recPayments = Array.isArray(rec.payments) ? rec.payments : [];
+        const recPaid = Number(rec.paidAmount) > 0
+          ? Number(rec.paidAmount)
+          : recPayments.reduce((acc, p) => acc + (Number(p?.amount) || 0), 0);
+        if (rec.isLunas === false && recPaid <= 0 && recPayments.length === 0) {
+          continue; // Pembayaran sudah dibatalkan
+        }
+        const latestPayment = recPayments.length > 0 ? recPayments[recPayments.length - 1] : null;
+        const amt = Number(latestPayment?.amount || inv.transferBankDetails?.amount || recPaid || 0);
+        if (amt > 0) {
+          return {
+            amount: amt,
+            dates: [
+              latestPayment?.date,
+              inv.transferBankDetails?.transferDate,
+              inv.transferBankDetails?.settledAt,
+              inv.transferDate,
+              inv.date,
+            ],
+            bank: inv.transferBankDetails?.bank || latestPayment?.paymentMethod || '',
+          };
+        }
+        continue;
+      }
+
+      const statusTransfer = String(inv.statusTransfer || 'UNPAID').toUpperCase();
+      if (statusTransfer === 'UNPAID') continue;
+      const lastAmt = Number(inv.transferBankDetails?.amount || inv.transferBankDetails?.totalPaid || inv.paidAmount || 0);
+      if (lastAmt > 0) {
+        return {
+          amount: lastAmt,
+          dates: [
+            inv.transferBankDetails?.transferDate,
+            inv.transferBankDetails?.settledAt,
+            inv.transferDate,
+            inv.transferBankDetails?.rawDate,
+            inv.date,
+          ],
+          bank: inv.transferBankDetails?.bank || ''
+        };
+      }
+    }
+    return null;
+  }
+
+  /**
    * Menyusun Pesan Konfirmasi Bukti Transfer + Info Sisa Piutang Customer
    */
   async buildPaymentConfirmationMessage({ invoiceNo, invoiceNos = null, amount = 0, bank = 'TRANSFER', isPartial = false, remaining = 0, senderName = 'Kak' } = {}) {
@@ -3603,10 +3727,12 @@ class WavisInteractiveEngine {
       console.warn('[PAYMENT CONFIRM RECEIVABLES WARN]', e.message);
     }
 
+    const receivablesMap = await this._fetchReceivablesByInvoiceMap(db, allCustomerTransactions);
     const unpaidList = [];
     let totalRemainingAll = 0;
 
     for (const tr of allCustomerTransactions) {
+      if (tr.isLocked === true) continue;
       const trStatus = String(tr.status || '').toUpperCase();
       const trNote = String(tr.note || '').toUpperCase();
       const grandTotal = Number(tr.grandTotal) || 0;
@@ -3618,11 +3744,10 @@ class WavisInteractiveEngine {
       if (isMoved) continue;
 
       const trInvNo = String(tr.invoiceNo || tr.id || '').replace(/\D/g, '');
-      const statusTransfer = String(tr.statusTransfer || 'UNPAID').toUpperCase();
-      if (statusTransfer === 'PAID') continue;
+      const paySummary = this._resolveInvoicePaymentSummary(tr, receivablesMap);
+      if (paySummary.isLocked || paySummary.isPaid) continue;
 
-      const paid = Number(tr.transferBankDetails?.totalPaid || 0);
-      const rem = Math.max(0, grandTotal - paid);
+      const rem = paySummary.remaining;
       if (rem <= 1) continue;
 
       totalRemainingAll += rem;
@@ -3795,15 +3920,22 @@ class WavisInteractiveEngine {
         return getSec(b) - getSec(a);
       });
 
-      const unpaidInvoices = allCustomerTransactions.filter(inv => {
-        if (inv.isLocked === true) return false;
-        const st = (inv.statusTransfer || '').toUpperCase();
-        const status = (inv.status || '').toUpperCase();
-        const note = (inv.note || '').toUpperCase();
-        const isMoved = status === 'DIPINDAH' || note.startsWith('DIPINDAH') || Boolean(inv.movedToInvoice) || (Number(inv.grandTotal) || 0) <= 0;
-        const netTotal = Math.max(0, (Number(inv.grandTotal) || 0) - (Number(inv.returnAmount) || 0));
-        return !isMoved && st !== 'PAID' && netTotal > 0;
-      });
+      const receivablesMap = await this._fetchReceivablesByInvoiceMap(db, allCustomerTransactions);
+
+      const unpaidInvoices = allCustomerTransactions
+        .filter(inv => {
+          if (inv.isLocked === true) return false;
+          const status = (inv.status || '').toUpperCase();
+          const note = (inv.note || '').toUpperCase();
+          const isMoved = status === 'DIPINDAH' || note.startsWith('DIPINDAH') || Boolean(inv.movedToInvoice) || (Number(inv.grandTotal) || 0) <= 0;
+          if (isMoved) return false;
+          const paySummary = this._resolveInvoicePaymentSummary(inv, receivablesMap);
+          return !paySummary.isLocked && !paySummary.isPaid && paySummary.netTotal > 0 && paySummary.remaining > 1;
+        })
+        .map(inv => {
+          const paySummary = this._resolveInvoicePaymentSummary(inv, receivablesMap);
+          return { ...inv, _resolvedPaid: paySummary.paid, _resolvedRemaining: paySummary.remaining };
+        });
 
       // Urutkan dari angka invoice paling kecil ke terbesar (ascending)
       unpaidInvoices.sort((a, b) => {
@@ -3814,9 +3946,7 @@ class WavisInteractiveEngine {
 
       let totalDebt = 0;
       unpaidInvoices.forEach(inv => {
-        const netTotal = Math.max(0, (Number(inv.grandTotal) || 0) - (Number(inv.returnAmount) || 0));
-        const paid = Number(inv.transferBankDetails?.totalPaid || inv.transferBankDetails?.amount || inv.paidAmount || 0);
-        totalDebt += Math.max(0, netTotal - paid);
+        totalDebt += inv._resolvedRemaining;
       });
 
       const formatCleanDate = (dates) => {
@@ -3844,25 +3974,14 @@ class WavisInteractiveEngine {
         return '-';
       };
 
-      let lastPayment = null;
-      for (const inv of allCustomerTransactions) {
-        if (inv.isLocked === true) continue;
-        const lastAmt = Number(inv.transferBankDetails?.amount || inv.transferBankDetails?.totalPaid || inv.paidAmount || 0);
-        if (lastAmt > 0) {
-          lastPayment = {
-            amount: lastAmt,
-            date: formatCleanDate([
-              inv.transferBankDetails?.transferDate,
-              inv.transferBankDetails?.settledAt,
-              inv.transferDate,
-              inv.transferBankDetails?.rawDate,
-              inv.date,
-            ]),
-            bank: inv.transferBankDetails?.bank || ''
-          };
-          break;
-        }
-      }
+      const lastPaymentInfo = this._findLastValidPaymentInfo(allCustomerTransactions, receivablesMap);
+      const lastPayment = lastPaymentInfo
+        ? {
+            amount: lastPaymentInfo.amount,
+            date: formatCleanDate(lastPaymentInfo.dates),
+            bank: lastPaymentInfo.bank || '',
+          }
+        : null;
 
       const pdfData = {
         customer: matchedCustomer,

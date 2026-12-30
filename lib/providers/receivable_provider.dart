@@ -154,23 +154,35 @@ class ReceivableProvider with ChangeNotifier {
       notifyListeners();
 
       // 4. Sync to transactions collection in Firestore
-      final invClean = noInvoice.replaceAll('#', '').trim();
-      final trStatus = willBeLunas ? 'PAID' : 'UNPAID';
-      final trDoc = await _db.collection('transactions').doc(invClean).get();
-      if (trDoc.exists) {
-        await trDoc.reference.update({
-          'statusTransfer': trStatus,
-          'transferDate': willBeLunas ? Timestamp.fromDate(paymentDate) : null,
-        });
-      } else {
-        final trSnap = await _db.collection('transactions').where('invoiceNo', isEqualTo: invClean).limit(1).get();
-        if (trSnap.docs.isNotEmpty) {
-          await trSnap.docs.first.reference.update({
+      final trStatus = willBeLunas
+          ? 'PAID'
+          : (newPaidAmount > 0 ? 'PARTIAL' : 'UNPAID');
+      final double remainingAfter =
+          (current.effectiveNominal - newPaidAmount).clamp(0.0, double.infinity);
+      await _syncTransactionPaymentFields(
+        noInvoice: noInvoice,
+        buildUpdate: (existing) {
+          final existingDetails = existing?['transferBankDetails'];
+          final Map<String, dynamic> updatedDetails = existingDetails is Map
+              ? Map<String, dynamic>.from(existingDetails)
+              : <String, dynamic>{};
+          updatedDetails['amount'] = paymentAmount;
+          updatedDetails['totalPaid'] = newPaidAmount;
+          updatedDetails['isPartial'] = !willBeLunas;
+          updatedDetails['remaining'] = willBeLunas ? 0.0 : remainingAfter;
+          updatedDetails['totalTagihan'] = current.effectiveNominal;
+          updatedDetails['transferDate'] = paymentDate.toIso8601String();
+          if ((updatedDetails['bank'] ?? '').toString().trim().isEmpty) {
+            updatedDetails['bank'] = paymentMethod;
+          }
+          return {
             'statusTransfer': trStatus,
             'transferDate': willBeLunas ? Timestamp.fromDate(paymentDate) : null,
-          });
-        }
-      }
+            if (receiptUrl != null && receiptUrl.isNotEmpty) 'transferReceiptUrl': receiptUrl,
+            'transferBankDetails': newPaidAmount > 0 ? updatedDetails : FieldValue.delete(),
+          };
+        },
+      );
 
       return true;
     } catch (e) {
@@ -373,16 +385,41 @@ class ReceivableProvider with ChangeNotifier {
       );
       notifyListeners();
 
-      final invClean = noInvoice.replaceAll('#', '').trim();
-      final trStatus = willBeLunas ? 'PAID' : 'UNPAID';
-      final trDoc = await _db.collection('transactions').doc(invClean).get();
-      if (trDoc.exists) {
-        await trDoc.reference.update({
-          'statusTransfer': trStatus,
-          'transferDate': willBeLunas ? Timestamp.fromDate(DateTime.now()) : null,
-          if (!willBeLunas) 'transferReceiptUrl': remainingLatest,
-        });
-      }
+      final trStatus = willBeLunas
+          ? 'PAID'
+          : (newPaidAmount > 0 ? 'PARTIAL' : 'UNPAID');
+      final double remainingAfter =
+          (current.effectiveNominal - newPaidAmount).clamp(0.0, double.infinity);
+      await _syncTransactionPaymentFields(
+        noInvoice: noInvoice,
+        buildUpdate: (existing) {
+          if (newPaidAmount <= 0) {
+            return {
+              'statusTransfer': 'UNPAID',
+              'transferDate': null,
+              'transferReceiptUrl': null,
+              'transferBankDetails': FieldValue.delete(),
+            };
+          }
+          final existingDetails = existing?['transferBankDetails'];
+          final Map<String, dynamic> updatedDetails = existingDetails is Map
+              ? Map<String, dynamic>.from(existingDetails)
+              : <String, dynamic>{};
+          updatedDetails['totalPaid'] = newPaidAmount;
+          updatedDetails['isPartial'] = !willBeLunas;
+          updatedDetails['remaining'] = willBeLunas ? 0.0 : remainingAfter;
+          updatedDetails['totalTagihan'] = current.effectiveNominal;
+          if (updatedPayments.isNotEmpty) {
+            updatedDetails['amount'] = updatedPayments.last.amount;
+          }
+          return {
+            'statusTransfer': trStatus,
+            'transferDate': willBeLunas ? Timestamp.fromDate(DateTime.now()) : null,
+            if (!willBeLunas) 'transferReceiptUrl': remainingLatest,
+            'transferBankDetails': updatedDetails,
+          };
+        },
+      );
 
       for (final url in deletedUrls) {
         await FirebaseService().deleteStorageUrlIfUnused(url);
@@ -456,33 +493,22 @@ class ReceivableProvider with ChangeNotifier {
       }
 
       // 3. Sync to transactions collection in Firestore
-      final invClean = noInvoice.replaceAll('#', '').trim();
       final trStatus = isLunas ? 'PAID' : 'UNPAID';
-      final trDoc = await _db.collection('transactions').doc(invClean).get();
-      if (trDoc.exists) {
-        if (!isLunas) {
-          final trUrl = trDoc.data()?['transferReceiptUrl']?.toString();
-          if (trUrl != null && trUrl.isNotEmpty) urlsToCleanup.add(trUrl);
-        }
-        await trDoc.reference.update({
+      await _syncTransactionPaymentFields(
+        noInvoice: noInvoice,
+        beforeUpdate: (data) {
+          if (!isLunas) {
+            final trUrl = data['transferReceiptUrl']?.toString();
+            if (trUrl != null && trUrl.isNotEmpty) urlsToCleanup.add(trUrl);
+          }
+        },
+        buildUpdate: (_) => {
           'statusTransfer': trStatus,
           'transferDate': isLunas ? Timestamp.fromDate(transferDate ?? DateTime.now()) : null,
           if (!isLunas) 'transferReceiptUrl': null,
-        });
-      } else {
-        final trSnap = await _db.collection('transactions').where('invoiceNo', isEqualTo: invClean).limit(1).get();
-        if (trSnap.docs.isNotEmpty) {
-          if (!isLunas) {
-            final trUrl = trSnap.docs.first.data()['transferReceiptUrl']?.toString();
-            if (trUrl != null && trUrl.isNotEmpty) urlsToCleanup.add(trUrl);
-          }
-          await trSnap.docs.first.reference.update({
-            'statusTransfer': trStatus,
-            'transferDate': isLunas ? Timestamp.fromDate(transferDate ?? DateTime.now()) : null,
-            if (!isLunas) 'transferReceiptUrl': null,
-          });
-        }
-      }
+          if (!isLunas) 'transferBankDetails': FieldValue.delete(),
+        },
+      );
 
       if (!isLunas && urlsToCleanup.isNotEmpty) {
         for (final url in urlsToCleanup.toSet()) {
@@ -516,6 +542,35 @@ class ReceivableProvider with ChangeNotifier {
       debugPrint("Error deleting receivable: $e");
       notifyListeners();
       return false;
+    }
+  }
+
+  Future<void> _syncTransactionPaymentFields({
+    required String noInvoice,
+    void Function(Map<String, dynamic> data)? beforeUpdate,
+    required Map<String, dynamic> Function(Map<String, dynamic>? existingData) buildUpdate,
+  }) async {
+    final invClean = noInvoice.replaceAll('#', '').trim();
+    if (invClean.isEmpty) return;
+
+    final trDoc = await _db.collection('transactions').doc(invClean).get();
+    if (trDoc.exists) {
+      final data = trDoc.data() ?? <String, dynamic>{};
+      beforeUpdate?.call(data);
+      await trDoc.reference.update(buildUpdate(data));
+      return;
+    }
+
+    final trSnap = await _db
+        .collection('transactions')
+        .where('invoiceNo', isEqualTo: invClean)
+        .limit(1)
+        .get();
+    if (trSnap.docs.isNotEmpty) {
+      final doc = trSnap.docs.first;
+      final data = doc.data();
+      beforeUpdate?.call(data);
+      await doc.reference.update(buildUpdate(data));
     }
   }
 

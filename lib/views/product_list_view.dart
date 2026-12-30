@@ -30,7 +30,6 @@ class _ProductListViewState extends State<ProductListView> {
   final _searchController = TextEditingController();
   String _searchQuery = "";
   bool _filterOnlyNoted = false;
-  bool _isFooterNotesExpanded = true;
 
   final _rupiahFormatter = NumberFormat.currency(
     locale: 'id_ID',
@@ -79,19 +78,19 @@ class _ProductListViewState extends State<ProductListView> {
 
   Widget _buildSummaryBadge(String title, String value, Color color, IconData icon) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
         color: const Color(0xFF1E293B),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(8),
         border: Border.all(color: color.withOpacity(0.3)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, color: color, size: 16),
-          const SizedBox(width: 8),
-          Text('$title: ', style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12)),
-          Text(value, style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 12)),
+          Icon(icon, color: color, size: 14),
+          const SizedBox(width: 6),
+          Text('$title: ', style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5)),
+          Text(value, style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 11.5)),
         ],
       ),
     );
@@ -1081,13 +1080,9 @@ class _ProductListViewState extends State<ProductListView> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final productProvider = Provider.of<ProductProvider>(context);
-
-    // Kumpulkan daftar catatan kaki unik per Kode Induk agar varian (misal ROLL & ROLL 2) tidak ganda
+  List<Product> _buildNotedProductGroups(List<Product> products) {
     final Map<String, Product> notedGroupsMap = {};
-    for (final p in productProvider.products) {
+    for (final p in products) {
       if (!p.hasStockNote) continue;
       final groupKey = p.kodeInduk.trim().isNotEmpty ? p.kodeInduk.trim().toUpperCase() : p.id.trim().toUpperCase();
       final existing = notedGroupsMap[groupKey];
@@ -1095,8 +1090,233 @@ class _ProductListViewState extends State<ProductListView> {
         notedGroupsMap[groupKey] = p;
       }
     }
-    final notedGroups = notedGroupsMap.values.toList()
-      ..sort((a, b) => a.name.compareTo(b.name));
+    return notedGroupsMap.values.toList()..sort((a, b) => a.name.compareTo(b.name));
+  }
+
+  void _showPhysicalFootnotesDialog() {
+    showDialog(
+      context: context,
+      builder: (dialogCtx) {
+        return Consumer<ProductProvider>(
+          builder: (ctx, prodProv, _) {
+            final notedGroups = _buildNotedProductGroups(prodProv.products);
+            final isMobile = MediaQuery.of(ctx).size.width < 768;
+            return AlertDialog(
+              backgroundColor: const Color(0xFF1E293B),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(color: const Color(0xFFF59E0B).withOpacity(0.45)),
+              ),
+              titlePadding: const EdgeInsets.fromLTRB(20, 16, 16, 10),
+              contentPadding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+              title: Row(
+                children: [
+                  const Icon(Icons.sticky_note_2_rounded, color: Color(0xFFFBBF24), size: 22),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Catatan Kaki Stok Fisik',
+                          style: TextStyle(color: Color(0xFFFDE68A), fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
+                        SizedBox(height: 2),
+                        Text(
+                          'Hanya pengingat selisih fisik — tidak mengubah Master Stok & Laporan Opname',
+                          style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded, color: Color(0xFF94A3B8)),
+                    onPressed: () => Navigator.pop(dialogCtx),
+                  ),
+                ],
+              ),
+              content: SizedBox(
+                width: isMobile ? double.maxFinite : 660,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          '${notedGroups.length} Item tercatat',
+                          style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                        if (notedGroups.isNotEmpty)
+                          TextButton.icon(
+                            onPressed: () {
+                              setState(() => _filterOnlyNoted = !_filterOnlyNoted);
+                              Navigator.pop(dialogCtx);
+                            },
+                            icon: Icon(
+                              _filterOnlyNoted ? Icons.filter_alt_off_rounded : Icons.filter_alt_rounded,
+                              size: 16,
+                              color: const Color(0xFFFBBF24),
+                            ),
+                            label: Text(
+                              _filterOnlyNoted ? 'Tampilkan Semua di Tabel' : 'Filter Item Ini di Tabel',
+                              style: const TextStyle(color: Color(0xFFFBBF24), fontSize: 12, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    if (notedGroups.isEmpty)
+                      Container(
+                        padding: const EdgeInsets.all(20),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0F172A),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFF334155)),
+                        ),
+                        child: const Column(
+                          children: [
+                            Icon(Icons.note_add_outlined, color: Color(0xFF64748B), size: 32),
+                            SizedBox(height: 8),
+                            Text(
+                              'Belum ada catatan kaki stok fisik.',
+                              style: TextStyle(color: Color(0xFFCBD5E1), fontWeight: FontWeight.bold, fontSize: 13),
+                            ),
+                            SizedBox(height: 4),
+                            Text(
+                              'Klik angka stok atau menu titik tiga (⋮ -> Catatan Stok / Fisik) pada barang untuk menambahkan.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: Color(0xFF64748B), fontSize: 11.5),
+                            ),
+                          ],
+                        ),
+                      )
+                    else
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 360),
+                        child: ListView.separated(
+                          shrinkWrap: true,
+                          itemCount: notedGroups.length,
+                          separatorBuilder: (_, __) => const SizedBox(height: 8),
+                          itemBuilder: (_, idx) {
+                            final item = notedGroups[idx];
+                            final diffStr = item.physicalDiff != 0
+                                ? (item.physicalDiff > 0
+                                    ? '+${item.physicalDiff.toStringAsFixed(0)}'
+                                    : item.physicalDiff.toStringAsFixed(0))
+                                : '';
+                            return Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0F172A),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: const Color(0xFF334155)),
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFF0284C7).withOpacity(0.2),
+                                                borderRadius: BorderRadius.circular(4),
+                                              ),
+                                              child: Text(
+                                                item.kodeInduk,
+                                                style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 10.5, fontWeight: FontWeight.bold),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Text(
+                                                item.name,
+                                                style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.bold),
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                            if (item.physicalDiff != 0)
+                                              Container(
+                                                margin: const EdgeInsets.only(left: 8),
+                                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: (item.physicalDiff < 0 ? Colors.redAccent : Colors.greenAccent).withOpacity(0.15),
+                                                  borderRadius: BorderRadius.circular(4),
+                                                ),
+                                                child: Text(
+                                                  'Sistem: ${item.stock.toStringAsFixed(0)} → Fisik: ${item.estimatedPhysicalStock.toStringAsFixed(0)} ($diffStr)',
+                                                  style: TextStyle(
+                                                    color: item.physicalDiff < 0 ? const Color(0xFFF87171) : const Color(0xFF4ADE80),
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.bold,
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                        if (item.stockNote.trim().isNotEmpty) ...[
+                                          const SizedBox(height: 5),
+                                          Text(
+                                            '📝 ${item.stockNote}',
+                                            style: const TextStyle(color: Color(0xFFFDE68A), fontSize: 12),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  IconButton(
+                                    icon: const Icon(Icons.edit_outlined, color: Color(0xFF38BDF8), size: 18),
+                                    tooltip: 'Ubah Catatan',
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                                    onPressed: () => _showStockNoteDialog(item),
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 18),
+                                    tooltip: 'Hapus Catatan',
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                                    onPressed: () => prodProv.updateProductStockNote(
+                                      item,
+                                      stockNote: '',
+                                      physicalDiff: 0.0,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogCtx),
+                  child: const Text('Tutup', style: TextStyle(color: Color(0xFF94A3B8))),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final productProvider = Provider.of<ProductProvider>(context);
+
+    // Kumpulkan daftar catatan kaki unik per Kode Induk agar varian (misal ROLL & ROLL 2) tidak ganda
+    final notedGroups = _buildNotedProductGroups(productProvider.products);
 
     // Apply local search filter (+ optional noted-only filter)
     final filteredProducts = productProvider.products.where((p) {
@@ -1118,7 +1338,7 @@ class _ProductListViewState extends State<ProductListView> {
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: Padding(
-        padding: EdgeInsets.all(isMobile ? 12.0 : 20.0),
+        padding: EdgeInsets.fromLTRB(isMobile ? 10.0 : 14.0, isMobile ? 8.0 : 10.0, isMobile ? 10.0 : 14.0, isMobile ? 8.0 : 10.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1187,6 +1407,8 @@ class _ProductListViewState extends State<ProductListView> {
                           _showGlobalStockMutationHistory();
                         } else if (val == 'stok_fisik') {
                           _showPhysicalStockHistoryDialog();
+                        } else if (val == 'catatan_fisik') {
+                          _showPhysicalFootnotesDialog();
                         } else if (val == 'import') {
                           _importProductsFromExcel();
                         } else if (val == 'export') {
@@ -1225,6 +1447,16 @@ class _ProductListViewState extends State<ProductListView> {
                               Icon(Icons.fact_check_outlined, color: Color(0xFF34D399), size: 20),
                               SizedBox(width: 12),
                               Text('Riwayat Stok Fisik', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
+                            ],
+                          ),
+                        ),
+                        const PopupMenuItem(
+                          value: 'catatan_fisik',
+                          child: Row(
+                            children: [
+                              Icon(Icons.sticky_note_2_rounded, color: Color(0xFFFBBF24), size: 20),
+                              SizedBox(width: 12),
+                              Text('Catatan Kaki Stok Fisik', style: TextStyle(color: Color(0xFFFDE68A), fontWeight: FontWeight.bold, fontSize: 13)),
                             ],
                           ),
                         ),
@@ -1314,7 +1546,7 @@ class _ProductListViewState extends State<ProductListView> {
                       onTap: () => _showPhysicalStockHistoryDialog(),
                       borderRadius: BorderRadius.circular(10),
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
                         decoration: BoxDecoration(
                           color: const Color(0xFF1E293B),
                           borderRadius: BorderRadius.circular(10),
@@ -1323,12 +1555,41 @@ class _ProductListViewState extends State<ProductListView> {
                         child: const Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Icon(Icons.fact_check_outlined, color: Color(0xFF34D399), size: 16),
-                            SizedBox(width: 6),
+                            Icon(Icons.fact_check_outlined, color: Color(0xFF34D399), size: 15),
+                            SizedBox(width: 5),
                             Flexible(
                               child: Text(
                                 'Stok Fisik',
-                                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
+                                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11.5),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: InkWell(
+                      onTap: () => _showPhysicalFootnotesDialog(),
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1E293B),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFF59E0B).withOpacity(0.75)),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(Icons.sticky_note_2_rounded, color: Color(0xFFFBBF24), size: 15),
+                            const SizedBox(width: 5),
+                            Flexible(
+                              child: Text(
+                                notedGroups.isNotEmpty ? 'Catatan (${notedGroups.length})' : 'Catatan',
+                                style: const TextStyle(color: Color(0xFFFDE68A), fontWeight: FontWeight.bold, fontSize: 11.5),
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
@@ -1436,6 +1697,39 @@ class _ProductListViewState extends State<ProductListView> {
                   ),
                   const SizedBox(width: 12),
 
+                  // Catatan Kaki Stok Fisik Button
+                  Tooltip(
+                    message: 'Catatan Kaki / Pengingat Selisih Stok Fisik (${notedGroups.length} Item)',
+                    child: InkWell(
+                      onTap: () => _showPhysicalFootnotesDialog(),
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1E293B),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: notedGroups.isNotEmpty
+                                ? const Color(0xFFF59E0B)
+                                : const Color(0xFFF59E0B).withOpacity(0.45),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.sticky_note_2_rounded, color: Color(0xFFFBBF24), size: 20),
+                            const SizedBox(width: 8),
+                            Text(
+                              notedGroups.isNotEmpty ? 'Catatan Fisik (${notedGroups.length})' : 'Catatan Fisik',
+                              style: const TextStyle(color: Color(0xFFFDE68A), fontWeight: FontWeight.bold, fontSize: 13),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+
                   // 3-Dots Action Menu Button
                   Container(
                     decoration: BoxDecoration(
@@ -1457,6 +1751,8 @@ class _ProductListViewState extends State<ProductListView> {
                           _showProductDialog();
                         } else if (val == 'mutasi') {
                           _showGlobalStockMutationHistory();
+                        } else if (val == 'catatan_fisik') {
+                          _showPhysicalFootnotesDialog();
                         } else if (val == 'import') {
                           _importProductsFromExcel();
                         } else if (val == 'export') {
@@ -1495,6 +1791,16 @@ class _ProductListViewState extends State<ProductListView> {
                               Icon(Icons.fact_check_outlined, color: Color(0xFF34D399), size: 20),
                               SizedBox(width: 12),
                               Text('Riwayat Stok Fisik', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
+                            ],
+                          ),
+                        ),
+                        const PopupMenuItem(
+                          value: 'catatan_fisik',
+                          child: Row(
+                            children: [
+                              Icon(Icons.sticky_note_2_rounded, color: Color(0xFFFBBF24), size: 20),
+                              SizedBox(width: 12),
+                              Text('Catatan Kaki Stok Fisik', style: TextStyle(color: Color(0xFFFDE68A), fontWeight: FontWeight.bold, fontSize: 13)),
                             ],
                           ),
                         ),
@@ -1546,7 +1852,7 @@ class _ProductListViewState extends State<ProductListView> {
                 ],
               ),
             ],
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
 
             // Summary Badges Banner (Scrollable horizontally on mobile)
             SingleChildScrollView(
@@ -1554,37 +1860,30 @@ class _ProductListViewState extends State<ProductListView> {
               child: Row(
                 children: [
                   _buildSummaryBadge('Total Master Barang', '$totalItems Produk', const Color(0xFF38BDF8), Icons.inventory_2_rounded),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
                   _buildSummaryBadge('Stok Tersedia', '$inStockItems Produk', Colors.greenAccent, Icons.check_circle_outline_rounded),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
                   _buildSummaryBadge('Stok Habis (0)', '$outOfStockItems Produk', outOfStockItems > 0 ? Colors.redAccent : const Color(0xFF64748B), Icons.warning_amber_rounded),
-                  if (notedGroups.isNotEmpty) ...[
-                    const SizedBox(width: 10),
+                  if (_filterOnlyNoted) ...[
+                    const SizedBox(width: 8),
                     InkWell(
-                      onTap: () => setState(() => _filterOnlyNoted = !_filterOnlyNoted),
-                      borderRadius: BorderRadius.circular(10),
+                      onTap: () => setState(() => _filterOnlyNoted = false),
+                      borderRadius: BorderRadius.circular(8),
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                         decoration: BoxDecoration(
-                          color: _filterOnlyNoted ? const Color(0xFF78350F).withOpacity(0.6) : const Color(0xFF1E293B),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: _filterOnlyNoted ? const Color(0xFFFBBF24) : const Color(0xFFF59E0B).withOpacity(0.5),
-                            width: _filterOnlyNoted ? 1.5 : 1.0,
-                          ),
+                          color: const Color(0xFF78350F).withOpacity(0.65),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFFFBBF24), width: 1.2),
                         ),
-                        child: Row(
+                        child: const Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.sticky_note_2_rounded, color: Color(0xFFFBBF24), size: 16),
-                            const SizedBox(width: 8),
+                            Icon(Icons.filter_alt_rounded, color: Color(0xFFFBBF24), size: 14),
+                            SizedBox(width: 6),
                             Text(
-                              _filterOnlyNoted ? 'Filter Catatan Fisik: ' : 'Catatan Fisik: ',
-                              style: const TextStyle(color: Color(0xFFFDE68A), fontSize: 12),
-                            ),
-                            Text(
-                              '${notedGroups.length} Item',
-                              style: const TextStyle(color: Color(0xFFFBBF24), fontWeight: FontWeight.bold, fontSize: 12),
+                              'Filter Catatan Fisik (Reset ×)',
+                              style: TextStyle(color: Color(0xFFFDE68A), fontWeight: FontWeight.bold, fontSize: 11.5),
                             ),
                           ],
                         ),
@@ -1594,7 +1893,7 @@ class _ProductListViewState extends State<ProductListView> {
                 ],
               ),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 8),
 
             // Products Table View with Horizontal & Vertical Scrolling
             Expanded(
@@ -1621,9 +1920,12 @@ class _ProductListViewState extends State<ProductListView> {
                                 constraints: const BoxConstraints(minWidth: 900),
                                 child: DataTable(
                                   headingRowColor: MaterialStateProperty.all(const Color(0xFF0F172A)),
-                                  dataRowMinHeight: 54,
-                                  dataRowMaxHeight: 78,
-                                  headingTextStyle: const TextStyle(color: Color(0xFF94A3B8), fontWeight: FontWeight.bold, fontSize: 13),
+                                  headingRowHeight: 38,
+                                  dataRowMinHeight: 34,
+                                  dataRowMaxHeight: 42,
+                                  horizontalMargin: 14,
+                                  columnSpacing: 18,
+                                  headingTextStyle: const TextStyle(color: Color(0xFF94A3B8), fontWeight: FontWeight.bold, fontSize: 11.5),
                                   columns: const [
                                     DataColumn(label: Text('KODE INDUK')),
                                     DataColumn(label: Text('NAMA BARANG')),
@@ -1637,29 +1939,25 @@ class _ProductListViewState extends State<ProductListView> {
                                   rows: filteredProducts.map((p) {
                                     return DataRow(
                                       cells: [
-                                        DataCell(Text(p.kodeInduk, style: const TextStyle(color: Color(0xFF38BDF8), fontWeight: FontWeight.bold))),
-                                        DataCell(Text(p.name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500))),
+                                        DataCell(Text(p.kodeInduk, style: const TextStyle(color: Color(0xFF38BDF8), fontWeight: FontWeight.bold, fontSize: 12))),
+                                        DataCell(Text(p.name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500, fontSize: 12.5))),
                                         DataCell(
                                           Align(
                                             alignment: Alignment.centerRight,
                                             child: Column(
+                                              mainAxisSize: MainAxisSize.min,
                                               mainAxisAlignment: MainAxisAlignment.center,
                                               crossAxisAlignment: CrossAxisAlignment.end,
                                               children: [
                                                 Text(
                                                   _rupiahFormatter.format(p.price),
-                                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13),
+                                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 12.5),
                                                 ),
                                                 if (p.pricePoSo > 0)
-                                                  Padding(
-                                                    padding: const EdgeInsets.only(top: 2),
-                                                    child: Text(
-                                                      'PO/SO: ${_rupiahFormatter.format(p.pricePoSo)}',
-                                                      style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 10, fontWeight: FontWeight.w500),
-                                                    ),
-                                                  )
-                                                else
-                                                  const SizedBox(height: 14),
+                                                  Text(
+                                                    'PO/SO: ${_rupiahFormatter.format(p.pricePoSo)}',
+                                                    style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 9.5, fontWeight: FontWeight.w500, height: 1.05),
+                                                  ),
                                               ],
                                             ),
                                           ),
@@ -1670,14 +1968,31 @@ class _ProductListViewState extends State<ProductListView> {
                                             borderRadius: BorderRadius.circular(6),
                                             child: Tooltip(
                                               message: p.hasStockNote
-                                                  ? '${p.stockNote.isNotEmpty ? p.stockNote : "Selisih fisik"}\n(Klik untuk ubah/hapus catatan)'
+                                                  ? '${p.stockNote.isNotEmpty ? p.stockNote : "Selisih fisik"} (Fisik: ${p.estimatedPhysicalStock.toStringAsFixed(0)})\n(Klik untuk ubah/hapus catatan)'
                                                   : 'Klik untuk tambah catatan kaki stok fisik',
-                                              child: Column(
-                                                mainAxisAlignment: MainAxisAlignment.center,
-                                                crossAxisAlignment: CrossAxisAlignment.end,
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                mainAxisAlignment: MainAxisAlignment.end,
                                                 children: [
+                                                  if (p.hasStockNote) ...[
+                                                    Container(
+                                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                                      decoration: BoxDecoration(
+                                                        color: const Color(0xFF78350F).withOpacity(0.45),
+                                                        borderRadius: BorderRadius.circular(4),
+                                                        border: Border.all(color: const Color(0xFFF59E0B).withOpacity(0.65), width: 0.7),
+                                                      ),
+                                                      child: Text(
+                                                        p.physicalDiff != 0
+                                                            ? '📝 ${p.estimatedPhysicalStock.toStringAsFixed(0)}'
+                                                            : '📝',
+                                                        style: const TextStyle(color: Color(0xFFFDE68A), fontSize: 10, fontWeight: FontWeight.bold),
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 6),
+                                                  ],
                                                   Container(
-                                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                                                     decoration: BoxDecoration(
                                                       color: (p.stock <= 0 ? Colors.redAccent : Colors.greenAccent).withOpacity(0.15),
                                                       borderRadius: BorderRadius.circular(6),
@@ -1687,45 +2002,32 @@ class _ProductListViewState extends State<ProductListView> {
                                                       style: TextStyle(
                                                         color: p.stock <= 0 ? Colors.redAccent : Colors.greenAccent,
                                                         fontWeight: FontWeight.bold,
+                                                        fontSize: 12,
                                                       ),
                                                     ),
                                                   ),
-                                                  if (p.hasStockNote) ...[
-                                                    const SizedBox(height: 3),
-                                                    Container(
-                                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                                                      decoration: BoxDecoration(
-                                                        color: const Color(0xFF78350F).withOpacity(0.45),
-                                                        borderRadius: BorderRadius.circular(4),
-                                                        border: Border.all(color: const Color(0xFFF59E0B).withOpacity(0.65), width: 0.7),
-                                                      ),
-                                                      child: Text(
-                                                        p.physicalDiff != 0
-                                                            ? '📝 Fisik: ${p.estimatedPhysicalStock.toStringAsFixed(0)} (${p.physicalDiff > 0 ? "+${p.physicalDiff.toStringAsFixed(0)}" : p.physicalDiff.toStringAsFixed(0)})'
-                                                            : '📝 Catatan',
-                                                        style: const TextStyle(color: Color(0xFFFDE68A), fontSize: 9.5, fontWeight: FontWeight.bold),
-                                                      ),
-                                                    ),
-                                                  ],
                                                 ],
                                               ),
                                             ),
                                           ),
                                         ),
-                                        DataCell(Text('${p.isiKarton} Pack', style: const TextStyle(color: Colors.white))),
+                                        DataCell(Text('${p.isiKarton} Pack', style: const TextStyle(color: Colors.white, fontSize: 12.5))),
                                         DataCell(
                                           Text(
                                             p.isiKarton > 0 ? (p.stock / p.isiKarton).toStringAsFixed(1) : '-',
                                             style: TextStyle(
                                               color: p.isiKarton > 0 && p.stock > 0 ? const Color(0xFF38BDF8) : Colors.white70,
                                               fontWeight: FontWeight.bold,
+                                              fontSize: 12.5,
                                             ),
                                           ),
                                         ),
-                                        DataCell(Text('${p.sizeGrams.toStringAsFixed(0)} G', style: const TextStyle(color: Colors.white))),
+                                        DataCell(Text('${p.sizeGrams.toStringAsFixed(0)} G', style: const TextStyle(color: Colors.white, fontSize: 12.5))),
                                         DataCell(
                                            PopupMenuButton<String>(
-                                             icon: const Icon(Icons.more_vert_rounded, color: Color(0xFF94A3B8), size: 20),
+                                             icon: const Icon(Icons.more_vert_rounded, color: Color(0xFF94A3B8), size: 18),
+                                             padding: EdgeInsets.zero,
+                                             constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                                              color: const Color(0xFF1E293B),
                                              tooltip: 'Menu Aksi',
                                              shape: RoundedRectangleBorder(
@@ -1824,150 +2126,6 @@ class _ProductListViewState extends State<ProductListView> {
                           ),
               ),
             ),
-            if (notedGroups.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              Container(
-                decoration: BoxDecoration(
-                  color: const Color(0xFF1E293B),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFF59E0B).withOpacity(0.45)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    InkWell(
-                      onTap: () => setState(() => _isFooterNotesExpanded = !_isFooterNotesExpanded),
-                      borderRadius: BorderRadius.circular(12),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.sticky_note_2_rounded, color: Color(0xFFFBBF24), size: 18),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                'Catatan Kaki Stok Fisik (${notedGroups.length} Item) — Hanya Pengingat (Tidak Mengubah Master Stok & Laporan Opname)',
-                                style: const TextStyle(color: Color(0xFFFDE68A), fontWeight: FontWeight.bold, fontSize: 12),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            Icon(
-                              _isFooterNotesExpanded ? Icons.keyboard_arrow_down_rounded : Icons.keyboard_arrow_up_rounded,
-                              color: const Color(0xFFFBBF24),
-                              size: 20,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    if (_isFooterNotesExpanded)
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 155),
-                        child: ListView.separated(
-                          shrinkWrap: true,
-                          padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-                          itemCount: notedGroups.length,
-                          separatorBuilder: (_, __) => const SizedBox(height: 6),
-                          itemBuilder: (ctx, idx) {
-                            final item = notedGroups[idx];
-                            final diffStr = item.physicalDiff != 0
-                                ? (item.physicalDiff > 0
-                                    ? '+${item.physicalDiff.toStringAsFixed(0)}'
-                                    : item.physicalDiff.toStringAsFixed(0))
-                                : '';
-                            return Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF0F172A),
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: const Color(0xFF334155)),
-                              ),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: [
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                              decoration: BoxDecoration(
-                                                color: const Color(0xFF0284C7).withOpacity(0.2),
-                                                borderRadius: BorderRadius.circular(4),
-                                              ),
-                                              child: Text(
-                                                item.kodeInduk,
-                                                style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 10, fontWeight: FontWeight.bold),
-                                              ),
-                                            ),
-                                            const SizedBox(width: 8),
-                                            Expanded(
-                                              child: Text(
-                                                item.name,
-                                                style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                            ),
-                                            if (item.physicalDiff != 0)
-                                              Container(
-                                                margin: const EdgeInsets.only(left: 8),
-                                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                                decoration: BoxDecoration(
-                                                  color: (item.physicalDiff < 0 ? Colors.redAccent : Colors.greenAccent).withOpacity(0.15),
-                                                  borderRadius: BorderRadius.circular(4),
-                                                ),
-                                                child: Text(
-                                                  'Sistem: ${item.stock.toStringAsFixed(0)} → Fisik: ${item.estimatedPhysicalStock.toStringAsFixed(0)} ($diffStr)',
-                                                  style: TextStyle(
-                                                    color: item.physicalDiff < 0 ? const Color(0xFFF87171) : const Color(0xFF4ADE80),
-                                                    fontSize: 10.5,
-                                                    fontWeight: FontWeight.bold,
-                                                  ),
-                                                ),
-                                              ),
-                                          ],
-                                        ),
-                                        if (item.stockNote.trim().isNotEmpty) ...[
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            '📝 ${item.stockNote}',
-                                            style: const TextStyle(color: Color(0xFFFDE68A), fontSize: 11.5),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  IconButton(
-                                    icon: const Icon(Icons.edit_outlined, color: Color(0xFF38BDF8), size: 17),
-                                    tooltip: 'Ubah Catatan',
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                                    onPressed: () => _showStockNoteDialog(item),
-                                  ),
-                                  IconButton(
-                                    icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 17),
-                                    tooltip: 'Hapus Catatan',
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                                    onPressed: () => productProvider.updateProductStockNote(
-                                      item,
-                                      stockNote: '',
-                                      physicalDiff: 0.0,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
           ],
         ),
       ),

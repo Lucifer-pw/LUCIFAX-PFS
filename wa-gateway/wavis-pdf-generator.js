@@ -552,8 +552,15 @@ class WavisPdfGenerator {
         }
 
         const grand = Math.max(0, (Number(inv.grandTotal) || 0) - (Number(inv.returnAmount) || 0));
-        const paid = Number(inv.transferBankDetails?.totalPaid || inv.transferBankDetails?.amount || inv.paidAmount || 0);
-        const rem = Math.max(0, grand - paid);
+        const stTrans = String(inv.statusTransfer || '').toUpperCase();
+        const paid = inv._resolvedPaid !== undefined
+          ? Number(inv._resolvedPaid) || 0
+          : (stTrans === 'PARTIAL' || stTrans === 'PAID'
+              ? Number(inv.transferBankDetails?.totalPaid || inv.transferBankDetails?.amount || inv.paidAmount || 0)
+              : Number(inv.paidAmount || 0));
+        const rem = inv._resolvedRemaining !== undefined
+          ? Number(inv._resolvedRemaining) || 0
+          : Math.max(0, grand - paid);
 
         drawText('F1', 8, 48, tableY + 4, String(idx + 1), 0.2, 0.2, 0.2);
         drawText('F2', 8, 80, tableY + 4, `#${inv.invoiceNo || inv.id}`, 0.06, 0.09, 0.16);
