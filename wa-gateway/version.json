@@ -1,7 +1,7 @@
 {
-  "gateway": "3.3.417",
+  "gateway": "3.3.418",
   "files": {
-    "server.js": "3.3.417",
+    "server.js": "3.3.418",
     "autonomous-po-processor.js": "3.3.415",
     "wavis-interactive-engine.js": "3.3.417",
     "wavis-pdf-generator.js": "3.3.416",
@@ -15,5 +15,5 @@
     "update.bat": "3.3.398"
   },
   "updatedAt": "2026-12-30",
-  "changelog": "v3.3.417: Cegah pesan klaim nota/selisih diskon/BBM/SPG masuk intent REVISE_PO & cegah kata generik ('frozen', 'nihil', nama kota) salah cocok ke KK FROZEN (#712) tanpa mengganggu query piutang/pelunasan."
+  "changelog": "v3.3.418: Arsipkan otomatis chat non-pesanan (CASUAL_CHAT & INTERACTIVE_QUERY) sebagai 'dismissed' agar tidak menumpuk sebagai ranjau 'pending', serta perketat filter anti-screenshot untuk Master Barang Android & QRIS."
 }

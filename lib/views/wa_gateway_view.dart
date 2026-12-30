@@ -483,7 +483,8 @@ class _WaGatewayViewState extends State<WaGatewayView> {
     final t = raw.toLowerCase();
     if (t.trim().isEmpty) return false;
     if (RegExp(r'detail\s+invoice\s*#?\d+', caseSensitive: false).hasMatch(t) ||
-        RegExp(r'(?:erpfivafood|stock\.quant|on\s+hand\s+quantity|available\s+quantity|update\s+quantity)', caseSensitive: false).hasMatch(t) ||
+        RegExp(r'(?:erpfivafood|stock\.quant|on\s+hand\s+quantity|available\s+quantity|update\s+quantity|total\s+master\s+barang|catatan\s+kaki\s+stok\s+fisik|riwayat\s+stok\s+fisik|kartu\s+piutang\s+toko|master\s*ba\.{2})', caseSensitive: false).hasMatch(t) ||
+        (RegExp(r'\bnmid\s*:', caseSensitive: false).hasMatch(t) && RegExp(r'\b(?:qris|bris|merch)\b', caseSensitive: false).hasMatch(t)) ||
         t.contains('preview skim barang datang') ||
         t.contains('kelola nomor whitelist')) {
       return true;
@@ -502,6 +503,20 @@ class _WaGatewayViewState extends State<WaGatewayView> {
       'cetak / print',
       'harga unit',
       'total karton',
+      'master barang',
+      'masterba',
+      'total master barang',
+      'stok tersedia',
+      'stok habis',
+      'mutasi stok',
+      'stok fisik',
+      'catatan kaki stok',
+      'cari barang / kode',
+      'kode induk',
+      'isi karton',
+      'histori transaksi',
+      'nmid:',
+      'qris',
       '[autonomous po]',
       '[buffer wa',
       '[settings sync]',

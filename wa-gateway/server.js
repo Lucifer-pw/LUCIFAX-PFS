@@ -33,7 +33,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.417'; // v3.3.417 - Guard klaim nota/selisih/BBM/SPG & blacklist token generik ('frozen', dll) pada matcher customer
+const GATEWAY_VERSION = '3.3.418'; // v3.3.418 - Tandai CASUAL_CHAT & INTERACTIVE_QUERY langsung dismissed + deteksi screenshot Master Barang & QRIS
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
@@ -627,9 +627,10 @@ function _looksLikeScreenshot(t) {
   const str = String(t || '').toLowerCase();
   if (!str) return false;
 
-  // Judul layar eksklusif UI Lucifax-PFS atau Odoo ERP yang tidak pernah muncul pada chat order asli
-  if (/(?:detail\s+invoice\s*#?\d+|preview\s+skim\s+barang\s+datang|kelola\s+nomor\s+whitelist|erpfivafood|stock\.quant|update\s+quantity|on\s+hand\s+quantity|available\s+quantity)/i.test(str)) {
-    console.log('[SCREENSHOT FILTER] 📱 Teks terdeteksi sebagai screenshot UI aplikasi / Odoo ERP. Diabaikan sebagai bukan pesanan.');
+  // Judul layar eksklusif UI Lucifax-PFS, Master Barang, QRIS, atau Odoo ERP yang tidak pernah muncul pada chat order asli
+  if (/(?:detail\s+invoice\s*#?\d+|preview\s+skim\s+barang\s+datang|kelola\s+nomor\s+whitelist|erpfivafood|stock\.quant|update\s+quantity|on\s+hand\s+quantity|available\s+quantity|total\s+master\s+barang|catatan\s+kaki\s+stok\s+fisik|riwayat\s+stok\s+fisik|kartu\s+piutang\s+toko|master\s*ba\.{2})/i.test(str) ||
+      (/\bnmid\s*:/i.test(str) && /\bqris\b|\bbris\b|\bmerch/i.test(str))) {
+    console.log('[SCREENSHOT FILTER] 📱 Teks terdeteksi sebagai screenshot UI aplikasi / Odoo ERP / QRIS. Diabaikan sebagai bukan pesanan.');
     return true;
   }
 
@@ -654,6 +655,10 @@ function _looksLikeScreenshot(t) {
     'edit transaksi', 'kunci invoice', 'siapkan ke odoo',
     'cetak / print', 'download pdf', 'harga unit', 'total karton',
     'tgl invoice', 'tgl kirim', 'tgl paid', 'tgl erp',
+    'master barang', 'masterba', 'total master barang', 'stok tersedia',
+    'stok habis', 'mutasi stok', 'stok fisik', 'catatan kaki stok',
+    'cari barang / kode', 'kode induk', 'isi karton', 'histori transaksi',
+    'nmid:', 'qris',
     // Indikator UI Odoo ERP & Browser/Desktop Screenshot
     'erpfivafood', 'stock.quant', 'inventory overview', 'unit of measure',
     'on hand quantity', 'available quantity', 'physical locations',
@@ -814,6 +819,14 @@ async function flushMessageBuffer(bufferKey) {
     }
   }
 
+  // Non-pesanan (CASUAL_CHAT / INTERACTIVE_QUERY yang bukan TRANSFER_SLIP/ORDER_PO) langsung diarsipkan sebagai 'dismissed'
+  // agar tidak tertinggal sebagai ranjau 'pending' di incoming_po_chats.
+  if (!isTransfer && chatPayload.status !== 'awaiting_clarification' &&
+      ['CASUAL_CHAT', 'INTERACTIVE_QUERY'].includes(chatPayload.messageType)) {
+    chatPayload.status = 'dismissed';
+    chatPayload.processedAt = new Date();
+  }
+
   recentChats.unshift({
     ...chatPayload,
     receivedAt: new Date()
@@ -821,6 +834,7 @@ async function flushMessageBuffer(bufferKey) {
   if (recentChats.length > 20) recentChats.pop();
 
   const savedId = await firebaseAdapter.saveIncomingChat(chatPayload);
+  if (savedId) chatPayload.chatDocId = savedId;
 
   // NOTIFIKASI TAHAP 1: PESAN / FOTO MASUK (REAL-TIME FCM KE HP)
   notificationDispatcher.sendIncomingMessageAlert({
@@ -2805,6 +2819,8 @@ async function startBaileys() {
           messageText: cleanText,
           isOrderDetected: isQuotedReply ? false : isOrderDetected,
           messageType: msgType,
+          status: (msgType === 'CASUAL_CHAT' || msgType === 'QUOTED_REPLY') ? 'dismissed' : 'pending',
+          processedAt: (msgType === 'CASUAL_CHAT' || msgType === 'QUOTED_REPLY') ? new Date() : null,
           hasImage: !!isImageMessage,
           imageUrl: imageUrl || null,
           transferInfo: null,
