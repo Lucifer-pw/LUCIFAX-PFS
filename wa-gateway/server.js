@@ -33,7 +33,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.416'; // v3.3.416 - Sinkronisasi sumber kebenaran piutang W.A.V.I.S dengan koleksi receivables (fix faktur UNPAID dengan totalPaid basi)
+const GATEWAY_VERSION = '3.3.417'; // v3.3.417 - Guard klaim nota/selisih/BBM/SPG & blacklist token generik ('frozen', dll) pada matcher customer
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');

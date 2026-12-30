@@ -2039,5 +2039,65 @@ Po paris ff yogyakarta`;
   console.log('  ✓ 33D PASSED: Klarifikasi dinamis & balasan bernomor ("1. mini, 2. 250g") bekerja untuk Bratwurst & Bakso!');
   console.log('✅ Test 33 PASSED!');
 
+  // 34. ANTI-MISCLASSIFY KLAIM NOTA / SELISIH / BBM / SPG & BLACKLIST TOKEN GENERIK ('frozen', 'nihil')
+  console.log('\n--- Test 34: Guard Chat Klaim Selisih & Token Generik Frozen (Anti-Nyasar KK FF #712) ---');
+  const kkAndOthers = [
+    ...mockCustomers,
+    { id: 'AA001', customerName: 'BAMBANG EKO RATIYATNO', aliasName: 'KK FF', city: 'WONOSOBO', odooNamePtSo: 'KK FROZEN (BAMBANG EKO RATIYATNO)', odooDeliveryAddressCvSo: 'KK FROZEN' },
+    { id: 'AD001', customerName: 'NIHIL', aliasName: 'JURAGAN FF', city: 'SOLO' },
+    { id: 'G001', customerName: 'GRIYA FROZEN FOOD', aliasName: 'GRIYA FF', city: 'PEKALONGAN', odooNamePtSo: 'GRIYA FF JATENG (GRIYA FROZEN FOOD)' },
+  ];
+  const claim1 = `Selamat malem pak
+Klem nota SBS,BBM,bayar SPG event
+Selisih SBS Frozen
+Tgl 20 Desember 2026
+Fv Rolade Sapi roll
+2x 654.850=1.309.709
+Yg dibayar
+2.549.559-12.5%=2.230.864
+Harusnya
+2.549.559-10%=2.294.603
+Selisih
+2.294.603-2.230.864
+=63.739
+BBM Cilacap 100.000
+Bongkar HM tanggal 17 25.000
+SPG event 30.31 di HM bancar dan Sentul
+Total =537.853`;
+  const claim2 = `Selamat pagi pak
+Nota nota bln November
+Selisih SBS Frozen
+Tgl 2 NOV dan 20 nov
+Ongkos Bongkar barang datang 20.000
+BBM Bumiayu 100.000
+Tambahan Selisih nota SBS tgl 30
+Yang dibayar 1.929.625-12.5%=1.688.421
+Harusnya 1.929.625-10%=1.736.662
+Jadi total semua =336.310`;
+  const claim3 = `Selamat malem pak
+Klem nota SBS dan BBM
+Selisih SBS Frozen
+Tgl 8 Desember 2026
+Harusnya 3.824.325-10%=3.441.892
+BBM Banjar dan klem buat sales HM
+Total 218.000+95.608 = 313.608`;
+
+  for (const [idx, msg] of [claim1, claim2, claim3].entries()) {
+    assert.strictEqual(engine.classifyIntent(msg, parisCatalog), 'UNKNOWN', `Klaim #${idx + 1} WAJIB jadi UNKNOWN (tidak boleh REVISE_PO/GREETING)!`);
+    assert.strictEqual(engine.matchCustomerFromQuery(msg, kkAndOthers), null, `Klaim #${idx + 1} tidak boleh nyasar ke KK FF hanya karena kata "frozen"!`);
+    assert.strictEqual(engine.matchCustomersFromQuery(msg, kkAndOthers).length, 0, `matchCustomersFromQuery pada klaim #${idx + 1} harus kosong!`);
+  }
+  assert.strictEqual(
+    engine.classifyIntent('cek piutang AW FF yang dibayar 5jt selisih berapa?', parisCatalog),
+    'QUERY_RECEIVABLES',
+    'Chat cek piutang yang menyebut "yg dibayar"/"selisih" HARUS tetap QUERY_RECEIVABLES!'
+  );
+  const kkRealMatch = engine.matchCustomerFromQuery('piutang kk frozen', kkAndOthers);
+  assert(kkRealMatch && kkRealMatch.id === 'AA001', 'Ketik eksplisit "piutang kk frozen" HARUS tetap cocok ke KK FF!');
+  const griyaRealMatch = engine.matchCustomerFromQuery('cek tagihan griya frozen', kkAndOthers);
+  assert(griyaRealMatch && griyaRealMatch.id === 'G001', 'Ketik eksplisit "griya frozen" HARUS tetap cocok ke GRIYA FF!');
+  assert.strictEqual(engine.matchCustomerFromQuery('stok nihil hari ini', kkAndOthers), null, 'Kata "nihil" tidak boleh nyasar ke JURAGAN FF!');
+  console.log('✅ Test 34 PASSED: Semua 3 pesan klaim diabaikan aman & query piutang/pelanggan tetap 100% akurat!');
+
   console.log('\n🎉 SEMUA PENGUJIAN UNIT WavisInteractiveEngine LULUS 100%! 🚀');
 })();

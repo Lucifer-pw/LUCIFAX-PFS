@@ -17,6 +17,44 @@ function normalizeText(str) {
     .trim();
 }
 
+const GENERIC_CUSTOMER_TOKENS = new Set([
+  'jateng', 'jawa', 'tengah', 'cv', 'pt', 'ud', 'so', 'po', 'sj', 'ff', 'pfs',
+  'toko', 'warung', 'kios', 'mart', 'minimarket', 'swalayan',
+  'frozen', 'food', 'meat', 'supply', 'fiva', 'fivafood', 'nihil', 'ada',
+  'pak', 'bu', 'ibu', 'mas', 'kak', 'mbak', 'bpk', 'om', 'dan', 'ke', 'di',
+  'solo', 'surakarta', 'semarang', 'pekalongan', 'wonosobo', 'karanganyar',
+  'yogyakarta', 'jogja', 'jepara', 'blora', 'kudus', 'purwodadi', 'boyolali',
+  'klaten', 'batang', 'comal', 'purbalingga', 'wates', 'kebumen', 'magelang',
+  'salatiga', 'kendal', 'banjar', 'cilacap', 'bumiayu', 'bancar', 'sentul',
+  'colomadu', 'kulonprogo', 'banjarsari',
+  'selisih', 'nota', 'klem', 'klaim', 'bbm', 'spg', 'tgl', 'nov', 'des',
+  'november', 'desember', 'roll', 'rol', 'rollade', 'rolade', 'kornet',
+  'sapi', 'ayam', 'ball', 'bal', 'total', 'event', 'ongkos', 'bongkar',
+  'jadi', 'semua', 'datang', 'barang', 'tambahan', 'bayar', 'dibayar',
+  'harusnya', 'yang', 'yg', 'buat', 'bikin', 'udah', 'sdh', 'sudah',
+  'belum', 'blm', 'lagi', 'lg', 'sama', 'aja', 'saja', 'cuma', 'cuman', 'hanya',
+]);
+
+function isGenericCustomerToken(token) {
+  const clean = normalizeText(token);
+  return !clean || clean.length < 2 || GENERIC_CUSTOMER_TOKENS.has(clean);
+}
+
+function isNonOrderClaimOrCalcReport(rawText) {
+  const raw = String(rawText || '');
+  if (!raw.trim()) return false;
+  const hasClaimOrCostCue =
+    /\b(klem|klaim|nota\s*nota|ongkos\s*bongkar|biaya\s*bongkar|uang\s*bongkar|spg\s*event|bayar\s*spg|selisih\s+(?:nota|sbs|diskon|harga))\b/i.test(raw) ||
+    (/\b(selisih|yang\s*dibayar|yg\s*dibayar)\b/i.test(raw) &&
+      (/\b(harusnya|bbm|bongkar|spg|nota)\b/i.test(raw) || /-\s*\d+(?:[.,]\d+)?\s*%/.test(raw) || /=\s*[\d.,]+/.test(raw)));
+  const hasMathFormula = /\d[\d.,]*\s*[-+%]\s*\d[\d.,]*\s*=/.test(raw);
+  if (!hasClaimOrCostCue && !hasMathFormula) return false;
+  if (/\b(?:revisi\s+(?:po|faktur|invoice|order|orderan|pesanan|#?\d{2,6})|batalkan\s+(?:po|faktur|invoice|pesanan)|hapus\s+item)\b/i.test(raw)) {
+    return false;
+  }
+  return true;
+}
+
 /**
  * Ekstraktor Rentang Nominal Percakapan (Conversational Nominal Parser)
  * Mendeteksi pola "14jt an", "14 jutaan", "14.5jt", "nominal 14jt", dll.
@@ -469,6 +507,11 @@ class WavisInteractiveEngine {
       }
     }
 
+    // 2B. Guard laporan klaim nota / selisih diskon / ongkos bongkar / BBM / SPG event (BUKAN revisi PO / query faktur)
+    if (isNonOrderClaimOrCalcReport(text)) {
+      return 'UNKNOWN';
+    }
+
     // 3. Cek Pola Revisi PO / Tukar Barang / Hapus Barang / Tambah Barang / Pembatalan Lapangan
     const revisionPattern = /\b(revisi|d\s*revisi|direvisi|ubah|ganti|tambah|tambahkan|tambahan|kurang|batal|d\s*batalkan|dibatalkan|edit|tukar|hapus|d\s*hapus|buang|hilangkan|cancel|coret)\b[\s\S]*?\b(po|order|pesanan|k|karton|ktn|krton|krt|dus|box|jadi|pcs|pack|pak|bal|ball|roll|rol|dengan|ke|saja|aja)\b|\b(revisi|d\s*revisi|direvisi|ubah|ganti|tukar|hapus|batalkan|d\s*batalkan|dibatalkan|tambah|tambahkan|tambahan)\s*(?:po|item|barang|orderan|tambahan)?\b|^(?:tolong\s+|mohon\s+)?(?:tambah|tambahkan|tambahan)\b|\b(?:di\s*ganti|d\s*ganti|di\s*tukar|d\s*tukar|di\s*hapus|d\s*hapus|hapus\s*saja|dihapus\s*saja|di\s*buang|buang\s*saja|dibuang\s*saja|di\s*batalkan|d\s*batalkan|di\s*tambah(?:kan)?|lupa\s+(?:tdk|tidak|gk|ga|nggak)\s+d?\s*bawakan|(?:jadi\s+)?(?:tdk|tidak|gk|ga|nggak)\s+(?:d?\s*)?(?:terkirim|kebawa|jadi)|belum\s+sempat\s+(?:d?\s*)?(?:kirim|terkirim|bawa|bawakan))\b|\b(cuman|cuma|hanya|saja|sj|sja|harusnya)\b[\s\S]*?\b(po|order|pesanan|item|barang|k|ktn|karton|dus|box|pcs|pack|pak|bal|ball|roll|rol)\b|\b(po|order|pesanan)\b[\s\S]*?\b(cuman|cuma|hanya|saja|sj|sja|harusnya)\b/i;
     if (revisionPattern.test(clean)) {
@@ -629,7 +672,7 @@ class WavisInteractiveEngine {
         if (m) recordMatch(c, m[2], m.index);
 
         const rootAlias = alias.replace(/\b(ff|frozen|food)\b/g, '').trim();
-        if (rootAlias.length >= 2) {
+        if (!isGenericCustomerToken(rootAlias)) {
           const rootPattern = new RegExp('(^|\\s)(' + rootAlias.replace(/\s+/g, '\\s+') + ')(?=\\s|$)', 'i');
           const mr = clean.match(rootPattern);
           if (mr) recordMatch(c, mr[2], mr.index);
@@ -639,12 +682,12 @@ class WavisInteractiveEngine {
 
     for (const c of customers) {
       const name = normalizeText(c.customerName || c.name || '');
-      if (name.length >= 3) {
+      if (name.length >= 3 && !isGenericCustomerToken(name)) {
         const idx = clean.indexOf(name);
         if (idx !== -1) recordMatch(c, name, idx);
       }
       const rootName = name.replace(/\b(ff|frozen|food|toko|cv|pt)\b/g, '').trim();
-      if (rootName.length >= 2) {
+      if (!isGenericCustomerToken(rootName)) {
         const rootPattern = new RegExp('(^|\\s)(' + rootName.replace(/\s+/g, '\\s+') + ')(?=\\s|$)', 'i');
         const mr = clean.match(rootPattern);
         if (mr) recordMatch(c, mr[2], mr.index);
@@ -723,12 +766,12 @@ class WavisInteractiveEngine {
         if (initPat.test(clean)) return c;
       }
 
-      // Cek odooNamePtSo / odooDeliveryAddressCvSo jika ada
+      // Cek odooNamePtSo / odooDeliveryAddressCvSo jika ada (abaikan token generik spt 'frozen', 'jateng', kota, dll.)
       const odoo = normalizeText(c.odooNamePtSo || c.odooDeliveryAddressCvSo || '');
       if (odoo.length >= 3) {
         const odooParts = odoo.split(/\s+/);
         for (const op of odooParts) {
-          if (op.length >= 3 && !['jateng', 'cv', 'pt', 'so'].includes(op)) {
+          if (op.length >= 3 && !isGenericCustomerToken(op)) {
             const opPat = new RegExp('(^|\\s)' + op + '(\\s|$)', 'i');
             if (opPat.test(clean)) return c;
           }
@@ -745,7 +788,7 @@ class WavisInteractiveEngine {
 
         // Root alias tanpa 'ff' / 'frozen food'
         const rootAlias = alias.replace(/\b(ff|frozen|food)\b/g, '').trim();
-        if (rootAlias.length >= 2) {
+        if (!isGenericCustomerToken(rootAlias)) {
           const rootPattern = new RegExp('(^|\\s)' + rootAlias + '(\\s|$)', 'i');
           if (rootPattern.test(clean)) return c;
         }
@@ -755,26 +798,26 @@ class WavisInteractiveEngine {
     // 3. Cek Nama Pelanggan (e.g. 'aw frozen food', 'suryanto wibisono')
     for (const c of customers) {
       const name = normalizeText(c.customerName || c.name || '');
-      if (name.length >= 3 && clean.includes(name)) return c;
+      if (name.length >= 3 && !isGenericCustomerToken(name) && clean.includes(name)) return c;
       const rootName = name.replace(/\b(ff|frozen|food|toko|cv|pt)\b/g, '').trim();
-      if (rootName.length >= 2) {
+      if (!isGenericCustomerToken(rootName)) {
         const rootPattern = new RegExp('(^|\\s)' + rootName + '(\\s|$)', 'i');
         if (rootPattern.test(clean)) return c;
       }
     }
 
-    // 4. Word overlap fallback (abaikan kata umum & stop words percakapan)
+    // 4. Word overlap fallback (abaikan kata umum & stop words percakapan + token generik toko/kota)
     const stopWords = [
       'wavis', 'kirimkan', 'kirim', 'kartu', 'piutang', 'utang', 'bon', 'tagihan',
       'dari', 'untuk', 'toko', 'pelanggan', 'cek', 'lihat', 'tampilkan', 'buka',
       'minta', 'tolong', 'dong', 'saya', 'ingin', 'mau', 'mas', 'pak', 'kak',
       'nya', 'ya', 'info', 'siang', 'pagi', 'sore', 'malam', 'halo', 'assalamualaikum'
     ];
-    const words = clean.split(/\s+/).filter(w => !stopWords.includes(w) && w.length >= 2);
+    const words = clean.split(/\s+/).filter(w => !stopWords.includes(w) && !isGenericCustomerToken(w) && w.length >= 2);
     for (const c of customers) {
       const name = normalizeText(c.customerName || c.name || '');
       const alias = normalizeText(c.aliasName || c.alias || '');
-      const cWords = (name + ' ' + alias).split(/\s+/);
+      const cWords = (name + ' ' + alias).split(/\s+/).filter(w => !isGenericCustomerToken(w));
       for (const qw of words) {
         if (cWords.includes(qw)) return c;
       }
