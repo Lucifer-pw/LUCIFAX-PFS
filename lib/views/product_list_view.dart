@@ -76,6 +76,44 @@ class _ProductListViewState extends State<ProductListView> {
     return int.tryParse(clean) ?? 0;
   }
 
+  Widget _buildMobileToolbarButton({
+    required String label,
+    required IconData icon,
+    required Color iconColor,
+    required Color borderColor,
+    required VoidCallback onTap,
+    Color textColor = Colors.white,
+  }) {
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(9),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+          decoration: BoxDecoration(
+            color: const Color(0xFF1E293B),
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(color: borderColor),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, color: iconColor, size: 14),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  label,
+                  style: TextStyle(color: textColor, fontWeight: FontWeight.bold, fontSize: 11),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildSummaryBadge(String title, String value, Color color, IconData icon) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -1338,7 +1376,7 @@ class _ProductListViewState extends State<ProductListView> {
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: Padding(
-        padding: EdgeInsets.fromLTRB(isMobile ? 10.0 : 14.0, isMobile ? 8.0 : 10.0, isMobile ? 10.0 : 14.0, isMobile ? 8.0 : 10.0),
+        padding: EdgeInsets.fromLTRB(isMobile ? 8.0 : 14.0, isMobile ? 6.0 : 10.0, isMobile ? 8.0 : 14.0, isMobile ? 6.0 : 10.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1509,94 +1547,32 @@ class _ProductListViewState extends State<ProductListView> {
               ),
               const SizedBox(height: 8),
 
-              // Mobile Action Buttons: Mutasi Stok + Riwayat Stok Fisik
+              // Mobile Action Buttons: Mutasi Stok + Stok Fisik + Catatan Fisik (uniform compact height)
               Row(
                 children: [
-                  Expanded(
-                    child: InkWell(
-                      onTap: () => _showGlobalStockMutationHistory(),
-                      borderRadius: BorderRadius.circular(10),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF1E293B),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: const Color(0xFF0284C7)),
-                        ),
-                        child: const Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.inventory_2_outlined, color: Color(0xFF38BDF8), size: 16),
-                            SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                'Mutasi Stok',
-                                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                  _buildMobileToolbarButton(
+                    label: 'Mutasi Stok',
+                    icon: Icons.inventory_2_outlined,
+                    iconColor: const Color(0xFF38BDF8),
+                    borderColor: const Color(0xFF0284C7),
+                    onTap: _showGlobalStockMutationHistory,
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: InkWell(
-                      onTap: () => _showPhysicalStockHistoryDialog(),
-                      borderRadius: BorderRadius.circular(10),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF1E293B),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: const Color(0xFF10B981)),
-                        ),
-                        child: const Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.fact_check_outlined, color: Color(0xFF34D399), size: 15),
-                            SizedBox(width: 5),
-                            Flexible(
-                              child: Text(
-                                'Stok Fisik',
-                                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11.5),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                  const SizedBox(width: 6),
+                  _buildMobileToolbarButton(
+                    label: 'Stok Fisik',
+                    icon: Icons.fact_check_outlined,
+                    iconColor: const Color(0xFF34D399),
+                    borderColor: const Color(0xFF10B981),
+                    onTap: _showPhysicalStockHistoryDialog,
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: InkWell(
-                      onTap: () => _showPhysicalFootnotesDialog(),
-                      borderRadius: BorderRadius.circular(10),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF1E293B),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: const Color(0xFFF59E0B).withOpacity(0.75)),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(Icons.sticky_note_2_rounded, color: Color(0xFFFBBF24), size: 15),
-                            const SizedBox(width: 5),
-                            Flexible(
-                              child: Text(
-                                notedGroups.isNotEmpty ? 'Catatan (${notedGroups.length})' : 'Catatan',
-                                style: const TextStyle(color: Color(0xFFFDE68A), fontWeight: FontWeight.bold, fontSize: 11.5),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                  const SizedBox(width: 6),
+                  _buildMobileToolbarButton(
+                    label: notedGroups.isNotEmpty ? 'Catatan (${notedGroups.length})' : 'Catatan',
+                    icon: Icons.sticky_note_2_rounded,
+                    iconColor: const Color(0xFFFBBF24),
+                    borderColor: const Color(0xFFF59E0B).withOpacity(0.75),
+                    textColor: const Color(0xFFFDE68A),
+                    onTap: _showPhysicalFootnotesDialog,
                   ),
                 ],
               ),
@@ -1920,11 +1896,11 @@ class _ProductListViewState extends State<ProductListView> {
                                 constraints: const BoxConstraints(minWidth: 900),
                                 child: DataTable(
                                   headingRowColor: MaterialStateProperty.all(const Color(0xFF0F172A)),
-                                  headingRowHeight: 38,
-                                  dataRowMinHeight: 34,
-                                  dataRowMaxHeight: 42,
-                                  horizontalMargin: 14,
-                                  columnSpacing: 18,
+                                  headingRowHeight: isMobile ? 34 : 38,
+                                  dataRowMinHeight: isMobile ? 32 : 34,
+                                  dataRowMaxHeight: isMobile ? 38 : 42,
+                                  horizontalMargin: isMobile ? 10 : 14,
+                                  columnSpacing: isMobile ? 12 : 18,
                                   headingTextStyle: const TextStyle(color: Color(0xFF94A3B8), fontWeight: FontWeight.bold, fontSize: 11.5),
                                   columns: const [
                                     DataColumn(label: Text('KODE INDUK')),
