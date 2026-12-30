@@ -44,6 +44,18 @@ class ProductProvider extends ChangeNotifier {
     await _dbService.saveProduct(product, logMutation: logMutation, oldStock: oldStock);
   }
 
+  Future<void> updateProductStockNote(
+    Product product, {
+    required String stockNote,
+    required double physicalDiff,
+  }) async {
+    await _dbService.updateProductStockNote(
+      product,
+      stockNote: stockNote,
+      physicalDiff: physicalDiff,
+    );
+  }
+
   Future<void> deleteProduct(String id) async {
     await _dbService.deleteProduct(id);
   }

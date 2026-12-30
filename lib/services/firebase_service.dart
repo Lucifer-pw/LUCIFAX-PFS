@@ -271,6 +271,38 @@ class FirebaseService {
     }
   }
 
+  /// Simpan atau hapus catatan kaki stok fisik per produk / kodeInduk TANPA mengubah angka stok & mutasi
+  Future<void> updateProductStockNote(
+    Product product, {
+    required String stockNote,
+    required double physicalDiff,
+  }) async {
+    final cleanNote = stockNote.trim();
+    final hasNote = cleanNote.isNotEmpty || physicalDiff != 0.0;
+    final updateData = <String, dynamic>{
+      'stockNote': cleanNote,
+      'physicalDiff': physicalDiff,
+      'stockNoteUpdatedAt': hasNote ? Timestamp.now() : null,
+    };
+
+    if (product.kodeInduk.isNotEmpty) {
+      final query = await _db
+          .collection('products')
+          .where('kodeInduk', isEqualTo: product.kodeInduk)
+          .get();
+
+      if (query.docs.isNotEmpty) {
+        final batch = _db.batch();
+        for (var doc in query.docs) {
+          batch.update(doc.reference, updateData);
+        }
+        await batch.commit();
+        return;
+      }
+    }
+    await _db.collection('products').doc(product.id).update(updateData);
+  }
+
   // ==========================================
   // STOCK MUTATION LOGGING
   // ==========================================

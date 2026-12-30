@@ -1,3 +1,5 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 class Product {
   final String id; // unique doc ID
   final String kodeInduk; // parent group code (e.g. BRSM-500)
@@ -8,6 +10,9 @@ class Product {
   final int isiKarton;
   final double sizeGrams;
   final String odooName; // Nama barang persis di Odoo ERP (e.g. [PRODUK LK] BRS ORI 7 PCS 500 g LK)
+  final String stockNote; // Catatan kaki / pengingat selisih fisik (tidak mengubah stok & opname)
+  final double physicalDiff; // Selisih fisik vs sistem (e.g. -25 atau +25)
+  final DateTime? stockNoteUpdatedAt;
 
   Product({
     required this.id,
@@ -19,10 +24,24 @@ class Product {
     required this.isiKarton,
     required this.sizeGrams,
     this.odooName = '',
+    this.stockNote = '',
+    this.physicalDiff = 0.0,
+    this.stockNoteUpdatedAt,
   }) : kodeInduk = (kodeInduk != null && kodeInduk.isNotEmpty) ? kodeInduk : id;
+
+  bool get hasStockNote => stockNote.trim().isNotEmpty || physicalDiff != 0.0;
+  double get estimatedPhysicalStock => stock + physicalDiff;
 
   factory Product.fromMap(Map<String, dynamic> map, String docId) {
     final rawKodeInduk = map['kodeInduk']?.toString();
+    DateTime? parsedNoteDate;
+    final rawNoteDate = map['stockNoteUpdatedAt'];
+    if (rawNoteDate is Timestamp) {
+      parsedNoteDate = rawNoteDate.toDate();
+    } else if (rawNoteDate is String && rawNoteDate.isNotEmpty) {
+      parsedNoteDate = DateTime.tryParse(rawNoteDate);
+    }
+
     return Product(
       id: docId,
       kodeInduk: (rawKodeInduk != null && rawKodeInduk.isNotEmpty) ? rawKodeInduk : docId,
@@ -33,6 +52,9 @@ class Product {
       isiKarton: map['isiKarton'] ?? 0,
       sizeGrams: (map['sizeGrams'] ?? 0.0).toDouble(),
       odooName: map['odooName']?.toString() ?? '',
+      stockNote: map['stockNote']?.toString() ?? '',
+      physicalDiff: ((map['physicalDiff'] ?? 0.0) as num).toDouble(),
+      stockNoteUpdatedAt: parsedNoteDate,
     );
   }
 
@@ -46,6 +68,9 @@ class Product {
       'isiKarton': isiKarton,
       'sizeGrams': sizeGrams,
       'odooName': odooName,
+      'stockNote': stockNote,
+      'physicalDiff': physicalDiff,
+      'stockNoteUpdatedAt': stockNoteUpdatedAt != null ? Timestamp.fromDate(stockNoteUpdatedAt!) : null,
     };
   }
 
@@ -70,6 +95,10 @@ class Product {
     int? isiKarton,
     double? sizeGrams,
     String? odooName,
+    String? stockNote,
+    double? physicalDiff,
+    DateTime? stockNoteUpdatedAt,
+    bool clearStockNoteDate = false,
   }) {
     return Product(
       id: id ?? this.id,
@@ -81,6 +110,9 @@ class Product {
       isiKarton: isiKarton ?? this.isiKarton,
       sizeGrams: sizeGrams ?? this.sizeGrams,
       odooName: odooName ?? this.odooName,
+      stockNote: stockNote ?? this.stockNote,
+      physicalDiff: physicalDiff ?? this.physicalDiff,
+      stockNoteUpdatedAt: clearStockNoteDate ? null : (stockNoteUpdatedAt ?? this.stockNoteUpdatedAt),
     );
   }
 }
