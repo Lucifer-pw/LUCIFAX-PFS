@@ -2577,6 +2577,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                       final item = entry.value;
                                       final totalBeforeDisc = item.isBonus ? 0.0 : item.qty * item.price;
                                       final discRp = item.isBonus ? 0.0 : totalBeforeDisc * (item.discountPercent / 100);
+                                      final bool showRowPrePpn = !item.isBonus && (showPrePPN || individualPrePPN.contains(index));
                                       final isEven = index % 2 == 0;
 
                                       Product? product = prodMap[item.productName.toLowerCase().trim()] ??
@@ -2639,7 +2640,7 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                                       textAlign: TextAlign.right,
                                                       style: const TextStyle(color: Colors.white, fontSize: 12),
                                                     ),
-                                                    if (!item.isBonus && (showPrePPN || individualPrePPN.contains(index))) ...[
+                                                    if (showRowPrePpn) ...[
                                                       const SizedBox(height: 2),
                                                       FittedBox(
                                                         fit: BoxFit.scaleDown,
@@ -2676,10 +2677,23 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                               ),
                                             ),
                                           ),
-                                          _buildTableCell(item.isBonus ? 'Rp 0' : _rupiahFormatter.format(totalBeforeDisc), align: TextAlign.right),
+                                          _buildDualAmountCell(
+                                            item.isBonus ? 'Rp 0' : _rupiahFormatter.format(totalBeforeDisc),
+                                            prePpnAmount: totalBeforeDisc > 0 ? totalBeforeDisc / 1.11 : null,
+                                            showPrePpn: showRowPrePpn,
+                                          ),
                                           _buildTableCell(item.isBonus ? '-' : (item.discountPercent > 0 ? '${item.discountPercent.toStringAsFixed(1)}%' : '-'), align: TextAlign.center),
-                                          _buildTableCell(item.isBonus ? '-' : (discRp > 0 ? _rupiahFormatter.format(discRp) : '-'), align: TextAlign.right),
-                                          _buildTableCell(item.isBonus ? 'Rp 0' : _rupiahFormatter.format(item.subtotal), align: TextAlign.right, isBold: true),
+                                          _buildDualAmountCell(
+                                            item.isBonus ? '-' : (discRp > 0 ? _rupiahFormatter.format(discRp) : '-'),
+                                            prePpnAmount: discRp > 0 ? discRp / 1.11 : null,
+                                            showPrePpn: showRowPrePpn && discRp > 0,
+                                          ),
+                                          _buildDualAmountCell(
+                                            item.isBonus ? 'Rp 0' : _rupiahFormatter.format(item.subtotal),
+                                            prePpnAmount: item.subtotal > 0 ? item.subtotal / 1.11 : null,
+                                            showPrePpn: showRowPrePpn,
+                                            isBold: true,
+                                          ),
                                         ],
                                       );
                                     }),
@@ -2949,10 +2963,23 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                                               ],
                                             ),
                                           ),
-                                          _buildTableCell(item.isBonus ? 'Rp 0' : _rupiahFormatter.format(totalBeforeDisc), align: TextAlign.right),
+                                          _buildDualAmountCell(
+                                            item.isBonus ? 'Rp 0' : _rupiahFormatter.format(totalBeforeDisc),
+                                            prePpnAmount: totalBeforeDisc > 0 ? totalBeforeDisc / 1.11 : null,
+                                            showPrePpn: !item.isBonus && showPrePPN,
+                                          ),
                                           _buildTableCell(item.isBonus ? '-' : (item.discountPercent > 0 ? '${item.discountPercent.toStringAsFixed(1)}%' : '-'), align: TextAlign.center),
-                                          _buildTableCell(item.isBonus ? '-' : (discRp > 0 ? _rupiahFormatter.format(discRp) : '-'), align: TextAlign.right),
-                                          _buildTableCell(item.isBonus ? 'Rp 0' : _rupiahFormatter.format(item.subtotal), align: TextAlign.right, isBold: true),
+                                          _buildDualAmountCell(
+                                            item.isBonus ? '-' : (discRp > 0 ? _rupiahFormatter.format(discRp) : '-'),
+                                            prePpnAmount: discRp > 0 ? discRp / 1.11 : null,
+                                            showPrePpn: !item.isBonus && showPrePPN && discRp > 0,
+                                          ),
+                                          _buildDualAmountCell(
+                                            item.isBonus ? 'Rp 0' : _rupiahFormatter.format(item.subtotal),
+                                            prePpnAmount: item.subtotal > 0 ? item.subtotal / 1.11 : null,
+                                            showPrePpn: !item.isBonus && showPrePPN,
+                                            isBold: true,
+                                          ),
                                         ],
                                       );
                                     }),
@@ -3049,6 +3076,38 @@ class _TransactionHistoryViewState extends State<TransactionHistoryView> {
                           ),
                         ],
                       ),
+                      if (showPrePPN || individualPrePPN.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        const Divider(color: Color(0xFF1E293B), height: 1),
+                        const SizedBox(height: 6),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text(
+                              'Untaxed Amount (Sblm PPN 11%):',
+                              style: TextStyle(color: Colors.amberAccent, fontWeight: FontWeight.w600, fontSize: 11.5),
+                            ),
+                            Text(
+                              'Rp ${NumberFormat('#,##0.##', 'id_ID').format(tr.grandTotal / 1.11)}',
+                              style: const TextStyle(color: Colors.amberAccent, fontWeight: FontWeight.bold, fontSize: 13),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text(
+                              'Taxes (PPN 11%):',
+                              style: TextStyle(color: Color(0xFF38BDF8), fontWeight: FontWeight.w600, fontSize: 11.5),
+                            ),
+                            Text(
+                              'Rp ${NumberFormat('#,##0.##', 'id_ID').format(tr.grandTotal - (tr.grandTotal / 1.11))}',
+                              style: const TextStyle(color: Color(0xFF38BDF8), fontWeight: FontWeight.bold, fontSize: 13),
+                            ),
+                          ],
+                        ),
+                      ],
                       const SizedBox(height: 6),
                       const Divider(color: Color(0xFF1E293B), height: 1),
                       const SizedBox(height: 6),
@@ -11323,6 +11382,50 @@ Future<void> _toggleTransactionLock(model_tr.Transaction tr) async {
         const SizedBox(width: 4),
         Expanded(child: valueWidget),
       ],
+    );
+  }
+
+  Widget _buildDualAmountCell(
+    String primaryText, {
+    double? prePpnAmount,
+    bool showPrePpn = false,
+    bool isBold = false,
+  }) {
+    if (!showPrePpn || prePpnAmount == null) {
+      return _buildTableCell(primaryText, align: TextAlign.right, isBold: isBold);
+    }
+    final preStr = 'Sblm: Rp ${NumberFormat('#,##0.##', 'id_ID').format(prePpnAmount)}';
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Text(
+            primaryText,
+            textAlign: TextAlign.right,
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 12,
+              fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
+            ),
+          ),
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Text(
+              preStr,
+              textAlign: TextAlign.right,
+              style: const TextStyle(
+                color: Colors.amberAccent,
+                fontSize: 10,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
