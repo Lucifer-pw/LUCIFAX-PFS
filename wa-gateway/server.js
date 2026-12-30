@@ -33,7 +33,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.415'; // v3.3.415 - Strict Category Guard & Klarifikasi Varian Dinamis sebelum Auto-PO
+const GATEWAY_VERSION = '3.3.416'; // v3.3.416 - Sinkronisasi sumber kebenaran piutang W.A.V.I.S dengan koleksi receivables (fix faktur UNPAID dengan totalPaid basi)
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');

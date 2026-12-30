@@ -1,10 +1,10 @@
 {
-  "gateway": "3.3.415",
+  "gateway": "3.3.416",
   "files": {
-    "server.js": "3.3.415",
+    "server.js": "3.3.416",
     "autonomous-po-processor.js": "3.3.415",
-    "wavis-interactive-engine.js": "3.3.413",
-    "wavis-pdf-generator.js": "3.3.362",
+    "wavis-interactive-engine.js": "3.3.416",
+    "wavis-pdf-generator.js": "3.3.416",
     "firebase-adapter.js": "3.3.415",
     "notification-dispatcher.js": "3.3.272",
     "ocr-engine.js": "3.3.270",
@@ -14,6 +14,6 @@
     "update.sh": "3.3.398",
     "update.bat": "3.3.398"
   },
-  "updatedAt": "2026-12-28",
-  "changelog": "v3.3.415: Strict Category Guard (cegah Rolade menyeberang ke Kornet/produk beda kategori + lindungi 'Beres coktail merah'), perbaikan deteksi qty tanpa satuan (>50 pcs) & baris awalan 'Fiva ', serta Klarifikasi Varian Dinamis via WhatsApp sebelum pembuatan PO otomatis."
+  "updatedAt": "2026-12-30",
+  "changelog": "v3.3.416: Sinkronisasi sumber kebenaran piutang W.A.V.I.S & PDF dengan koleksi receivables serta abaikan transferBankDetails.totalPaid basi saat statusTransfer UNPAID (perbaiki kasus #721 tidak muncul setelah batal lunas)."
 }
