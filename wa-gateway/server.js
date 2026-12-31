@@ -33,7 +33,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.422'; // v3.3.422 - Kunci atomik autoClaimUntil saat klarifikasi & cegah kiriman ganda konfirmasi WA (#723+#724 race fix)
+const GATEWAY_VERSION = '3.3.423'; // v3.3.423 - Tambahkan cache-buster ?t=Date.now() & Cache-Control: no-cache pada checkForUpdates()
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
@@ -3920,12 +3920,13 @@ async function performSelfUpdate(remote) {
 async function checkForUpdates() {
   try {
     const https = require('https');
-    const remoteUrl = 'https://raw.githubusercontent.com/Lucifer-pw/LUCIFAX-PFS/main/wa-gateway/version.json';
+    const remoteUrl = `https://raw.githubusercontent.com/Lucifer-pw/LUCIFAX-PFS/main/wa-gateway/version.json?t=${Date.now()}`;
+    const reqHeaders = { 'User-Agent': 'Lucifax-Gateway', 'Cache-Control': 'no-cache' };
 
     const remoteData = await new Promise((resolve, reject) => {
-      https.get(remoteUrl, { headers: { 'User-Agent': 'Lucifax-Gateway' } }, (res) => {
+      https.get(remoteUrl, { headers: reqHeaders }, (res) => {
         if (res.statusCode === 301 || res.statusCode === 302) {
-          https.get(res.headers.location, { headers: { 'User-Agent': 'Lucifax-Gateway' } }, (res2) => {
+          https.get(res.headers.location, { headers: reqHeaders }, (res2) => {
             let data = '';
             res2.on('data', chunk => data += chunk);
             res2.on('end', () => resolve(data));

@@ -1,7 +1,7 @@
 {
-  "gateway": "3.3.422",
+  "gateway": "3.3.423",
   "files": {
-    "server.js": "3.3.422",
+    "server.js": "3.3.423",
     "autonomous-po-processor.js": "3.3.422",
     "wavis-interactive-engine.js": "3.3.420",
     "wavis-pdf-generator.js": "3.3.416",
@@ -15,5 +15,5 @@
     "update.bat": "3.3.398"
   },
   "updatedAt": "2026-12-31",
-  "changelog": "v3.3.422: Tambahkan kunci transaksi atomik autoClaimUntil di Termux & transisi langsung awaiting_clarification -> processing_termux -> processed (beserta isReplySent: true) agar multi-perangkat (Web/Asus/Redmi + Termux) tidak membuat PO ganda maupun mengirim konfirmasi WA 2x."
+  "changelog": "v3.3.423: Tambahkan cache-buster ?t=Date.now() dan header Cache-Control: no-cache di checkForUpdates() agar Termux langsung membaca versi terbaru GitHub tanpa tertahan cache CDN 5 menit."
 }
