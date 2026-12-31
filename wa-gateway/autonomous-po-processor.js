@@ -108,6 +108,7 @@ class AutonomousPoProcessor {
     this.wavisEngine = null;
     this.isInteractiveChecker = null;
     this.roleChecker = null;
+    this.replyClaimer = null;
   }
 
   setWavisEngine(engine) {
@@ -120,6 +121,10 @@ class AutonomousPoProcessor {
 
   setRoleChecker(fn) {
     this.roleChecker = fn;
+  }
+
+  setReplyClaimer(fn) {
+    this.replyClaimer = fn;
   }
 
   cleanPhone(p) {
@@ -1163,12 +1168,13 @@ class AutonomousPoProcessor {
     return item;
   }
 
-  async processAutonomousPo(chatDocId, chatPayload) {
+  async processAutonomousPo(chatDocId, chatPayload, options = {}) {
+    let didAcquireClaim = Boolean(options?.alreadyClaimed);
     try {
-      // 0. CEK ULANG status chat (anti duplikat dengan Flutter)
+      // 0. CEK ULANG status chat & klaim atomik autoClaimUntil (anti duplikat antara Flutter Web/HP vs Termux)
       const chatDoc = await this.firebaseAdapter.getChatDocument(chatDocId);
-      if (chatDoc && chatDoc.status === 'processed') {
-        console.log(`[AUTONOMOUS PO] ⏭️ Chat ${chatDocId} sudah diproses (Invoice #${chatDoc.createdInvoiceNo || '?'}). SKIP duplikat.`);
+      if (chatDoc && (chatDoc.status === 'processed' || chatDoc.status === 'dismissed')) {
+        console.log(`[AUTONOMOUS PO] ⏭️ Chat ${chatDocId} sudah berstatus ${chatDoc.status} (Invoice #${chatDoc.createdInvoiceNo || '?'}). SKIP duplikat.`);
         return null;
       }
 
@@ -1187,6 +1193,15 @@ class AutonomousPoProcessor {
         }
       }
 
+      if (!didAcquireClaim && chatDocId && typeof this.firebaseAdapter?.claimChatForAutoPo === 'function') {
+        const claimed = await this.firebaseAdapter.claimChatForAutoPo(chatDocId, 60000);
+        if (!claimed) {
+          console.log(`[AUTONOMOUS PO CLAIM SKIP] ⏭️ Chat ${chatDocId} sudah diklaim atau diproses perangkat lain. SKIP duplikat.`);
+          return null;
+        }
+        didAcquireClaim = true;
+      }
+
       console.log(`[AUTONOMOUS PO] 🤖 Memulai analisis otonom pesanan dari ${chatPayload.senderName} (+${chatPayload.senderPhone})...`);
       const parsed = await this.parseOrderChat(
         chatPayload.messageText,
@@ -1195,7 +1210,10 @@ class AutonomousPoProcessor {
       );
 
       if (!parsed || parsed.items.length === 0) {
-        console.log(`[AUTONOMOUS PO] ⏳ Format pesanan belum lengkap atau butuh verifikasi manual. Chat disimpan sebagai pending.`);
+        console.log(`[AUTONOMOUS PO] ⏳ Format pesanan belum lengkap atau butuh verifikasi manual. Chat dikembalikan ke pending.`);
+        if (didAcquireClaim && chatDocId && typeof this.firebaseAdapter?.releaseAutoPoClaim === 'function') {
+          await this.firebaseAdapter.releaseAutoPoClaim(chatDocId, 'pending');
+        }
         if (this.notificationDispatcher) {
           this.notificationDispatcher.sendReviewNeededAlert({
             senderName: chatPayload.senderName,
@@ -1290,9 +1308,23 @@ class AutonomousPoProcessor {
 
       await this.firebaseAdapter.saveTransaction(invoiceNo, transactionDoc);
 
-      // 5. Update dokumen incoming_po_chats menjadi processed
+      // Tentukan apakah Termux akan langsung mengirim konfirmasi WA agar isReplySent langsung dikunci atomik bersama markChatAsProcessed
+      const remoteJid = chatPayload ? (chatPayload.senderJid || chatPayload.remoteJid) : '';
+      const phone = chatPayload ? (chatPayload.senderPhone || '') : '';
+      const isInteractive = this.isInteractiveChecker ? this.isInteractiveChecker(phone, remoteJid) : true;
+      const isOffice = this.roleChecker ? (this.roleChecker(phone, remoteJid) === 'OFFICE') : true;
+      const willSendWaReply = Boolean(this.wavisEngine && chatPayload && isInteractive && isOffice && remoteJid);
+
+      // 5. Update dokumen incoming_po_chats menjadi processed (beserta isReplySent: true jika langsung dikirim di sini agar listener tidak kirim ganda)
       if (chatDocId) {
-        await this.firebaseAdapter.markChatAsProcessed(chatDocId, invoiceNo);
+        if (willSendWaReply && typeof this.replyClaimer === 'function') {
+          this.replyClaimer(chatDocId);
+        }
+        await this.firebaseAdapter.markChatAsProcessed(
+          chatDocId,
+          invoiceNo,
+          willSendWaReply ? { isReplySent: true } : {}
+        );
       }
 
       console.log(`[AUTONOMOUS PO SUCCESS] 🚀🎉 FAKTUR #${invoiceNo} (${parsed.customer.customerName}) BERHASIL DIBUAT DARI TERMUX! Grand Total: Rp ${parsed.grandTotal.toLocaleString('id-ID')}`);
@@ -1309,12 +1341,7 @@ class AutonomousPoProcessor {
 
       // BALASAN INTERAKTIF L-W.A.V.I.S (TAHAP 3) - HANYA untuk kontak KANTOR (OFFICE) dengan Interactive ON
       if (this.wavisEngine && chatPayload) {
-        const remoteJid = chatPayload.senderJid || chatPayload.remoteJid;
-        const phone = chatPayload.senderPhone || '';
-        const isInteractive = this.isInteractiveChecker ? this.isInteractiveChecker(phone, remoteJid) : true;
-        const isOffice = this.roleChecker ? (this.roleChecker(phone, remoteJid) === 'OFFICE') : true;
-        
-        if (isInteractive && isOffice && remoteJid) {
+        if (willSendWaReply) {
           try {
             console.log(`[L-W.A.V.I.S AUTO-REPLY] 🤖 Menyusun konfirmasi faktur #${invoiceNo} untuk ${parsed.customer.customerName}...`);
             const replyText = this.wavisEngine.formatPoConfirmation({
@@ -1331,12 +1358,15 @@ class AutonomousPoProcessor {
               note: parsed.bonusNote || ''
             }, chatPayload.senderName || 'Kak');
 
-            await this.wavisEngine.sendReply(remoteJid, replyText, chatPayload.rawMessage || null, phone);
-            if (chatDocId) {
-              await this.firebaseAdapter.updateChatDocument(chatDocId, { isReplySent: true });
+            const sent = await this.wavisEngine.sendReply(remoteJid, replyText, chatPayload.rawMessage || null, phone);
+            if (!sent && chatDocId) {
+              await this.firebaseAdapter.updateChatDocument(chatDocId, { isReplySent: false });
             }
           } catch (replyErr) {
             console.warn('[L-W.A.V.I.S REPLY WARNING]', replyErr.message);
+            if (chatDocId) {
+              await this.firebaseAdapter.updateChatDocument(chatDocId, { isReplySent: false }).catch(() => {});
+            }
           }
         } else {
           console.log(`[L-W.A.V.I.S SILENT] 🤫 Nomor ${phone} memiliki status Interactive OFF. Tidak mengirim balasan WA.`);
@@ -1350,6 +1380,9 @@ class AutonomousPoProcessor {
       };
     } catch (err) {
       console.error('[AUTONOMOUS PO ERROR]', err.message);
+      if (didAcquireClaim && chatDocId && typeof this.firebaseAdapter?.releaseAutoPoClaim === 'function') {
+        await this.firebaseAdapter.releaseAutoPoClaim(chatDocId, 'pending');
+      }
       return null;
     }
   }

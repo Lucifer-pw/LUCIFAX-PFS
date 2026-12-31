@@ -33,7 +33,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.421'; // v3.3.421 - Cara A pada SEND_DOCUMENT_FILES: 1 lampiran gabung jadi 1 chat (caption), >=2 lampiran pakai pengantar di atas
+const GATEWAY_VERSION = '3.3.422'; // v3.3.422 - Kunci atomik autoClaimUntil saat klarifikasi & cegah kiriman ganda konfirmasi WA (#723+#724 race fix)
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
@@ -1295,6 +1295,12 @@ firebaseAdapter.listenToSettings((settings) => {
 
 // REAL-TIME LISTENER: Konfirmasi PO Otomatis L-W.A.V.I.S saat Faktur Selesai Dibuat (oleh Flutter kasir / Termux)
 const processingReplyChatIds = new Set();
+autoPoProcessor.setReplyClaimer((chatId) => {
+  if (chatId) {
+    processingReplyChatIds.add(chatId);
+    setTimeout(() => processingReplyChatIds.delete(chatId), 60000);
+  }
+});
 
 async function handleProcessedChatConfirmation(chatData) {
   if (!chatData || chatData.status !== 'processed') return;
@@ -2544,23 +2550,43 @@ async function startBaileys() {
               if (applied && applied.resolvedCount > 0) {
                 console.log(`[KLARIFIKASI PO DITERIMA] ✅ Balasan "${cleanText}" dari ${senderName} menyelesaikan ${applied.resolvedCount}/${applied.totalAmbiguous} item untuk ${pendingClarify.id}.`);
                 clearPendingClarificationCache(senderPhone, remoteJid);
-                await firebaseAdapter.updateChatDocument(pendingClarify.id, {
+
+                const resolvedFields = {
                   messageText: applied.clarifiedText,
-                  status: 'pending',
                   isOrderDetected: true,
                   clarificationResolvedAt: new Date(),
                   clarificationReplyText: cleanText,
-                  clarificationOriginalText: origText
-                });
+                  clarificationOriginalText: origText,
+                };
 
                 if (autoPoEnabled) {
-                  await autoPoProcessor.processAutonomousPo(pendingClarify.id, {
-                    ...pendingClarify,
-                    messageText: applied.clarifiedText,
-                    isQuotedReply: false,
-                    senderJid: remoteJid,
-                    senderPhone,
-                    senderName
+                  // Kunci atomik langsung dari 'awaiting_clarification' -> 'processing_termux' + autoClaimUntil
+                  // TANPA melalui status 'pending', agar Web/Asus/Redmi yang terbuka tidak ikut balapan bikin PO ganda!
+                  const claimed = await firebaseAdapter.claimChatForAutoPo(
+                    pendingClarify.id,
+                    60000,
+                    { expectedFromStatus: 'awaiting_clarification', extraFields: resolvedFields }
+                  );
+                  if (!claimed) {
+                    console.log(`[KLARIFIKASI CLAIM SKIP] ⏭️ Chat ${pendingClarify.id} sudah diklaim atau diproses perangkat lain. Skip PO ganda.`);
+                    return;
+                  }
+                  await autoPoProcessor.processAutonomousPo(
+                    pendingClarify.id,
+                    {
+                      ...pendingClarify,
+                      messageText: applied.clarifiedText,
+                      isQuotedReply: false,
+                      senderJid: remoteJid,
+                      senderPhone,
+                      senderName
+                    },
+                    { alreadyClaimed: true }
+                  );
+                } else {
+                  await firebaseAdapter.updateChatDocument(pendingClarify.id, {
+                    ...resolvedFields,
+                    status: 'pending',
                   });
                 }
                 return;

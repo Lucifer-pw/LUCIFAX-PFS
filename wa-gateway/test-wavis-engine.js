@@ -2099,5 +2099,110 @@ Total 218.000+95.608 = 313.608`;
   assert.strictEqual(engine.matchCustomerFromQuery('stok nihil hari ini', kkAndOthers), null, 'Kata "nihil" tidak boleh nyasar ke JURAGAN FF!');
   console.log('✅ Test 34 PASSED: Semua 3 pesan klaim diabaikan aman & query piutang/pelanggan tetap 100% akurat!');
 
+  // 35. UJI ANTI-RACE CONDITION DUAL-PO & DUAL-WA (v3.3.422)
+  {
+  console.log('\n--- Test 35: Atomic Auto-PO Claim & Atomic isReplySent Anti Dual-PO/Dual-WA (v3.3.422) ---');
+  const AutonomousPoProcessorRace = require('./autonomous-po-processor');
+  let mockClaimAllowed = false;
+  let mockClaimCalls = 0;
+  const mockTxCreated = [];
+  const mockMarkCalls = [];
+  const mockReleaseCalls = [];
+  const mockReplyClaims = [];
+  const mockSentReplies = [];
+  const mockEventOrder = [];
+
+  const mockAdapter = {
+    claimChatForAutoPo: async (id, _leaseMs, _opts) => {
+      mockClaimCalls++;
+      return mockClaimAllowed;
+    },
+    releaseAutoPoClaim: async (id, fallbackStatus) => {
+      mockReleaseCalls.push({ id, fallbackStatus });
+    },
+    getChatDocument: async (_id) => ({ status: 'processing_termux' }),
+    findRecentDuplicateTransaction: async () => null,
+    getCustomerProductMemory: async () => [],
+    getLastCustomerProductPricing: async () => null,
+    getNextInvoiceNo: async () => 725,
+    saveTransaction: async (inv, doc) => {
+      mockTxCreated.push({ inv, doc });
+    },
+    markChatAsProcessed: async (id, inv, extra) => {
+      mockEventOrder.push('mark_processed');
+      mockMarkCalls.push({ id, inv, extra });
+    },
+    updateChatDocument: async () => {}
+  };
+
+  const mockWavisForApo = {
+    formatPoConfirmation: (invData) => `CONF #${invData.invoiceNo}`,
+    sendReply: async (jid, text) => {
+      mockEventOrder.push('send_reply');
+      mockSentReplies.push({ jid, text });
+      return true;
+    }
+  };
+
+  const apoProc = new AutonomousPoProcessorRace(mockAdapter, null);
+  apoProc.setWavisEngine(mockWavisForApo);
+  apoProc.setIsInteractiveChecker(() => true);
+  apoProc.setRoleChecker(() => 'OFFICE');
+  apoProc.setReplyClaimer((chatId) => {
+    mockEventOrder.push('reply_claimer');
+    mockReplyClaims.push(chatId);
+  });
+  apoProc.lastCacheTime = Date.now();
+  apoProc.cachedCustomers = [
+    { id: 'CUST_PARIS', customerName: 'PARIS FF', aliasName: 'PARIS FOOD', city: 'YOGYAKARTA', province: 'JAWA TENGAH' }
+  ];
+  apoProc.cachedProducts = [
+    { id: 'PROD_RS_ROLL', productName: 'ROLLADE SAPI ROLL 400 G', category: 'ROLLADE', isiKarton: 50, weightPerPcs: 0.4, price: 26194, defaultDiscount: 17.5 }
+  ];
+  apoProc.cachedRules = [];
+
+  // 35a. Jika chat sudah diklaim perangkat lain (claimChatForAutoPo => false), Auto-PO HARUS skip
+  mockClaimAllowed = false;
+  const raceRes = await apoProc.processAutonomousPo('chat_race_1', {
+    senderPhone: '628111222333',
+    senderName: 'Rogue',
+    senderJid: '628111222333@s.whatsapp.net',
+    messageText: 'PO PARIS FF YOGYAKARTA\nFiva rolade sapi roll 7k'
+  });
+  assert.strictEqual(raceRes, null, 'Chat yang sudah diklaim perangkat lain harus di-skip (null)');
+  assert.strictEqual(mockTxCreated.length, 0, 'Tidak boleh ada faktur dibuat saat claim gagal');
+  assert.strictEqual(mockSentReplies.length, 0, 'Tidak boleh kirim WA saat claim gagal');
+
+  // 35b. Klarifikasi dengan alreadyClaimed: true harus mengunci isReplySent: true atomik SEBELUM sendReply
+  mockClaimCalls = 0;
+  mockClaimAllowed = true;
+  const clarifyRes = await apoProc.processAutonomousPo('chat_clarify_1', {
+    senderPhone: '628111222333',
+    senderName: 'Rogue',
+    senderJid: '628111222333@s.whatsapp.net',
+    messageText: 'PO PARIS FF YOGYAKARTA\nFiva rolade sapi roll 7k'
+  }, { alreadyClaimed: true });
+  assert(clarifyRes && clarifyRes.success === true && clarifyRes.invoiceNo === '725', 'Klarifikasi valid harus menghasilkan tepat 1 faktur (#725)');
+  assert.strictEqual(mockClaimCalls, 0, 'Opsi alreadyClaimed tidak boleh memanggil claimChatForAutoPo ulang');
+  assert.strictEqual(mockTxCreated.length, 1, 'Harus terbuat tepat 1 transaksi');
+  assert.deepStrictEqual(mockReplyClaims, ['chat_clarify_1'], 'replyClaimer harus dipanggil untuk chat_clarify_1');
+  assert.strictEqual(mockMarkCalls.length, 1, 'markChatAsProcessed harus dipanggil tepat 1 kali');
+  assert.strictEqual(mockMarkCalls[0].extra && mockMarkCalls[0].extra.isReplySent, true, 'isReplySent: true harus dikunci atomik saat markChatAsProcessed');
+  assert.strictEqual(mockSentReplies.length, 1, 'Hanya boleh ada 1 balasan WA terkirim');
+  assert.deepStrictEqual(mockEventOrder, ['reply_claimer', 'mark_processed', 'send_reply'], 'Urutan anti-race: reply_claimer -> mark_processed -> send_reply');
+
+  // 35c. Jika parsing gagal setelah claim, lease harus dilepas kembali ke pending
+  const emptyRes = await apoProc.processAutonomousPo('chat_bad_1', {
+    senderPhone: '628111222333',
+    senderName: 'Rogue',
+    senderJid: '628111222333@s.whatsapp.net',
+    messageText: 'Selamat pagi pak'
+  });
+  assert.strictEqual(emptyRes, null, 'Pesan non-order harus return null');
+  assert.strictEqual(mockReleaseCalls.length, 1, 'Lease harus dilepas saat parsing gagal');
+  assert.deepStrictEqual(mockReleaseCalls[0], { id: 'chat_bad_1', fallbackStatus: 'pending' }, 'Status harus dikembalikan ke pending');
+  console.log('✅ Test 35 PASSED: Anti-race condition Dual-PO & Dual-WA (v3.3.422) terverifikasi 100%!');
+  }
+
   console.log('\n🎉 SEMUA PENGUJIAN UNIT WavisInteractiveEngine LULUS 100%! 🚀');
 })();

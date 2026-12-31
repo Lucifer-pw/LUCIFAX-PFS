@@ -2044,14 +2044,117 @@ class FirebaseAdapter {
     return null;
   }
 
-  async markChatAsProcessed(chatDocId, invoiceNo) {
+  async claimChatForAutoPo(chatDocId, leaseMs = 60000, { expectedFromStatus = null, extraFields = {} } = {}) {
+    if (!chatDocId) return true;
+    const toMillis = (v) => {
+      if (!v) return 0;
+      if (typeof v.toDate === 'function') return v.toDate().getTime();
+      if (typeof v._seconds === 'number') return v._seconds * 1000;
+      if (v instanceof Date) return v.getTime();
+      const parsed = Date.parse(v);
+      return isNaN(parsed) ? 0 : parsed;
+    };
+
+    try {
+      const claimUntil = new Date(Date.now() + leaseMs);
+      if (this.mode === 'admin' && this.db) {
+        const ref = this.db.collection('incoming_po_chats').doc(chatDocId);
+        return await this.db.runTransaction(async (tx) => {
+          const snap = await tx.get(ref);
+          if (!snap.exists) return false;
+          const d = snap.data() || {};
+          const st = String(d.status || 'pending').toLowerCase();
+          if (st === 'processed' || st === 'dismissed' || st === 'processing_termux') return false;
+          if (expectedFromStatus && st !== String(expectedFromStatus).toLowerCase()) return false;
+          const claimMs = toMillis(d.autoClaimUntil);
+          if (claimMs > Date.now()) return false;
+
+          tx.update(ref, {
+            ...extraFields,
+            status: 'processing_termux',
+            autoClaimUntil: claimUntil,
+          });
+          return true;
+        });
+      } else if (this.mode === 'client' && this.clientDb) {
+        const { doc, runTransaction, getDoc, updateDoc } = this.clientSdk;
+        const ref = doc(this.clientDb, 'incoming_po_chats', chatDocId);
+        if (typeof runTransaction === 'function') {
+          return await runTransaction(this.clientDb, async (tx) => {
+            const snap = await tx.get(ref);
+            if (!snap.exists()) return false;
+            const d = snap.data() || {};
+            const st = String(d.status || 'pending').toLowerCase();
+            if (st === 'processed' || st === 'dismissed' || st === 'processing_termux') return false;
+            if (expectedFromStatus && st !== String(expectedFromStatus).toLowerCase()) return false;
+            const claimMs = toMillis(d.autoClaimUntil);
+            if (claimMs > Date.now()) return false;
+
+            tx.update(ref, {
+              ...extraFields,
+              status: 'processing_termux',
+              autoClaimUntil: claimUntil,
+            });
+            return true;
+          });
+        }
+        const snap = await getDoc(ref);
+        if (!snap.exists()) return false;
+        const d = snap.data() || {};
+        const st = String(d.status || 'pending').toLowerCase();
+        if (st === 'processed' || st === 'dismissed' || st === 'processing_termux') return false;
+        if (expectedFromStatus && st !== String(expectedFromStatus).toLowerCase()) return false;
+        if (toMillis(d.autoClaimUntil) > Date.now()) return false;
+        await updateDoc(ref, {
+          ...extraFields,
+          status: 'processing_termux',
+          autoClaimUntil: claimUntil,
+        });
+        return true;
+      }
+    } catch (e) {
+      console.warn('[CLAIM AUTO-PO WARN]', e.message);
+      return false;
+    }
+    return false;
+  }
+
+  async releaseAutoPoClaim(chatDocId, fallbackStatus = 'pending') {
+    if (!chatDocId) return;
+    try {
+      if (this.mode === 'admin' && this.db) {
+        const ref = this.db.collection('incoming_po_chats').doc(chatDocId);
+        await this.db.runTransaction(async (tx) => {
+          const snap = await tx.get(ref);
+          if (!snap.exists) return;
+          const d = snap.data() || {};
+          if (String(d.status || '').toLowerCase() === 'processing_termux') {
+            tx.update(ref, { status: fallbackStatus, autoClaimUntil: null });
+          }
+        });
+      } else if (this.mode === 'client' && this.clientDb) {
+        const { doc, getDoc, updateDoc } = this.clientSdk;
+        const ref = doc(this.clientDb, 'incoming_po_chats', chatDocId);
+        const snap = await getDoc(ref);
+        if (snap.exists() && String(snap.data()?.status || '').toLowerCase() === 'processing_termux') {
+          await updateDoc(ref, { status: fallbackStatus, autoClaimUntil: null });
+        }
+      }
+    } catch (e) {
+      console.warn('[RELEASE AUTO-PO CLAIM WARN]', e.message);
+    }
+  }
+
+  async markChatAsProcessed(chatDocId, invoiceNo, extraFields = {}) {
     if (!chatDocId) return;
     const invStr = String(invoiceNo);
     const updatePayload = {
       status: 'processed',
       createdInvoiceNo: invStr,
       createdTransactionId: invStr,
-      processedAt: new Date()
+      processedAt: new Date(),
+      autoClaimUntil: null,
+      ...extraFields
     };
     try {
       if (this.mode === 'admin') {
