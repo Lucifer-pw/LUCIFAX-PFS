@@ -9,6 +9,12 @@
 
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
+
+let JimpLib = null;
+try {
+  JimpLib = require('jimp');
+} catch (_) {}
 
 function escapePdf(str) {
   return String(str || '')
@@ -813,6 +819,407 @@ class WavisPdfGenerator {
     pdf += `startxref\n${startxref}\n%%EOF`;
 
     return Buffer.from(pdf, 'binary');
+  }
+
+  static _getFivaLogoJimp() {
+    if (this._cachedFivaLogo) return this._cachedFivaLogo;
+    if (!JimpLib || !JimpLib.Jimp || !fivaLogoStream) return null;
+    try {
+      const rgb = zlib.inflateSync(fivaLogoStream);
+      const mask = fivaMaskStream ? zlib.inflateSync(fivaMaskStream) : null;
+      const w = 300;
+      const h = 300;
+      if (rgb.length < w * h * 3) return null;
+      const img = new JimpLib.Jimp({ width: w, height: h, color: 0xFFFFFFFF });
+      const data = img.bitmap.data;
+      for (let i = 0; i < w * h; i++) {
+        const sr = rgb[i * 3];
+        const sg = rgb[i * 3 + 1];
+        const sb = rgb[i * 3 + 2];
+        const alpha = mask && i < mask.length ? mask[i] / 255 : 1;
+        data[i * 4] = Math.round(sr * alpha + 255 * (1 - alpha));
+        data[i * 4 + 1] = Math.round(sg * alpha + 255 * (1 - alpha));
+        data[i * 4 + 2] = Math.round(sb * alpha + 255 * (1 - alpha));
+        data[i * 4 + 3] = 255;
+      }
+      this._cachedFivaLogo = img;
+      return img;
+    } catch (e) {
+      console.warn('[PNG LOGO WARN]', e.message);
+      return null;
+    }
+  }
+
+  static async _loadPngFonts() {
+    if (this._cachedPngFonts) return this._cachedPngFonts;
+    if (!JimpLib || !JimpLib.loadFont) return null;
+    let printPkgDir = null;
+    try {
+      printPkgDir = path.dirname(require.resolve('@jimp/plugin-print/package.json'));
+    } catch (_) {
+      try {
+        printPkgDir = path.join(path.dirname(require.resolve('jimp')), '..', '..', '@jimp', 'plugin-print');
+      } catch (_) {}
+    }
+    if (!printPkgDir) return null;
+
+    const subBase = fs.existsSync(path.join(printPkgDir, 'dist', 'fonts', 'open-sans'))
+      ? path.join(printPkgDir, 'dist', 'fonts', 'open-sans')
+      : path.join(printPkgDir, 'fonts', 'open-sans');
+
+    const loadSize = async (sz) => {
+      const fntPath = path.join(subBase, `open-sans-${sz}-black`, `open-sans-${sz}-black.fnt`);
+      return JimpLib.loadFont(fntPath);
+    };
+
+    const [f14, f16, f32] = await Promise.all([loadSize(14), loadSize(16), loadSize(32)]);
+    this._cachedPngFonts = { f14, f16, f32 };
+    return this._cachedPngFonts;
+  }
+
+  /**
+   * Bangun Foto PNG Kartu Piutang Resmi (Identik dengan cetakan print_service.dart)
+   * Kompatibel 100% di Termux Android & Windows menggunakan Jimp + fiva-logo.bin
+   * @param {Object} data { customer, unpaidInvoices, totalDebt }
+   * @returns {Promise<Buffer|null>}
+   */
+  static async generateReceivablesPng(data) {
+    if (!JimpLib || !JimpLib.Jimp) return null;
+    const fonts = await this._loadPngFonts();
+    if (!fonts) return null;
+
+    const { Jimp, JimpMime, measureText } = JimpLib;
+    const safeAscii = (s) => String(s || '').replace(/[^\x20-\x7E]/g, ' ').trim();
+    const formatRp = (val) => `Rp ${Math.round(Number(val) || 0).toLocaleString('id-ID')}`;
+    const formatInvDate = (inv) => {
+      const rawDate = inv.deliveryDate || inv.tglKirim || inv.date;
+      if (rawDate) {
+        try {
+          let d;
+          if (typeof rawDate.toDate === 'function') d = rawDate.toDate();
+          else if (rawDate._seconds) d = new Date(rawDate._seconds * 1000);
+          else d = new Date(rawDate);
+          if (d && !isNaN(d.getTime())) {
+            const dd = `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
+            return String(inv.status || '').toUpperCase() === 'PENDING' && !inv.deliveryDate && !inv.tglKirim
+              ? `PENDING`
+              : dd;
+          }
+        } catch (_) {}
+      }
+      return String(inv.status || '').toUpperCase() === 'PENDING' ? 'PENDING' : '-';
+    };
+
+    const cust = data.customer || {};
+    const custAlias = safeAscii(cust.aliasName || cust.customerName || 'PELANGGAN') || 'PELANGGAN';
+    const cleanCity = safeAscii(cust.city || '-') || '-';
+    const unpaid = Array.isArray(data.unpaidInvoices) ? data.unpaidInvoices : [];
+
+    let tglStr = 'Hari ini';
+    try {
+      const d = new Date();
+      tglStr = `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
+    } catch (_) {}
+
+    const rowsMeta = unpaid.map((inv, idx) => {
+      const cleanInvNo = safeAscii(inv.invoiceNo || inv.id || '-').replace(/^#/, '');
+      const grand = Math.max(0, (Number(inv.grandTotal) || 0) - (Number(inv.returnAmount) || 0));
+      const stTrans = String(inv.statusTransfer || '').toUpperCase();
+      const paid = inv._resolvedPaid !== undefined
+        ? Number(inv._resolvedPaid) || 0
+        : (stTrans === 'PARTIAL' || stTrans === 'PAID'
+            ? Number(inv.transferBankDetails?.totalPaid || inv.transferBankDetails?.amount || inv.paidAmount || 0)
+            : Number(inv.paidAmount || 0));
+      const rem = inv._resolvedRemaining !== undefined
+        ? Number(inv._resolvedRemaining) || 0
+        : Math.max(0, grand - paid);
+
+      let payDateLabel = '';
+      if (paid > 0 && Array.isArray(inv._paymentDates) && inv._paymentDates.length > 0) {
+        const rawPDate = inv._paymentDates[inv._paymentDates.length - 1];
+        if (rawPDate) {
+          try {
+            let pd;
+            if (typeof rawPDate.toDate === 'function') pd = rawPDate.toDate();
+            else if (rawPDate._seconds) pd = new Date(rawPDate._seconds * 1000);
+            else pd = new Date(rawPDate);
+            if (pd && !isNaN(pd.getTime())) {
+              payDateLabel = `Tgl: ${String(pd.getDate()).padStart(2, '0')}-${String(pd.getMonth() + 1).padStart(2, '0')}-${pd.getFullYear()}`;
+            } else if (typeof rawPDate === 'string' && rawPDate.trim()) {
+              payDateLabel = `Tgl: ${safeAscii(rawPDate).slice(0, 12)}`;
+            }
+          } catch (_) {}
+        }
+      }
+
+      const tokoStr = safeAscii(inv.aliasName || inv.toko || inv.customerName || custAlias) || custAlias;
+      const kotaStr = safeAscii(inv.city || inv.kota || cleanCity) || '-';
+      const dateStr = formatInvDate(inv);
+      const rowH = payDateLabel ? 56 : 42;
+      return { idx: idx + 1, cleanInvNo, tokoStr, kotaStr, dateStr, grand, paid, rem, payDateLabel, rowH };
+    });
+
+    const totalTagihan = rowsMeta.reduce((acc, r) => acc + r.grand, 0);
+    const totalDebt = Math.round(data.totalDebt !== undefined ? data.totalDebt : rowsMeta.reduce((acc, r) => acc + r.rem, 0));
+
+    // Layout dimensions
+    const W = 1240;
+    const M = 36;
+    const contentW = W - M * 2; // 1168
+    const headerY = M;
+    const headerH = 144;
+    const titleY = headerY + headerH;
+    const titleH = 48;
+    const tableY = titleY + titleH;
+    const tableHeaderH = 42;
+    const rowsHeight = rowsMeta.reduce((acc, r) => acc + r.rowH, 0);
+    const summaryY = tableY + tableHeaderH + rowsHeight + 20;
+    const summaryH = 54;
+    const sigY = summaryY + summaryH + 34;
+    const sigSpace = 92;
+    const minH = 740;
+    const H = Math.max(minH, sigY + sigSpace + 48);
+
+    const img = new Jimp({ width: W, height: H, color: 0xFFFFFFFF });
+
+    const fillRect = (x, y, w, h, r, g, b) => {
+      const x0 = Math.max(0, Math.round(x));
+      const y0 = Math.max(0, Math.round(y));
+      const x1 = Math.min(W, Math.round(x + w));
+      const y1 = Math.min(H, Math.round(y + h));
+      const buf = img.bitmap.data;
+      for (let py = y0; py < y1; py++) {
+        for (let px = x0; px < x1; px++) {
+          const i = (py * W + px) * 4;
+          buf[i] = r;
+          buf[i + 1] = g;
+          buf[i + 2] = b;
+          buf[i + 3] = 255;
+        }
+      }
+    };
+
+    const drawBox = (x, y, w, h, thickness, r = 0, g = 0, b = 0) => {
+      fillRect(x, y, w, thickness, r, g, b);
+      fillRect(x, y + h - thickness, w, thickness, r, g, b);
+      fillRect(x, y, thickness, h, r, g, b);
+      fillRect(x + w - thickness, y, thickness, h, r, g, b);
+    };
+
+    const drawHLine = (x1, x2, y, thickness, r = 0, g = 0, b = 0) => {
+      fillRect(x1, y, x2 - x1, thickness, r, g, b);
+    };
+
+    const drawVLine = (x, y1, y2, thickness, r = 0, g = 0, b = 0) => {
+      fillRect(x, y1, thickness, y2 - y1, r, g, b);
+    };
+
+    const drawText = (font, x, y, str, opts = {}) => {
+      const t = safeAscii(str);
+      if (!t) return;
+      const scale = opts.scale || 1;
+      const bold = Boolean(opts.bold);
+      const color = opts.color || null;
+
+      if (!color && !bold && scale === 1) {
+        img.print({ font, x: Math.round(x), y: Math.round(y), text: t });
+        return;
+      }
+
+      const rawW = Math.max(4, measureText(font, t) + 12);
+      const rawH = font === fonts.f32 ? 44 : 26;
+      const tmp = new Jimp({ width: rawW, height: rawH, color: 0x00000000 });
+      tmp.print({ font, x: 0, y: 0, text: t });
+
+      if (color) {
+        const [cr, cg, cb] = color;
+        const tb = tmp.bitmap.data;
+        for (let i = 0; i < tb.length; i += 4) {
+          if (tb[i + 3] > 0) {
+            tb[i] = cr;
+            tb[i + 1] = cg;
+            tb[i + 2] = cb;
+          }
+        }
+      }
+
+      if (scale !== 1) {
+        tmp.resize({
+          w: Math.max(1, Math.round(rawW * scale)),
+          h: Math.max(1, Math.round(rawH * scale)),
+        });
+      }
+
+      const rx = Math.round(x);
+      const ry = Math.round(y);
+      img.composite(tmp, rx, ry);
+      if (bold) {
+        img.composite(tmp, rx + 1, ry);
+      }
+    };
+
+    const clipToWidth = (font, str, maxPx, scale = 1) => {
+      let s = safeAscii(str);
+      if (!s) return '';
+      while (s.length > 3 && measureText(font, s) * scale > maxPx) {
+        s = `${s.slice(0, -4).trim()}...`;
+      }
+      return s;
+    };
+
+    const drawCentered = (font, colX, colW, y, str, opts = {}) => {
+      const scale = opts.scale || 1;
+      const t = clipToWidth(font, str, colW - 8, scale);
+      const tw = measureText(font, t) * scale;
+      drawText(font, colX + Math.max(4, (colW - tw) / 2), y, t, opts);
+    };
+
+    const drawRight = (font, rightX, y, str, maxPx = 300, opts = {}) => {
+      const scale = opts.scale || 1;
+      const t = clipToWidth(font, str, maxPx, scale);
+      const tw = measureText(font, t) * scale;
+      drawText(font, rightX - tw, y, t, opts);
+    };
+
+    // 1. TOP HEADER BOX (3px solid black border)
+    drawBox(M, headerY, contentW, headerH, 3);
+    const logoImg = this._getFivaLogoJimp();
+    if (logoImg) {
+      const scaledLogo = logoImg.clone();
+      scaledLogo.resize({ w: 108, h: 108 });
+      img.composite(scaledLogo, M + 18, headerY + 18);
+    }
+
+    const compX = logoImg ? M + 144 : M + 22;
+    drawText(fonts.f32, compX, headerY + 18, 'FIVA SOLO FOOD & MEAT SUPPLY', { scale: 0.72, bold: true });
+    drawText(fonts.f16, compX, headerY + 56, 'JL. Pembangunan II No. 27 Jatibening I, Pondok Gede, Bekasi 17412,');
+    drawText(fonts.f16, compX, headerY + 78, 'Tel: 021-8484308');
+    drawText(fonts.f16, compX, headerY + 100, 'Fax: 021-84972237');
+
+    // Right info fields inside top box
+    const infoLabelX = M + 716;
+    const infoColonX = M + 876;
+    const infoValX = M + 894;
+    const infoRows = [
+      ['Customer / Agen', custAlias],
+      ['Alamat / Kota', cleanCity],
+      ['Tanggal Cetak', tglStr],
+      ['Total Invoice', `${unpaid.length} Invoice`],
+    ];
+    infoRows.forEach(([label, val], idx) => {
+      const iy = headerY + 18 + idx * 28;
+      drawText(fonts.f16, infoLabelX, iy, label, { bold: true });
+      drawText(fonts.f16, infoColonX, iy, ':', { bold: true });
+      drawText(fonts.f16, infoValX, iy, clipToWidth(fonts.f16, val, 260), { bold: idx === 0 });
+    });
+
+    // 2. TITLE BAR: KARTU PIUTANG
+    drawBox(M, titleY - 3, contentW, titleH + 3, 3);
+    drawCentered(fonts.f32, M, contentW, titleY + 6, 'K A R T U   P I U T A N G', { scale: 0.82, bold: true });
+
+    // 3. TABLE GRID (8 columns summing to 1168)
+    const cols = [
+      { label: 'NO', w: 48 },
+      { label: 'NO INVOICE', w: 118 },
+      { label: 'CUSTOMER / TOKO', w: 236 },
+      { label: 'KOTA', w: 134 },
+      { label: 'TGL KIRIM', w: 134 },
+      { label: 'TAGIHAN', w: 166 },
+      { label: 'TERBAYAR', w: 166 },
+      { label: 'SISA PIUTANG', w: 166 },
+    ];
+    let cx = M;
+    cols.forEach((c) => {
+      c.x = cx;
+      cx += c.w;
+    });
+
+    const tableTotalH = tableHeaderH + rowsHeight;
+    drawBox(M, tableY - 3, contentW, tableTotalH + 3, 3);
+    drawHLine(M, M + contentW, tableY + tableHeaderH, 3);
+
+    // Header row text & vertical dividers
+    cols.forEach((c, idx) => {
+      if (idx > 0) {
+        drawVLine(c.x, tableY, tableY + tableTotalH, 1);
+      }
+      drawCentered(fonts.f16, c.x, c.w, tableY + 11, c.label, { bold: true });
+    });
+
+    // Data rows
+    let curY = tableY + tableHeaderH;
+    rowsMeta.forEach((row, idx) => {
+      if (idx > 0) {
+        drawHLine(M, M + contentW, curY, 1);
+      }
+      const midY = curY + Math.round((row.rowH - 18) / 2);
+
+      // Col 0: NO
+      drawCentered(fonts.f16, cols[0].x, cols[0].w, midY, String(row.idx));
+      // Col 1: NO INVOICE
+      drawCentered(fonts.f16, cols[1].x, cols[1].w, midY, row.cleanInvNo, { bold: true });
+      // Col 2: CUSTOMER / TOKO
+      drawText(fonts.f16, cols[2].x + 10, midY, clipToWidth(fonts.f16, row.tokoStr, cols[2].w - 20));
+      // Col 3: KOTA
+      drawCentered(fonts.f16, cols[3].x, cols[3].w, midY, row.kotaStr);
+      // Col 4: TGL KIRIM
+      drawCentered(
+        fonts.f16,
+        cols[4].x,
+        cols[4].w,
+        midY,
+        row.dateStr,
+        row.dateStr === 'PENDING' ? { bold: true, color: [180, 95, 6] } : {}
+      );
+      // Col 5: TAGIHAN
+      drawRight(fonts.f16, cols[5].x + cols[5].w - 10, midY, formatRp(row.grand), cols[5].w - 18);
+      // Col 6: TERBAYAR
+      if (row.paid > 0) {
+        const payY = row.payDateLabel ? curY + 8 : midY;
+        drawRight(fonts.f16, cols[6].x + cols[6].w - 10, payY, formatRp(row.paid), cols[6].w - 18, {
+          bold: true,
+          color: [27, 94, 32],
+        });
+        if (row.payDateLabel) {
+          drawRight(fonts.f14, cols[6].x + cols[6].w - 10, curY + 30, row.payDateLabel, cols[6].w - 18, {
+            color: [55, 71, 79],
+          });
+        }
+      } else {
+        drawCentered(fonts.f16, cols[6].x, cols[6].w, midY, '-', { color: [97, 97, 97] });
+      }
+      // Col 7: SISA PIUTANG
+      drawRight(fonts.f16, cols[7].x + cols[7].w - 10, midY, formatRp(row.rem), cols[7].w - 18, {
+        bold: true,
+        color: row.paid > 0 ? [13, 71, 161] : [0, 0, 0],
+      });
+
+      curY += row.rowH;
+    });
+
+    // 4. SUMMARY BOX (SISA PIUTANG / GRAND TOTAL)
+    const sumW = 500;
+    const sumX = M + contentW - sumW;
+    drawBox(sumX, summaryY, sumW, summaryH, 3);
+    drawVLine(sumX + 250, summaryY, summaryY + summaryH, 1);
+    const sumLabel = totalDebt < totalTagihan ? 'SISA PIUTANG' : 'GRAND TOTAL';
+    drawCentered(fonts.f32, sumX, 250, summaryY + 13, sumLabel, { scale: 0.65, bold: true });
+    drawRight(fonts.f32, sumX + sumW - 14, summaryY + 12, formatRp(totalDebt), 226, {
+      scale: 0.68,
+      bold: true,
+      color: totalDebt > 0 ? [13, 71, 161] : [27, 94, 32],
+    });
+
+    // 5. SIGNATURE SECTION
+    drawText(fonts.f32, M, sigY, 'Diterima Oleh,', { scale: 0.62, bold: true });
+    drawRight(fonts.f32, M + contentW, sigY, 'Hormat Kami,', 300, { scale: 0.62, bold: true });
+    drawText(fonts.f16, M, sigY + sigSpace, '( .................................... )');
+    drawRight(fonts.f32, M + contentW, sigY + sigSpace - 4, '( PT PUTRA FIVA SEJAHTERA )', 420, {
+      scale: 0.6,
+      bold: true,
+    });
+
+    return img.getBuffer(JimpMime.png);
   }
 }
 

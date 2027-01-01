@@ -2204,5 +2204,52 @@ Total 218.000+95.608 = 313.608`;
   console.log('✅ Test 35 PASSED: Anti-race condition Dual-PO & Dual-WA (v3.3.422) terverifikasi 100%!');
   }
 
+  // 36. UJI PNG KARTU PIUTANG + SUMBER MENU KARTU PIUTANG & PENDING (v3.3.424)
+  {
+    console.log('\n--- Test 36: PNG Kartu Piutang, Filter Menu Kartu Piutang & PENDING, Abaikan #434-#465 ---');
+    const piutangEngine = new WavisInteractiveEngine(null, null);
+    piutangEngine.autoPoProcessor = {
+      refreshCacheIfNeeded: async () => {},
+      cachedCustomers: [
+        { id: 'H002', customerName: 'AW FROZEN FOOD', aliasName: 'AW FF', city: 'SEMARANG', province: 'JAWA TENGAH' },
+        { id: 'L001', customerName: 'TOKO LUNAS', aliasName: 'LUNAS FF', city: 'SOLO', province: 'JAWA TENGAH' }
+      ],
+      cachedProducts: [],
+      cachedRules: []
+    };
+    piutangEngine.mockInvoices = {
+      // Faktur DIKIRIM lama yang sudah dihapus dari Menu Kartu Piutang (HARUS diabaikan!)
+      '434': { invoiceNo: '434', customerId: '', customerName: '', aliasName: 'AW FF', status: 'DIKIRIM', statusTransfer: 'UNPAID', grandTotal: 13181875, deliveryDate: new Date('2025-12-26T00:00:00Z') },
+      '449': { invoiceNo: '449', customerId: '', customerName: '', aliasName: 'AW FF', status: 'DIKIRIM', statusTransfer: 'UNPAID', grandTotal: 22500000, deliveryDate: new Date('2026-01-10T00:00:00Z') },
+      // Faktur aktif di Menu Kartu Piutang
+      '678': { invoiceNo: '678', customerId: 'H002', customerName: 'AW FROZEN FOOD', aliasName: 'AW FF', city: 'SEMARANG', status: 'DIKIRIM', statusTransfer: 'UNPAID', grandTotal: 20951835, deliveryDate: new Date('2026-10-15T00:00:00Z') },
+      '715': { invoiceNo: '715', customerId: 'H002', customerName: 'AW FROZEN FOOD', aliasName: 'AW FF', city: 'SEMARANG', status: 'DIKIRIM', statusTransfer: 'PARTIAL', grandTotal: 30690990, deliveryDate: new Date('2026-12-18T00:00:00Z') },
+      // Faktur baru masih PENDING & belum masuk receivables (HARUS tetap muncul!)
+      '723': { invoiceNo: '723', customerId: 'H002', customerName: 'AW FROZEN FOOD', aliasName: 'AW FF', city: 'SEMARANG', status: 'PENDING', statusTransfer: 'UNPAID', grandTotal: 5000000, date: new Date('2027-01-01T00:00:00Z') }
+    };
+    piutangEngine.mockReceivables = [
+      { id: 'r1', noInvoice: '678', toko: 'AW FF', kota: 'SEMARANG', tglKirim: new Date('2026-10-15T00:00:00Z'), nominal: 20951835, isLunas: false, isLocked: false },
+      { id: 'r2', noInvoice: '715', toko: 'AW FF', kota: 'SEMARANG', tglKirim: new Date('2026-12-18T00:00:00Z'), nominal: 30690990, paidAmount: 5000000, payments: [{ amount: 5000000, date: new Date('2026-12-28T00:00:00Z') }], isLunas: false, isLocked: false },
+      // Input manual di Menu Kartu Piutang tanpa transaksi
+      { id: 'r3', noInvoice: '999', toko: 'AW FF', kota: 'SEMARANG', tglKirim: new Date('2026-12-29T00:00:00Z'), nominal: 1000000, isLunas: false, isLocked: false }
+    ];
+
+    const resAw = await piutangEngine.handleReceivablesQueryWithImage('piutang aw', 'Rogue');
+    assert(resAw && typeof resAw.reply === 'string', 'Harus mengembalikan reply teks');
+    assert(resAw.reply.includes('#678'), '#678 harus muncul');
+    assert(resAw.reply.includes('#715'), '#715 (dicicil) harus muncul');
+    assert(resAw.reply.includes('#723'), '#723 (PENDING baru) harus ikut muncul');
+    assert(resAw.reply.includes('#999'), '#999 (manual di Kartu Piutang) harus muncul');
+    assert(!resAw.reply.includes('#434') && !resAw.reply.includes('#449'), 'Faktur DIKIRIM lama #434/#449 yg tidak ada di Kartu Piutang TIDAK boleh muncul!');
+    assert(resAw.image && Buffer.isBuffer(resAw.image.buffer), 'Harus menghasilkan buffer gambar PNG');
+    assert.strictEqual(resAw.image.buffer.slice(0, 4).toString('hex'), '89504e47', 'Header file harus PNG valid (89504e47)');
+    assert.strictEqual(resAw.image.caption, resAw.reply, 'Caption PNG harus identik dengan ringkasan teks (1 gelembung chat)');
+
+    const resLunas = await piutangEngine.handleReceivablesQueryWithImage('piutang lunas ff', 'Rogue');
+    assert(resLunas && resLunas.reply.includes('SUDAH LUNAS'), 'Customer tanpa hutang tetap balas status lunas');
+    assert.strictEqual(resLunas.image, null, 'Customer lunas tidak perlu mengirim gambar PNG tabel kosong');
+    console.log('✅ Test 36 PASSED: PNG Kartu Piutang + Menu Kartu Piutang + PENDING + Abaikan #434/#449 + 1-bubble caption terverifikasi 100%!');
+  }
+
   console.log('\n🎉 SEMUA PENGUJIAN UNIT WavisInteractiveEngine LULUS 100%! 🚀');
 })();

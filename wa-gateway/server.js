@@ -33,7 +33,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.423'; // v3.3.423 - Tambahkan cache-buster ?t=Date.now() & Cache-Control: no-cache pada checkForUpdates()
+const GATEWAY_VERSION = '3.3.424'; // v3.3.424 - Foto PNG Kartu Piutang resmi saat cek piutang customer + sumber utama Menu Kartu Piutang & faktur PENDING
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
@@ -1007,8 +1007,23 @@ async function flushMessageBuffer(bufferKey) {
     if (interactiveIntent === 'QUERY_RECEIVABLES') {
       setTimeout(async () => {
         try {
-          const res = await wavisEngine.handleReceivablesQuery(combinedText, buf.senderName);
-          await wavisEngine.sendReply(buf.senderJid, res, null, buf.senderPhone);
+          const res = await wavisEngine.handleReceivablesQueryWithImage(combinedText, buf.senderName);
+          if (res && res.image && res.image.buffer) {
+            const sentImg = await wavisEngine.sendImageReply(
+              buf.senderJid,
+              res.image,
+              res.reply,
+              null,
+              buf.senderPhone
+            );
+            if (!sentImg && res.reply) {
+              await wavisEngine.sendReply(buf.senderJid, res.reply, null, buf.senderPhone);
+            }
+          } else if (res && res.reply) {
+            await wavisEngine.sendReply(buf.senderJid, res.reply, null, buf.senderPhone);
+          } else if (typeof res === 'string') {
+            await wavisEngine.sendReply(buf.senderJid, res, null, buf.senderPhone);
+          }
         } catch (err) {
           console.warn('[L-W.A.V.I.S QUERY ERROR]', err.message);
         }

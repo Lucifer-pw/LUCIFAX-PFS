@@ -146,6 +146,7 @@ function extractMonthYear(str) {
   // 1. Cek tahun eksplisit (contoh: 2025, 2026, 2027)
   const mYear = clean.match(/\b(20\d{2})\b/);
   const targetYear = mYear ? parseInt(mYear[1], 10) : defaultYear;
+  const resolveYearForMonth = (monthNum) => (!mYear && monthNum > (now.getMonth() + 1)) ? (defaultYear - 1) : targetYear;
 
   // 2. Cek istilah relatif (bulan ini, bulan lalu, bulan kemarin)
   if (/\b(?:bulan|bln)\s*ini\b/i.test(clean)) {
@@ -194,7 +195,7 @@ function extractMonthYear(str) {
     if (match) {
       return {
         month: m.month,
-        year: targetYear,
+        year: resolveYearForMonth(m.month),
         monthName: monthNamesIndo[m.month - 1],
         rawText: match[0].trim()
       };
@@ -208,7 +209,7 @@ function extractMonthYear(str) {
     if (num >= 1 && num <= 12) {
       return {
         month: num,
-        year: targetYear,
+        year: resolveYearForMonth(num),
         monthName: monthNamesIndo[num - 1],
         rawText: mNumericMonth[0].trim()
       };
@@ -951,166 +952,389 @@ class WavisInteractiveEngine {
   /**
    * Menjawab Pertanyaan Piutang
    */
-  async handleReceivablesQuery(text, senderName = 'Kak') {
+  /**
+   * Mengumpulkan & menyinkronkan data Kartu Piutang satu pelanggan:
+   * - Sumber utama status & daftar tagihan mengikuti koleksi `receivables` (Menu Kartu Piutang),
+   *   diperkaya dengan status `PAID` / `isLocked` / `DIPINDAH` / retur dari `transactions`.
+   * - Faktur baru berstatus `PENDING` (belum DIKIRIM & belum masuk `receivables`) tetap ikut dimunculkan.
+   * - Faktur lama berstatus `DIKIRIM` yang sudah tidak ada di `receivables` (mis. #434/#436/#449/#465) DIABAIKAN aman.
+   */
+  async _collectReceivablesSummary(text) {
     await this.autoPoProcessor.refreshCacheIfNeeded();
     const customers = this.autoPoProcessor.cachedCustomers || [];
     const matchedCustomer = this.matchCustomerFromQuery(text, customers);
+    if (!matchedCustomer) {
+      return { matchedCustomer: null };
+    }
 
+    const custName = matchedCustomer.customerName || 'PELANGGAN';
+    const alias = matchedCustomer.aliasName ? ` (${matchedCustomer.aliasName})` : '';
+    const db = this.firebaseAdapter?.db || this.firebaseAdapter?.clientDb;
+
+    let allCustomerTransactions = [];
+    let receivablesDocs = [];
+
+    if (!db && this.mockInvoices) {
+      const cNameNorm = normalizeText(matchedCustomer.customerName || matchedCustomer.name || '');
+      const cAliasNorm = normalizeText(matchedCustomer.aliasName || matchedCustomer.alias || '');
+      allCustomerTransactions = Object.values(this.mockInvoices).filter(inv => {
+        const invCust = normalizeText(inv.customerName || '');
+        const invAlias = normalizeText(inv.aliasName || '');
+        return (cNameNorm && (invCust.includes(cNameNorm) || cNameNorm.includes(invCust))) ||
+               (cAliasNorm && (invAlias.includes(cAliasNorm) || cAliasNorm.includes(invAlias) || invCust.includes(cAliasNorm)));
+      });
+      if (Array.isArray(this.mockReceivables)) {
+        const candNames = new Set([
+          normalizeText(matchedCustomer.aliasName || ''),
+          normalizeText(matchedCustomer.customerName || ''),
+        ].filter(Boolean));
+        receivablesDocs = this.mockReceivables.filter(r => candNames.has(normalizeText(r.toko || r.customerName || '')));
+      }
+    }
+
+    const queryCol = async (colName, field, val) => {
+      if (!val || !db) return [];
+      if (this.firebaseAdapter?.mode === 'admin') {
+        const snap = await db.collection(colName).where(field, '==', val).get();
+        return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      } else if (this.firebaseAdapter?.clientSdk) {
+        const { collection, query, where, getDocs } = this.firebaseAdapter.clientSdk;
+        const snap = await getDocs(query(collection(db, colName), where(field, '==', val)));
+        return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      }
+      return [];
+    };
+
+    const queryIn = async (colName, field, vals) => {
+      const cleanVals = Array.from(new Set((vals || []).filter(Boolean)));
+      if (!db || cleanVals.length === 0) return [];
+      const results = [];
+      for (let i = 0; i < cleanVals.length; i += 10) {
+        const chunk = cleanVals.slice(i, i + 10);
+        if (this.firebaseAdapter?.mode === 'admin') {
+          const snap = await db.collection(colName).where(field, 'in', chunk).get();
+          snap.docs.forEach(d => results.push({ id: d.id, ...d.data() }));
+        } else if (this.firebaseAdapter?.clientSdk) {
+          const { collection, query, where, getDocs } = this.firebaseAdapter.clientSdk;
+          const snap = await getDocs(query(collection(db, colName), where(field, 'in', chunk)));
+          snap.docs.forEach(d => results.push({ id: d.id, ...d.data() }));
+        }
+      }
+      return results;
+    };
+
+    if (db) {
+      if (matchedCustomer.id) {
+        allCustomerTransactions = await queryCol('transactions', 'customerId', matchedCustomer.id);
+      }
+      if (allCustomerTransactions.length === 0 && matchedCustomer.customerName) {
+        allCustomerTransactions = await queryCol('transactions', 'customerName', matchedCustomer.customerName);
+      }
+      if (allCustomerTransactions.length === 0 && matchedCustomer.aliasName) {
+        allCustomerTransactions = await queryCol('transactions', 'aliasName', matchedCustomer.aliasName);
+      }
+
+      // Ambil juga dokumen langsung dari koleksi `receivables` (Menu Kartu Piutang) agar input manual maupun tagihan resmi 100% sinkron
+      const cAlias = (matchedCustomer.aliasName || '').trim();
+      const cFull = (matchedCustomer.customerName || '').trim();
+      const tokoCandidates = [
+        cAlias,
+        cFull,
+        cAlias.toUpperCase(),
+        cFull.toUpperCase(),
+        cAlias && cFull ? `${cAlias} (${cFull})` : '',
+        cAlias && cFull ? `${cFull} (${cAlias})` : '',
+      ].filter(Boolean);
+      receivablesDocs = await queryIn('receivables', 'toko', tokoCandidates);
+    }
+
+    // Gabungkan transactions + lookup map berdasarkan nomor invoice
+    const txByCleanNo = {};
+    allCustomerTransactions.forEach(tr => {
+      const k = String(tr.invoiceNo || tr.id || '').replace(/#/g, '').trim();
+      if (k) txByCleanNo[k] = tr;
+    });
+
+    // Jika ada noInvoice dari `receivables` yang belum termuat di allCustomerTransactions (mis. customerId kosong / manual), cek transactions-nya
+    if (db && receivablesDocs.length > 0) {
+      const missingInvKeys = receivablesDocs
+        .map(r => String(r.noInvoice || '').replace(/#/g, '').trim())
+        .filter(k => k && !txByCleanNo[k]);
+      if (missingInvKeys.length > 0) {
+        const extraTxs = await queryIn('transactions', 'invoiceNo', missingInvKeys);
+        extraTxs.forEach(tr => {
+          const k = String(tr.invoiceNo || tr.id || '').replace(/#/g, '').trim();
+          if (k && !txByCleanNo[k]) {
+            txByCleanNo[k] = tr;
+            allCustomerTransactions.push(tr);
+          }
+        });
+      }
+    }
+
+    // Urutkan transaksi dari yang terbaru ke terlama untuk pencarian pembayaran terakhir
+    allCustomerTransactions.sort((a, b) => {
+      const getSec = (x) => {
+        if (!x) return 0;
+        if (x.date?._seconds) return x.date._seconds;
+        if (x.date?.toDate) return x.date.toDate().getTime() / 1000;
+        if (x.createdAt?._seconds) return x.createdAt._seconds;
+        return new Date(x.date || x.createdAt || 0).getTime() / 1000;
+      };
+      return getSec(b) - getSec(a);
+    });
+
+    // Bangun receivablesMap dari helper + overlay hasil query langsung Menu Kartu Piutang
+    const receivablesMap = await this._fetchReceivablesByInvoiceMap(db, allCustomerTransactions);
+    receivablesDocs.forEach(r => {
+      const k = String(r.noInvoice || '').replace(/#/g, '').trim();
+      if (k) receivablesMap[k] = r;
+    });
+
+    // Gabungkan semua sumber kandidat piutang:
+    // 1) Semua faktur yang ada di Menu Kartu Piutang (receivablesMap), diperkaya dengan data transaksi jika ada
+    // 2) Faktur baru berstatus bukan 'DIKIRIM' (termasuk PENDING / PARSIAL) yang belum tersinkron ke Menu Kartu Piutang
+    // -> Faktur lama 'DIKIRIM' yang sudah tidak ada di `receivables` TIDAK ikut dimasukkan!
+    const hasReceivablesTruth = Boolean(db || Array.isArray(this.mockReceivables));
+    const candidateMap = {};
+
+    if (hasReceivablesTruth) {
+      // A. Dari Menu Kartu Piutang (receivables)
+      Object.entries(receivablesMap).forEach(([cleanNo, rec]) => {
+        if (!cleanNo || !rec) return;
+        if (txByCleanNo[cleanNo]) {
+          candidateMap[cleanNo] = txByCleanNo[cleanNo];
+        } else {
+          candidateMap[cleanNo] = {
+            id: `rec_${rec.id || cleanNo}`,
+            invoiceNo: cleanNo,
+            customerName: rec.toko || custName,
+            aliasName: matchedCustomer.aliasName || rec.toko || '',
+            city: rec.kota || matchedCustomer.city || 'SEMARANG',
+            deliveryDate: rec.tglKirim || null,
+            date: rec.tglKirim || rec.createdAt || null,
+            grandTotal: Number(rec.nominal) || 0,
+            returnAmount: Number(rec.returnAmount) || 0,
+            status: 'DIKIRIM',
+            statusTransfer: rec.isLunas ? 'PAID' : 'UNPAID',
+            isLocked: Boolean(rec.isLocked),
+            note: rec.keterangan || '',
+            _fromReceivablesOnly: true
+          };
+        }
+      });
+
+      // B. Dari Transaksi yang masih PENDING / belum DIKIRIM (meskipun belum ada di `receivables`)
+      allCustomerTransactions.forEach(tr => {
+        const cleanNo = String(tr.invoiceNo || tr.id || '').replace(/#/g, '').trim();
+        if (!cleanNo || candidateMap[cleanNo]) return;
+        const st = String(tr.status || '').toUpperCase();
+        if (st !== 'DIKIRIM') {
+          candidateMap[cleanNo] = tr;
+        }
+      });
+    } else {
+      allCustomerTransactions.forEach(tr => {
+        const cleanNo = String(tr.invoiceNo || tr.id || '').replace(/#/g, '').trim();
+        if (cleanNo) candidateMap[cleanNo] = tr;
+      });
+    }
+
+    const candidateInvoices = Object.values(candidateMap);
+
+    // Filter hanya faktur belum lunas & dicicil (abaikan DIPINDAH / LOCKED / PAID / tagihan <= 0)
+    const unpaidInvoices = candidateInvoices
+      .filter(inv => {
+        if (inv.isLocked === true) return false;
+        const status = (inv.status || '').toUpperCase();
+        const note = (inv.note || '').toUpperCase();
+        const isMoved = status === 'DIPINDAH' ||
+          note.startsWith('DIPINDAH') ||
+          Boolean(inv.movedToInvoice) ||
+          (Array.isArray(inv.movedItems) && inv.movedItems.length > 0) ||
+          (Number(inv.grandTotal) || 0) <= 0;
+        if (isMoved) return false;
+        const paySummary = this._resolveInvoicePaymentSummary(inv, receivablesMap);
+        return !paySummary.isLocked && !paySummary.isPaid && paySummary.netTotal > 0 && paySummary.remaining > 1;
+      })
+      .map(inv => {
+        const paySummary = this._resolveInvoicePaymentSummary(inv, receivablesMap);
+        const rec = paySummary.rec;
+        const paymentDates = [];
+        if (rec && Array.isArray(rec.payments)) {
+          rec.payments.forEach(p => { if (p?.date) paymentDates.push(p.date); });
+        } else if (inv.transferBankDetails?.transferDate || inv.transferDate) {
+          paymentDates.push(inv.transferBankDetails?.transferDate || inv.transferDate);
+        }
+        return {
+          ...inv,
+          _resolvedNetTotal: paySummary.netTotal,
+          _resolvedPaid: paySummary.paid,
+          _resolvedRemaining: paySummary.remaining,
+          _paymentDates: paymentDates
+        };
+      });
+
+    // Urutkan faktur dari nomor invoice terkecil ke terbesar
+    unpaidInvoices.sort((a, b) => {
+      const numA = parseInt(String(a.invoiceNo || a.id || '').replace(/\D/g, ''), 10) || 0;
+      const numB = parseInt(String(b.invoiceNo || b.id || '').replace(/\D/g, ''), 10) || 0;
+      return numA - numB;
+    });
+
+    const totalRemaining = unpaidInvoices.reduce((acc, inv) => acc + (inv._resolvedRemaining || 0), 0);
+
+    // Cari info cicilan / pembayaran terakhir yang valid (dari gabungan transactions + candidateMap berbayar)
+    const paySearchPool = [...allCustomerTransactions];
+    receivablesDocs.forEach(r => {
+      const k = String(r.noInvoice || '').replace(/#/g, '').trim();
+      if (k && !txByCleanNo[k] && (r.isLunas || Number(r.paidAmount) > 0 || (Array.isArray(r.payments) && r.payments.length > 0))) {
+        paySearchPool.push({
+          invoiceNo: k,
+          date: r.tglKirim || r.createdAt || null,
+          isLocked: Boolean(r.isLocked),
+          statusTransfer: r.isLunas ? 'PAID' : 'PARTIAL',
+          paidAmount: r.paidAmount || 0,
+        });
+      }
+    });
+    const lastPaymentInfo = this._findLastValidPaymentInfo(paySearchPool, receivablesMap);
+
+    return {
+      matchedCustomer,
+      custName,
+      alias,
+      allCustomerTransactions,
+      receivablesMap,
+      unpaidInvoices,
+      totalRemaining,
+      lastPaymentInfo
+    };
+  }
+
+  _formatReceivablesTextSummary({ matchedCustomer, custName, alias, unpaidInvoices, totalRemaining, lastPaymentInfo }, senderName = 'Kak') {
     if (!matchedCustomer) {
       return `🤖 *[L-W.A.V.I.S]*\n_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
         `Halo ${senderName}! Untuk mengecek kartu piutang, mohon sebutkan nama toko / pelanggannya ya.\n\n` +
         `💡 *Contoh:* ketik \`piutang AFM\` atau \`tagihan Maju Market\`.`;
     }
 
-    const custName = matchedCustomer.customerName || 'PELANGGAN';
-    const alias = matchedCustomer.aliasName ? ` (${matchedCustomer.aliasName})` : '';
+    const formatPayDate = (dates) => {
+      for (const raw of (dates || [])) {
+        if (!raw) continue;
+        if (typeof raw === 'string') {
+          const trimmed = raw.trim();
+          if (/^\d{2}\/\d{2}\/\d{4}/.test(trimmed)) return ` (Tgl: ${trimmed})`;
+          const d = new Date(trimmed);
+          if (!isNaN(d.getTime())) {
+            return ` (Tgl: ${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()})`;
+          }
+        } else if (raw?._seconds) {
+          const d = new Date(raw._seconds * 1000);
+          if (!isNaN(d.getTime())) {
+            return ` (Tgl: ${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()})`;
+          }
+        } else if (typeof raw?.toDate === 'function') {
+          const d = raw.toDate();
+          if (d && !isNaN(d.getTime())) {
+            return ` (Tgl: ${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()})`;
+          }
+        }
+      }
+      return '';
+    };
 
+    let lastPayStr = '-';
+    if (lastPaymentInfo && lastPaymentInfo.amount > 0) {
+      const tgl = formatPayDate(lastPaymentInfo.dates);
+      const bName = lastPaymentInfo.bank ? ` via ${lastPaymentInfo.bank}` : '';
+      lastPayStr = `Rp ${Math.round(lastPaymentInfo.amount || 0).toLocaleString('id-ID')}${tgl}${bName}`;
+    }
+
+    let resText = `🤖 *[L-W.A.V.I.S]*\n_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
+    resText += `Halo ${senderName}! Berikut ringkasan kartu piutang untuk *${custName}${alias}*:\n\n`;
+    resText += `💳 *Total Sisa Piutang:* *Rp ${Math.round(totalRemaining || 0).toLocaleString('id-ID')}*\n`;
+    resText += `📑 *Jumlah Faktur Belum Lunas:* ${unpaidInvoices.length} Invoice\n`;
+    resText += `🗓️ *Cicilan / Pembayaran Terakhir:* ${lastPayStr}\n\n`;
+
+    if (unpaidInvoices.length > 0) {
+      resText += `*Daftar Faktur Belum Lunas:*\n`;
+      unpaidInvoices.forEach((inv) => {
+        const netTotal = inv._resolvedNetTotal || 0;
+        const paid = inv._resolvedPaid || 0;
+        const remRound = Math.round(inv._resolvedRemaining || 0);
+        if (paid > 0) {
+          resText += `• #${inv.invoiceNo || inv.id}: *Sisa Rp ${remRound.toLocaleString('id-ID')}* _(Tagihan Rp ${Math.round(netTotal).toLocaleString('id-ID')}, Terbayar Rp ${Math.round(paid).toLocaleString('id-ID')})_\n`;
+        } else {
+          resText += `• #${inv.invoiceNo || inv.id}: Sisa Rp ${remRound.toLocaleString('id-ID')}\n`;
+        }
+      });
+    } else {
+      resText += `🎉 *STATUS: SEMUA FAKTUR SUDAH LUNAS!* ✅\n`;
+      resText += `Alhamdulillah, toko ini tidak memiliki sisa tunggakan tagihan saat ini.\n`;
+    }
+
+    resText += `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
+    const footerCtx = unpaidInvoices.length > 0 ? 'RECEIVABLES_WITH_DEBT' : 'RECEIVABLES_LUNAS';
+    resText += this.generateSmartFooter(footerCtx, { senderName, hasDebt: unpaidInvoices.length > 0, customerName: custName });
+    return resText;
+  }
+
+  async handleReceivablesQuery(text, senderName = 'Kak') {
     try {
-      // Ambil transaksi untuk customer ini dari koleksi transactions
-      const db = this.firebaseAdapter?.db || this.firebaseAdapter?.clientDb;
-      let allCustomerTransactions = [];
-
-      if (!db && this.mockInvoices) {
-        const cNameNorm = normalizeText(matchedCustomer.customerName || matchedCustomer.name || '');
-        const cAliasNorm = normalizeText(matchedCustomer.aliasName || matchedCustomer.alias || '');
-        allCustomerTransactions = Object.values(this.mockInvoices).filter(inv => {
-          const invCust = normalizeText(inv.customerName || '');
-          const invAlias = normalizeText(inv.aliasName || '');
-          return (cNameNorm && (invCust.includes(cNameNorm) || cNameNorm.includes(invCust))) ||
-                 (cAliasNorm && (invAlias.includes(cAliasNorm) || cAliasNorm.includes(invAlias) || invCust.includes(cAliasNorm)));
-        });
-      }
-
-      const queryCol = async (field, val) => {
-        if (!val) return [];
-        if (this.firebaseAdapter?.mode === 'admin' && db) {
-          const snap = await db.collection('transactions').where(field, '==', val).get();
-          return snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        } else if (this.firebaseAdapter?.clientSdk && db) {
-          const { collection, query, where, getDocs } = this.firebaseAdapter.clientSdk;
-          const snap = await getDocs(query(collection(db, 'transactions'), where(field, '==', val)));
-          return snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        }
-        return [];
-      };
-
-      if (db) {
-        if (matchedCustomer.id) {
-          allCustomerTransactions = await queryCol('customerId', matchedCustomer.id);
-        }
-        if (allCustomerTransactions.length === 0 && matchedCustomer.customerName) {
-          allCustomerTransactions = await queryCol('customerName', matchedCustomer.customerName);
-        }
-        if (allCustomerTransactions.length === 0 && matchedCustomer.aliasName) {
-          allCustomerTransactions = await queryCol('aliasName', matchedCustomer.aliasName);
-        }
-      }
-
-      // Urutkan transaksi dari yang terbaru ke terlama
-      allCustomerTransactions.sort((a, b) => {
-        const getSec = (x) => {
-          if (!x) return 0;
-          if (x.date?._seconds) return x.date._seconds;
-          if (x.date?.toDate) return x.date.toDate().getTime() / 1000;
-          if (x.createdAt?._seconds) return x.createdAt._seconds;
-          return new Date(x.date || x.createdAt || 0).getTime() / 1000;
-        };
-        return getSec(b) - getSec(a);
-      });
-
-      // Sinkronisasi sumber kebenaran piutang dari koleksi receivables
-      const receivablesMap = await this._fetchReceivablesByInvoiceMap(db, allCustomerTransactions);
-
-      // Filter invoice yang belum lunas (Abaikan faktur yang berstatus DIPINDAH atau LOCKED)
-      const unpaidInvoices = allCustomerTransactions.filter(inv => {
-        if (inv.isLocked === true) return false;
-        const status = (inv.status || '').toUpperCase();
-        const note = (inv.note || '').toUpperCase();
-        const isMoved = status === 'DIPINDAH' || note.startsWith('DIPINDAH') || Boolean(inv.movedToInvoice) || (Number(inv.grandTotal) || 0) <= 0;
-        if (isMoved) return false;
-        const paySummary = this._resolveInvoicePaymentSummary(inv, receivablesMap);
-        return !paySummary.isLocked && !paySummary.isPaid && paySummary.netTotal > 0 && paySummary.remaining > 1;
-      });
-
-      // Urutkan faktur dari nomor invoice terkecil ke terbesar
-      unpaidInvoices.sort((a, b) => {
-        const numA = parseInt(String(a.invoiceNo || a.id || '').replace(/\D/g, ''), 10) || 0;
-        const numB = parseInt(String(b.invoiceNo || b.id || '').replace(/\D/g, ''), 10) || 0;
-        return numA - numB;
-      });
-
-      const getInvPaySummary = (inv) => this._resolveInvoicePaymentSummary(inv, receivablesMap);
-
-      let totalRemaining = 0;
-      unpaidInvoices.forEach(inv => {
-        totalRemaining += getInvPaySummary(inv).remaining;
-      });
-
-      // Cari info cicilan / pembayaran terakhir yang valid (memverifikasi terhadap receivables agar data batal lunas tidak ikut)
-      const lastPaymentInfo = this._findLastValidPaymentInfo(allCustomerTransactions, receivablesMap);
-
-      const formatPayDate = (dates) => {
-        for (const raw of (dates || [])) {
-          if (!raw) continue;
-          if (typeof raw === 'string') {
-            const trimmed = raw.trim();
-            if (/^\d{2}\/\d{2}\/\d{4}/.test(trimmed)) return ` (Tgl: ${trimmed})`;
-            const d = new Date(trimmed);
-            if (!isNaN(d.getTime())) {
-              return ` (Tgl: ${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()})`;
-            }
-          } else if (raw?._seconds) {
-            const d = new Date(raw._seconds * 1000);
-            if (!isNaN(d.getTime())) {
-              return ` (Tgl: ${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()})`;
-            }
-          } else if (typeof raw?.toDate === 'function') {
-            const d = raw.toDate();
-            if (d && !isNaN(d.getTime())) {
-              return ` (Tgl: ${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()})`;
-            }
-          }
-        }
-        return '';
-      };
-
-      let lastPayStr = '-';
-      if (lastPaymentInfo && lastPaymentInfo.amount > 0) {
-        const tgl = formatPayDate(lastPaymentInfo.dates);
-        const bName = lastPaymentInfo.bank ? ` via ${lastPaymentInfo.bank}` : '';
-        lastPayStr = `Rp ${Math.round(lastPaymentInfo.amount || 0).toLocaleString('id-ID')}${tgl}${bName}`;
-      }
-
-      let resText = `🤖 *[L-W.A.V.I.S]*\n_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
-      resText += `Halo ${senderName}! Berikut ringkasan kartu piutang untuk *${custName}${alias}*:\n\n`;
-      resText += `💳 *Total Sisa Piutang:* *Rp ${Math.round(totalRemaining || 0).toLocaleString('id-ID')}*\n`;
-      resText += `📑 *Jumlah Faktur Belum Lunas:* ${unpaidInvoices.length} Invoice\n`;
-      resText += `🗓️ *Cicilan / Pembayaran Terakhir:* ${lastPayStr}\n\n`;
-
-      if (unpaidInvoices.length > 0) {
-        resText += `*Daftar Faktur Belum Lunas:*\n`;
-        unpaidInvoices.forEach((inv) => {
-          const { netTotal, paid, remaining } = getInvPaySummary(inv);
-          const remRound = Math.round(remaining);
-          if (paid > 0) {
-            resText += `• #${inv.invoiceNo || inv.id}: *Sisa Rp ${remRound.toLocaleString('id-ID')}* _(Tagihan Rp ${Math.round(netTotal).toLocaleString('id-ID')}, Terbayar Rp ${Math.round(paid).toLocaleString('id-ID')})_\n`;
-          } else {
-            resText += `• #${inv.invoiceNo || inv.id}: Sisa Rp ${remRound.toLocaleString('id-ID')}\n`;
-          }
-        });
-      } else {
-        resText += `🎉 *STATUS: SEMUA FAKTUR SUDAH LUNAS!* ✅\n`;
-        resText += `Alhamdulillah, toko ini tidak memiliki sisa tunggakan tagihan saat ini.\n`;
-      }
-
-      resText += `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
-      const footerCtx = unpaidInvoices.length > 0 ? 'RECEIVABLES_WITH_DEBT' : 'RECEIVABLES_LUNAS';
-      resText += this.generateSmartFooter(footerCtx, { senderName, hasDebt: unpaidInvoices.length > 0, customerName: custName });
-
-      return resText;
+      const summary = await this._collectReceivablesSummary(text);
+      return this._formatReceivablesTextSummary(summary, senderName);
     } catch (e) {
       console.error('[WAVIS RECEIVABLES ERROR]', e.message);
       return `🤖 *[L-W.A.V.I.S]*\nMaaf ${senderName}, terjadi kendala saat membaca database piutang. Silakan ulangi sesaat lagi ya.`;
+    }
+  }
+
+  /**
+   * Menjawab Pertanyaan Kartu Piutang dengan Foto PNG Resmi + Ringkasan Teks sebagai Caption (1 Gelembung Chat)
+   */
+  async handleReceivablesQueryWithImage(text, senderName = 'Kak') {
+    try {
+      const summary = await this._collectReceivablesSummary(text);
+      const replyText = this._formatReceivablesTextSummary(summary, senderName);
+
+      if (!summary.matchedCustomer || !summary.unpaidInvoices || summary.unpaidInvoices.length === 0) {
+        return { reply: replyText, image: null };
+      }
+
+      let pngBuffer = null;
+      try {
+        pngBuffer = await WavisPdfGenerator.generateReceivablesPng({
+          customer: summary.matchedCustomer,
+          unpaidInvoices: summary.unpaidInvoices,
+          totalDebt: summary.totalRemaining,
+        });
+      } catch (pngErr) {
+        console.warn('[WAVIS RECEIVABLES PNG WARN]', pngErr.message);
+      }
+
+      if (!pngBuffer) {
+        return { reply: replyText, image: null };
+      }
+
+      const safeAlias = (summary.matchedCustomer.aliasName || summary.matchedCustomer.customerName || 'Customer')
+        .replace(/[^a-zA-Z0-9]/g, '_');
+
+      return {
+        reply: replyText,
+        image: {
+          buffer: pngBuffer,
+          mimetype: 'image/png',
+          fileName: `Kartu_Piutang_${safeAlias}.png`,
+          caption: replyText,
+        },
+      };
+    } catch (e) {
+      console.error('[WAVIS RECEIVABLES WITH IMAGE ERROR]', e.message);
+      return {
+        reply: `🤖 *[L-W.A.V.I.S]*\nMaaf ${senderName}, terjadi kendala saat membaca database piutang. Silakan ulangi sesaat lagi ya.`,
+        image: null,
+      };
     }
   }
 
@@ -1751,12 +1975,17 @@ class WavisInteractiveEngine {
 
     // Jika tidak ada transaksi di bulan tersebut
     if (monthlyInvoices.length === 0) {
-      allCustomerTransactions.sort((a, b) => {
+      const validCustomerTxs = allCustomerTransactions.filter(inv => {
+        const st = String(inv.status || '').toUpperCase();
+        const note = String(inv.note || '').toUpperCase();
+        return !(st === 'DIPINDAH' || note.startsWith('DIPINDAH') || Boolean(inv.movedToInvoice) || (Number(inv.grandTotal) || 0) <= 0);
+      });
+      validCustomerTxs.sort((a, b) => {
         const da = parseInvoiceDate(a) || new Date(0);
         const db = parseInvoiceDate(b) || new Date(0);
         return db.getTime() - da.getTime();
       });
-      const lastInv = allCustomerTransactions[0];
+      const lastInv = validCustomerTxs[0];
       let lastInvInfo = '';
       if (lastInv) {
         const lTotal = Math.round(lastInv.grandTotal || 0).toLocaleString('id-ID');
@@ -3906,91 +4135,21 @@ class WavisInteractiveEngine {
    * Membuat dan Mengirimkan File PDF Kartu Piutang Resmi
    */
   async handleSendPdfReceivables(text, senderName = 'Kak') {
-    await this.autoPoProcessor.refreshCacheIfNeeded();
-    const customers = this.autoPoProcessor.cachedCustomers || [];
-    const matchedCustomer = this.matchCustomerFromQuery(text, customers);
-
-    if (!matchedCustomer) {
-      return {
-        reply: `🤖 *[L-W.A.V.I.S]*\n` +
-          `_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n` +
-          `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-          `Halo ${senderName}! Untuk mengirimkan file dokumen PDF kartu piutang, mohon sebutkan nama toko / pelanggannya ya. 😊\n\n` +
-          `💡 *Contoh:* ketik \`kirimkan file pdf piutang AFM\` atau \`pdf piutang SJJ\`.`
-      };
-    }
-
-    const custName = matchedCustomer.customerName || 'PELANGGAN';
-    const alias = matchedCustomer.aliasName ? ` (${matchedCustomer.aliasName})` : '';
-
     try {
-      const db = this.firebaseAdapter.db || this.firebaseAdapter.clientDb;
-      let allCustomerTransactions = [];
+      const summary = await this._collectReceivablesSummary(text);
+      const matchedCustomer = summary.matchedCustomer;
 
-      const queryCol = async (field, val) => {
-        if (!val) return [];
-        if (this.firebaseAdapter.mode === 'admin' && db) {
-          const snap = await db.collection('transactions').where(field, '==', val).get();
-          return snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        } else if (this.firebaseAdapter.clientSdk && db) {
-          const { collection, query, where, getDocs } = this.firebaseAdapter.clientSdk;
-          const snap = await getDocs(query(collection(db, 'transactions'), where(field, '==', val)));
-          return snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        }
-        return [];
-      };
-
-      if (db) {
-        if (matchedCustomer.id) {
-          allCustomerTransactions = await queryCol('customerId', matchedCustomer.id);
-        }
-        if (allCustomerTransactions.length === 0 && matchedCustomer.customerName) {
-          allCustomerTransactions = await queryCol('customerName', matchedCustomer.customerName);
-        }
-        if (allCustomerTransactions.length === 0 && matchedCustomer.aliasName) {
-          allCustomerTransactions = await queryCol('aliasName', matchedCustomer.aliasName);
-        }
+      if (!matchedCustomer) {
+        return {
+          reply: `🤖 *[L-W.A.V.I.S]*\n` +
+            `_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n` +
+            `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+            `Halo ${senderName}! Untuk mengirimkan file dokumen PDF kartu piutang, mohon sebutkan nama toko / pelanggannya ya. 😊\n\n` +
+            `💡 *Contoh:* ketik \`kirimkan file pdf piutang AFM\` atau \`pdf piutang SJJ\`.`
+        };
       }
 
-      allCustomerTransactions.sort((a, b) => {
-        const getSec = (x) => {
-          if (!x) return 0;
-          if (x.date?._seconds) return x.date._seconds;
-          if (x.date?.toDate) return x.date.toDate().getTime() / 1000;
-          if (x.createdAt?._seconds) return x.createdAt._seconds;
-          return new Date(x.date || x.createdAt || 0).getTime() / 1000;
-        };
-        return getSec(b) - getSec(a);
-      });
-
-      const receivablesMap = await this._fetchReceivablesByInvoiceMap(db, allCustomerTransactions);
-
-      const unpaidInvoices = allCustomerTransactions
-        .filter(inv => {
-          if (inv.isLocked === true) return false;
-          const status = (inv.status || '').toUpperCase();
-          const note = (inv.note || '').toUpperCase();
-          const isMoved = status === 'DIPINDAH' || note.startsWith('DIPINDAH') || Boolean(inv.movedToInvoice) || (Number(inv.grandTotal) || 0) <= 0;
-          if (isMoved) return false;
-          const paySummary = this._resolveInvoicePaymentSummary(inv, receivablesMap);
-          return !paySummary.isLocked && !paySummary.isPaid && paySummary.netTotal > 0 && paySummary.remaining > 1;
-        })
-        .map(inv => {
-          const paySummary = this._resolveInvoicePaymentSummary(inv, receivablesMap);
-          return { ...inv, _resolvedPaid: paySummary.paid, _resolvedRemaining: paySummary.remaining };
-        });
-
-      // Urutkan dari angka invoice paling kecil ke terbesar (ascending)
-      unpaidInvoices.sort((a, b) => {
-        const numA = parseInt(String(a.invoiceNo || a.id || '').replace(/\D/g, ''), 10) || 0;
-        const numB = parseInt(String(b.invoiceNo || b.id || '').replace(/\D/g, ''), 10) || 0;
-        return numA - numB;
-      });
-
-      let totalDebt = 0;
-      unpaidInvoices.forEach(inv => {
-        totalDebt += inv._resolvedRemaining;
-      });
+      const { custName, alias, allCustomerTransactions, unpaidInvoices, totalRemaining: totalDebt, lastPaymentInfo } = summary;
 
       const formatCleanDate = (dates) => {
         for (const raw of (dates || [])) {
@@ -4017,7 +4176,6 @@ class WavisInteractiveEngine {
         return '-';
       };
 
-      const lastPaymentInfo = this._findLastValidPaymentInfo(allCustomerTransactions, receivablesMap);
       const lastPayment = lastPaymentInfo
         ? {
             amount: lastPaymentInfo.amount,
