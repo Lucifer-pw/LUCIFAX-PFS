@@ -830,7 +830,7 @@ class WavisInteractiveEngine {
   /**
    * Cari Produk yang Cocok dari Teks Query
    */
-  matchProductFromQuery(text, products) {
+  _scoreProductsForQuery(text, products) {
     let prep = String(text || '')
       .toLowerCase()
       .replace(/[•●○◦▪▫‣⁃]/g, ' ')
@@ -842,11 +842,11 @@ class WavisInteractiveEngine {
       .replace(/\b(?:cooktail|coctail|cocktil)\b/gi, 'cocktail');
 
     const clean = normalizeText(prep);
-    if (!clean || !Array.isArray(products) || products.length === 0) return null;
+    if (!clean || !Array.isArray(products) || products.length === 0) return [];
 
     // Buang stop words & satuan gramatur
     const cleanWords = clean
-      .replace(/\b(stok|stock|ready|sisa|berapa|ada|ga|gak|masih|ya|mas|pak|dong|gr|gram|g|kg|fiva|fv)\b/g, ' ')
+      .replace(/\b(stok|stock|ready|sisa|berapa|ada|ga|gak|masih|ya|mas|pak|dong|gr|gram|g|kg|fiva|fv|keseluruhan|seluruh|semua|total|rekap|global|gudang|fisik|semuanya)\b/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()
       .split(/\s+/)
@@ -855,12 +855,21 @@ class WavisInteractiveEngine {
     if (cleanWords.length === 0) return null;
 
     const qHasBrs = cleanWords.includes('brs');
+    const qHasRollade = cleanWords.includes('rollade');
+    const qHasKornet = cleanWords.includes('kornet') || cleanWords.includes('cornet');
+    const qHasBratwurst = cleanWords.includes('bratwurst');
+    const qHasBakso = cleanWords.includes('bakso') || cleanWords.includes('baso');
+    const qHasSosis = !qHasBrs && cleanWords.includes('sosis');
+
     const qHasMerah = cleanWords.includes('merah');
     const qHasCoklat = cleanWords.includes('coklat') || cleanWords.includes('cklt');
     const qHasAyam = cleanWords.includes('ayam') || cleanWords.includes('ay');
     const qHasSapi = cleanWords.includes('sapi') || cleanWords.includes('sp');
     const qHasOri = cleanWords.includes('ori') || cleanWords.includes('original');
+    const qHasMini = cleanWords.includes('mini');
     const qHasRoll = cleanWords.includes('roll') || cleanWords.includes('rol');
+    const qHasLoyang = cleanWords.includes('loyang');
+    const qHasLuncheon = cleanWords.includes('luncheon');
 
     const qHas7 = cleanWords.includes('7') || cleanWords.includes('7s');
     const qHas13 = cleanWords.includes('13') || cleanWords.includes('13s');
@@ -868,8 +877,7 @@ class WavisInteractiveEngine {
 
     const qWeights = cleanWords.filter(w => ['115', '215', '250', '400', '500', '1000'].includes(w));
 
-    let best = null;
-    let maxScore = 0;
+    const scored = [];
     for (const p of products) {
       const rawPName = (p.productName || p.name || '').replace(/\b(\d+)\s*(gr|gram|g|kg)\b/gi, '$1 $2');
       const pName = normalizeText(rawPName);
@@ -887,6 +895,26 @@ class WavisInteractiveEngine {
       if (qHasBrs) {
         if (pWords.includes('brs') || pName.includes('brs')) score += 10;
         else score -= 15;
+      }
+      if (qHasRollade) {
+        if (pWords.includes('rollade') || pName.includes('rollade')) score += 10;
+        else score -= 20;
+      }
+      if (qHasKornet) {
+        if (pWords.includes('kornet') || pName.includes('kornet')) score += 10;
+        else score -= 20;
+      }
+      if (qHasBratwurst) {
+        if (pWords.includes('bratwurst') || pName.includes('bratwurst')) score += 10;
+        else score -= 20;
+      }
+      if (qHasBakso) {
+        if (pWords.includes('bakso') || pName.includes('bakso')) score += 10;
+        else score -= 20;
+      }
+      if (qHasSosis) {
+        if (pWords.includes('sosis') || pName.includes('sosis')) score += 10;
+        else score -= 20;
       }
       if (qHasMerah) {
         if (pWords.includes('merah') || pName.includes('merah')) score += 12;
@@ -911,9 +939,25 @@ class WavisInteractiveEngine {
         if (qHasAyam && pWords.includes('ayam')) score += 8;
       }
 
+      if (qHasMini) {
+        if (pWords.includes('mini')) score += 10;
+        else if (pWords.includes('ori') || pWords.includes('original')) score -= 12;
+      } else if (qHasOri) {
+        if (pWords.includes('ori') || pWords.includes('original')) score += 10;
+        else if (pWords.includes('mini')) score -= 12;
+      }
+
       if (qHasRoll) {
         if (pWords.includes('roll') || pWords.includes('rol')) score += 10;
         else if (pWords.includes('loyang')) score -= 12;
+      }
+      if (qHasLoyang) {
+        if (pWords.includes('loyang')) score += 10;
+        else score -= 12;
+      }
+      if (qHasLuncheon) {
+        if (pWords.includes('luncheon')) score += 10;
+        else score -= 12;
       }
 
       // Size number contrast penalty & bonus (7 vs 13 vs 24)
@@ -940,13 +984,39 @@ class WavisInteractiveEngine {
         score -= 20;
       }
 
-      if (score > maxScore && score >= 5) {
-        maxScore = score;
-        best = p;
+      if (score >= 5) {
+        scored.push({ product: p, score });
       }
     }
 
-    return best;
+    scored.sort((a, b) => b.score - a.score);
+    return scored;
+  }
+
+  matchProductFromQuery(text, products) {
+    const scored = this._scoreProductsForQuery(text, products);
+    return scored.length > 0 ? scored[0].product : null;
+  }
+
+  /**
+   * Cari SEMUA varian produk yang cocok dengan query (Opsi A - tampilkan semua varian sejenis di PNG cek stok)
+   */
+  matchProductsFromQuery(text, products) {
+    const scored = this._scoreProductsForQuery(text, products);
+    if (scored.length === 0) return [];
+    const topScore = scored[0].score;
+    const minAccept = Math.max(5, topScore - 3);
+    const seenKeys = new Set();
+    const results = [];
+    for (const entry of scored) {
+      if (entry.score < minAccept) break;
+      const p = entry.product;
+      const ki = String(p.kodeInduk || p.kode_induk || p.id || '').trim().toUpperCase();
+      if (!ki || seenKeys.has(ki)) continue;
+      seenKeys.add(ki);
+      results.push(p);
+    }
+    return results;
   }
 
   /**
@@ -1338,12 +1408,8 @@ class WavisInteractiveEngine {
     }
   }
 
-  /**
-   * Menjawab Pertanyaan Stok
-   * Cerdas: mendukung pertanyaan stok produk spesifik maupun stok keseluruhan gudang.
-   */
-  async handleStockQuery(text, senderName = 'Kak') {
-    await this.autoPoProcessor.refreshCacheIfNeeded();
+  async _collectStockSummary(text, senderName = 'Kak') {
+    await this.autoPoProcessor.refreshCacheIfNeeded(true);
     const products = this.autoPoProcessor.cachedProducts || [];
     const clean = normalizeText(text);
 
@@ -1365,9 +1431,11 @@ class WavisInteractiveEngine {
       let totalKtn = 0;
       const readyList = [];
       const emptyList = [];
+      const dedupProducts = [];
 
       for (const [ki, variantList] of parentGroups.entries()) {
-        const primaryProd = variantList.find(v => !v.id.endsWith('-2') && !v.id.endsWith('-3')) || variantList[0];
+        const primaryProd = variantList.find(v => !String(v.id || '').endsWith('-2') && !String(v.id || '').endsWith('-3')) || variantList[0];
+        dedupProducts.push(primaryProd);
         const stock = Number(primaryProd.stock) || 0;
         const isi = Number(primaryProd.isiKarton) || 15;
         const ktn = isi > 0 ? (stock / isi) : 0;
@@ -1421,19 +1489,27 @@ class WavisInteractiveEngine {
 
       resText += `\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
       resText += this.generateSmartFooter('STOCK_OVERALL', { senderName });
-      return resText;
+
+      return {
+        replyText: resText,
+        pngProducts: dedupProducts,
+        isOverall: true,
+        filterLabel: ''
+      };
     }
 
-    // 2. Cek Produk Spesifik
-    const matchedProduct = this.matchProductFromQuery(text, products);
+    // 2. Cek Produk Spesifik (Opsi A: tampilkan semua varian sejenis yang cocok)
+    const matchingVariants = this.matchProductsFromQuery(text, products);
 
-    if (!matchedProduct) {
-      return `🤖 *[L-W.A.V.I.S]*\n_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+    if (matchingVariants.length === 0) {
+      const notFoundText = `🤖 *[L-W.A.V.I.S]*\n_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
         `Halo ${senderName}! Untuk mengecek stok gudang, mohon sebutkan nama produknya ya.\n\n` +
         `💡 *Contoh:* ketik \`stok bratwurst mini\` atau \`ready beres merah 24\`.\n` +
         `ℹ️ Atau ketik \`stok keseluruhan\` untuk melihat rekap total gudang.`;
+      return { replyText: notFoundText, pngProducts: [], isOverall: false, filterLabel: '' };
     }
 
+    const matchedProduct = matchingVariants[0];
     const pName = matchedProduct.productName || matchedProduct.name || 'PRODUK';
     const isiKtn = Number(matchedProduct.isiKarton) || 15;
     const stockPcs = Number(matchedProduct.stock) || 0;
@@ -1442,15 +1518,100 @@ class WavisInteractiveEngine {
     const price = Number(matchedProduct.price) || 0;
 
     let resText = `🤖 *[L-W.A.V.I.S]*\n_(Lucifax-Whatsapp Assistant Vision Interactive System)_\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
-    resText += `Halo ${senderName}! Informasi stok gudang untuk *${pName}*:\n\n`;
-    resText += `📦 *Sisa Stok Gudang:* *${roundedKtn} Karton* (${stockPcs.toLocaleString('id-ID')} pcs)\n`;
-    resText += `💰 *Harga Standar:* Rp ${Math.round(price).toLocaleString('id-ID')} / pcs\n`;
-    resText += `🏷️ *Status:* ${stockPcs > 0 ? '✅ Ready / Siap Kirim' : '⚠️ Stok Kosong / Habis'}\n\n`;
+    if (matchingVariants.length > 1) {
+      resText += `Halo ${senderName}! Ditemukan *${matchingVariants.length} varian produk* yang sesuai:\n\n`;
+      matchingVariants.forEach((vp, idx) => {
+        const vName = vp.productName || vp.name || 'PRODUK';
+        const vIsi = Number(vp.isiKarton) || 15;
+        const vPcs = Number(vp.stock) || 0;
+        const vKtn = Math.round((vIsi > 0 ? vPcs / vIsi : 0) * 10) / 10;
+        const badge = vPcs <= 0 ? '🔴 Habis' : (vKtn < 5 ? '🟡 Menipis' : '🟢 Aman');
+        resText += `${idx + 1}. *${vName}*\n   ↳ ${vKtn} Ktn (${vPcs.toLocaleString('id-ID')} pcs) • ${badge}\n`;
+      });
+      resText += `\n`;
+    } else {
+      resText += `Halo ${senderName}! Informasi stok gudang untuk *${pName}*:\n\n`;
+      resText += `📦 *Sisa Stok Gudang:* *${roundedKtn} Karton* (${stockPcs.toLocaleString('id-ID')} pcs)\n`;
+      resText += `💰 *Harga Standar:* Rp ${Math.round(price).toLocaleString('id-ID')} / pcs\n`;
+      resText += `🏷️ *Status:* ${stockPcs > 0 ? '✅ Ready / Siap Kirim' : '⚠️ Stok Kosong / Habis'}\n\n`;
+    }
     resText += `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
-    const stockFooterCtx = stockPcs > 0 ? 'STOCK_SPECIFIC_READY' : 'STOCK_SPECIFIC_EMPTY';
-    resText += this.generateSmartFooter(stockFooterCtx, { senderName, isReady: stockPcs > 0, productName: pName });
+    const hasAnyReady = matchingVariants.some(vp => (Number(vp.stock) || 0) > 0);
+    const stockFooterCtx = hasAnyReady ? 'STOCK_SPECIFIC_READY' : 'STOCK_SPECIFIC_EMPTY';
+    resText += this.generateSmartFooter(stockFooterCtx, { senderName, isReady: hasAnyReady, productName: pName });
 
-    return resText;
+    const cleanFilterLabel = normalizeText(text)
+      .replace(/\b(stok|stock|ready|sisa|berapa|ada|ga|gak|masih|ya|mas|pak|dong)\b/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toUpperCase();
+
+    return {
+      replyText: resText,
+      pngProducts: matchingVariants,
+      isOverall: false,
+      filterLabel: cleanFilterLabel || pName
+    };
+  }
+
+  /**
+   * Menjawab Pertanyaan Stok
+   * Cerdas: mendukung pertanyaan stok produk spesifik maupun stok keseluruhan gudang.
+   */
+  async handleStockQuery(text, senderName = 'Kak') {
+    const summary = await this._collectStockSummary(text, senderName);
+    return summary.replyText;
+  }
+
+  /**
+   * Menjawab Pertanyaan Stok dengan Foto PNG Tabel Master Barang + Caption Teks (1 Gelembung Chat)
+   */
+  async handleStockQueryWithImage(text, senderName = 'Kak') {
+    try {
+      const summary = await this._collectStockSummary(text, senderName);
+      if (!summary.pngProducts || summary.pngProducts.length === 0) {
+        return { reply: summary.replyText, image: null };
+      }
+
+      let pngBuffer = null;
+      try {
+        pngBuffer = await WavisPdfGenerator.generateStockPng(summary.pngProducts, {
+          subtitle: summary.isOverall ? '' : summary.filterLabel,
+        });
+      } catch (pngErr) {
+        console.warn('[WAVIS STOCK PNG WARN]', pngErr.message);
+      }
+
+      if (!pngBuffer) {
+        return { reply: summary.replyText, image: null };
+      }
+
+      let dateFileStr = 'today';
+      try {
+        const d = new Date();
+        dateFileStr = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+      } catch (_) {}
+
+      const fileName = summary.isOverall
+        ? `Stok_Keseluruhan_${dateFileStr}.png`
+        : `Cek_Stok_${(summary.filterLabel || 'Produk').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '')}_${dateFileStr}.png`;
+
+      return {
+        reply: summary.replyText,
+        image: {
+          buffer: pngBuffer,
+          mimetype: 'image/png',
+          fileName,
+          caption: summary.replyText,
+        },
+      };
+    } catch (err) {
+      console.error('[WAVIS STOCK WITH IMAGE ERROR]', err.message);
+      return {
+        reply: `🤖 *[L-W.A.V.I.S]*\nMaaf ${senderName}, terjadi kendala saat mengecek stok gudang. Silakan ulangi sesaat lagi ya.`,
+        image: null,
+      };
+    }
   }
 
   /**
@@ -4222,7 +4383,7 @@ class WavisInteractiveEngine {
    * Membuat dan Mengirimkan File PDF Data Master Stok Barang Resmi (Persis Gambar 1)
    */
   async handleSendPdfStock(text, senderName = 'Kak') {
-    await this.autoPoProcessor.refreshCacheIfNeeded();
+    await this.autoPoProcessor.refreshCacheIfNeeded(true);
     const products = this.autoPoProcessor.cachedProducts || [];
 
     if (!products || products.length === 0) {

@@ -2251,5 +2251,65 @@ Total 218.000+95.608 = 313.608`;
     console.log('✅ Test 36 PASSED: PNG Kartu Piutang + Menu Kartu Piutang + PENDING + Abaikan #434/#449 + 1-bubble caption terverifikasi 100%!');
   }
 
+  // 37. UJI PNG STOK KESELURUHAN & OPSI A (HIJAU/KUNING/MERAH) + GUARD #434/#465 BUKTI TRANSFER (v3.3.425)
+  {
+    console.log('\n--- Test 37: PNG Stok Keseluruhan & Opsi A + Guard #434-#465 Bukti Transfer (v3.3.425) ---');
+    const stockProducts = [
+      { id: 'BRS-13', kodeInduk: 'BRS-13', productName: 'BRS COKLAT 13S 500 G', price: 30688, stock: 195, isiKarton: 15, sizeGrams: 500 },   // 13.0 ktn -> Hijau
+      { id: 'BAM-500', kodeInduk: 'BAM-500', productName: 'BRATWURST AYAM MINI 500 G', price: 44569, stock: 15, isiKarton: 15, sizeGrams: 500 }, // 1.0 ktn -> Kuning
+      { id: 'BAO-500', kodeInduk: 'BAO-500', productName: 'BRATWURST AYAM ORI 500 G', price: 44569, stock: 0, isiKarton: 15, sizeGrams: 500 },  // 0 pcs -> Merah
+      { id: 'RAR-400', kodeInduk: 'RAR-400', productName: 'ROLLADE AYAM ROLL 400 G', price: 24797, stock: 81, isiKarton: 50, sizeGrams: 400 },   // 1.6 ktn -> Kuning
+      { id: 'RA-1000-MBG', kodeInduk: 'RA-1000-MBG', productName: 'ROLLADE AYAM 1000 G ( MBG )', price: 45000, stock: 530, isiKarton: 10, sizeGrams: 1000 }, // 53.0 ktn -> Hijau
+      { id: 'RA-250', kodeInduk: 'RA-250', productName: 'ROLLADE AYAM 250 G', price: 18068, stock: 0, isiKarton: 30, sizeGrams: 250 },         // 0 pcs -> Merah
+      { id: 'RSR-400', kodeInduk: 'RSR-400', productName: 'ROLLADE SAPI ROLL 400 G', price: 26194, stock: 22, isiKarton: 50, sizeGrams: 400 }    // 0.4 ktn -> Kuning
+    ];
+
+    const stockEngine = new WavisInteractiveEngine(null, null);
+    stockEngine.autoPoProcessor = {
+      refreshCacheIfNeeded: async () => {},
+      cachedCustomers: [],
+      cachedProducts: stockProducts,
+      cachedRules: []
+    };
+
+    // 37a. Cek Stok Keseluruhan + PNG
+    const overallRes = await stockEngine.handleStockQueryWithImage('stok keseluruhan', 'Rogue');
+    assert(overallRes && overallRes.reply.includes('RINGKASAN TOTAL GUDANG'), 'Harus menampilkan ringkasan total gudang');
+    assert(overallRes.image && Buffer.isBuffer(overallRes.image.buffer), 'Stok keseluruhan harus menghasilkan buffer PNG');
+    assert.strictEqual(overallRes.image.buffer.slice(0, 4).toString('hex'), '89504e47', 'Stok keseluruhan PNG valid');
+    assert.strictEqual(overallRes.image.caption, overallRes.reply, 'Caption PNG stok keseluruhan harus 1 gelembung dengan teks');
+
+    // 37b. Cek Stok Produk Spesifik Opsi A ("stok rolade ayam" -> semua varian Rollade Ayam, tidak menarik Rollade Sapi)
+    const roladeVariants = stockEngine.matchProductsFromQuery('stok rolade ayam', stockProducts);
+    assert.strictEqual(roladeVariants.length, 3, 'Opsi A harus mengembalikan ke-3 varian Rollade Ayam');
+    assert(roladeVariants.every(p => p.productName.includes('ROLLADE AYAM')), 'Semua varian harus ROLLADE AYAM, tidak boleh nyasar ke ROLLADE SAPI');
+
+    const specificRes = await stockEngine.handleStockQueryWithImage('stok rolade ayam', 'Rogue');
+    assert(specificRes && specificRes.reply.includes('3 varian produk'), 'Caption harus menyebut 3 varian produk');
+    assert(specificRes.image && Buffer.isBuffer(specificRes.image.buffer), 'Cek stok spesifik Opsi A harus menghasilkan PNG');
+    assert.strictEqual(specificRes.image.buffer.slice(0, 4).toString('hex'), '89504e47', 'PNG stok spesifik harus valid');
+
+    // 37c. Guard #434/#465 pada FirebaseAdapter._buildPaymentCandidatePool
+    const fa = require('./firebase-adapter');
+    const trDocsMock = [
+      { id: '434', data: { invoiceNo: '434', aliasName: 'AW FF', status: 'DIKIRIM', statusTransfer: 'UNPAID', grandTotal: 13181875 } },
+      { id: '465', data: { invoiceNo: '465', aliasName: 'AW FF', status: 'DIKIRIM', statusTransfer: 'UNPAID', grandTotal: 43025425 } },
+      { id: '678', data: { invoiceNo: '678', aliasName: 'AW FF', status: 'DIKIRIM', statusTransfer: 'UNPAID', grandTotal: 20951835 } },
+      { id: '723', data: { invoiceNo: '723', aliasName: 'PARIS FF', status: 'PENDING', statusTransfer: 'UNPAID', grandTotal: 18800428 } }
+    ];
+    const recDocsMock = [
+      { id: 'r678', data: { noInvoice: '678', toko: 'AW FF', nominal: 20951835, isLunas: false, isLocked: false } }
+    ];
+    const pool434 = fa._buildPaymentCandidatePool(trDocsMock, recDocsMock, 13181875);
+    assert.strictEqual(pool434.allUnpaidCandidates.length, 0, '#434 (DIKIRIM tanpa receivables) TIDAK boleh cocok sebagai kandidat transfer!');
+    assert(!pool434.allOpenInvoices.some(x => x.noInvoice === '434' || x.noInvoice === '465'), '#434 & #465 tidak boleh ada di allOpenInvoices');
+    assert(pool434.allOpenInvoices.some(x => x.noInvoice === '678'), '#678 yang ada di receivables harus tetap ada');
+    assert(pool434.allOpenInvoices.some(x => x.noInvoice === '723'), '#723 PENDING baru harus tetap ada');
+
+    const poolPending = fa._buildPaymentCandidatePool(trDocsMock, recDocsMock, 18800428);
+    assert(poolPending.allUnpaidCandidates.some(x => x.noInvoice === '723'), 'Transfer tepat ke #723 (PENDING) harus tetap terdeteksi!');
+    console.log('✅ Test 37 PASSED: PNG Stok (Hijau/Kuning/Merah + Opsi A) & Guard #434-#465 Bukti Transfer terverifikasi 100%!');
+  }
+
   console.log('\n🎉 SEMUA PENGUJIAN UNIT WavisInteractiveEngine LULUS 100%! 🚀');
 })();

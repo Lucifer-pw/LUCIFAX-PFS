@@ -2296,6 +2296,157 @@ Kirim besok pagi ya pak bc''';
                   ),
                 ],
               ),
+              const SizedBox(height: 8),
+              // Baris Remote Control Termux (Update, Reboot Node.js, Sync Cache)
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0F172A).withOpacity(0.55),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.white12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.terminal_rounded, size: 13, color: Color(0xFF94A3B8)),
+                        const SizedBox(width: 6),
+                        const Text(
+                          'Remote Control Termux',
+                          style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 11, fontWeight: FontWeight.w600),
+                        ),
+                        const Spacer(),
+                        if (session.updateAvailable && (session.latestVersion ?? '').isNotEmpty)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF59E0B).withOpacity(0.2),
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(color: const Color(0xFFF59E0B).withOpacity(0.6)),
+                            ),
+                            child: Text(
+                              'Update v${session.latestVersion} siap',
+                              style: const TextStyle(color: Color(0xFFFBBF24), fontSize: 9.5, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: session.updateAvailable ? const Color(0xFFFBBF24) : const Color(0xFF34D399),
+                              side: BorderSide(color: session.updateAvailable ? const Color(0xFFF59E0B) : const Color(0xFF10B981).withOpacity(0.7)),
+                              padding: EdgeInsets.symmetric(vertical: isMobile ? 8 : 10, horizontal: 4),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            ),
+                            onPressed: () async {
+                              await _firebaseService.sendWaGatewayCommand('CHECK_UPDATE');
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Perintah Cek & Update GitHub dikirim ke Termux.'),
+                                  duration: Duration(seconds: 3),
+                                ),
+                              );
+                            },
+                            icon: Icon(Icons.system_update_alt_rounded, size: isMobile ? 13 : 15),
+                            label: Text(
+                              session.updateAvailable ? 'Update Now' : 'Cek Update',
+                              style: TextStyle(fontSize: isMobile ? 10.5 : 11.5, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFFA78BFA),
+                              side: BorderSide(color: const Color(0xFF8B5CF6).withOpacity(0.7)),
+                              padding: EdgeInsets.symmetric(vertical: isMobile ? 8 : 10, horizontal: 4),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            ),
+                            onPressed: () async {
+                              await _firebaseService.sendWaGatewayCommand('REFRESH_CACHE');
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Perintah Sync Stok & Data dikirim ke Termux.'),
+                                  duration: Duration(seconds: 3),
+                                ),
+                              );
+                            },
+                            icon: Icon(Icons.sync_rounded, size: isMobile ? 13 : 15),
+                            label: Text(
+                              'Sync Data',
+                              style: TextStyle(fontSize: isMobile ? 10.5 : 11.5, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFFFCA5A5),
+                              side: BorderSide(color: Colors.redAccent.withOpacity(0.65)),
+                              padding: EdgeInsets.symmetric(vertical: isMobile ? 8 : 10, horizontal: 4),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            ),
+                            onPressed: () async {
+                              final confirm = await showDialog<bool>(
+                                context: context,
+                                builder: (ctx) => AlertDialog(
+                                  backgroundColor: const Color(0xFF1E293B),
+                                  title: const Text('Reboot Proses Termux?', style: TextStyle(color: Colors.white)),
+                                  content: const Text(
+                                    'Gateway Termux akan melakukan restart ulang penuh lewat start.sh (tanpa memutus login WhatsApp). Lanjutkan?',
+                                    style: TextStyle(color: Color(0xFF94A3B8)),
+                                  ),
+                                  actions: [
+                                    TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+                                    ElevatedButton(
+                                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEA580C)),
+                                      onPressed: () => Navigator.pop(ctx, true),
+                                      child: const Text('Reboot', style: TextStyle(color: Colors.white)),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              if (confirm == true) {
+                                await _firebaseService.sendWaGatewayCommand('REBOOT_GATEWAY');
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Perintah Reboot Gateway dikirim ke Termux.'),
+                                    duration: Duration(seconds: 3),
+                                  ),
+                                );
+                              }
+                            },
+                            icon: Icon(Icons.power_settings_new_rounded, size: isMobile ? 13 : 15),
+                            label: Text(
+                              'Reboot',
+                              style: TextStyle(fontSize: isMobile ? 10.5 : 11.5, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (session.lastRemoteCommandResult != null && session.lastRemoteCommandResult!.trim().isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'ℹ️ ${session.lastRemoteCommandResult}',
+                        style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 10.5),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ] else if (isQrReady) ...[
               if (isMobile)
                 Center(

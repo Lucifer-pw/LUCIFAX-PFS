@@ -620,6 +620,25 @@ class WavisPdfGenerator {
     return Buffer.from(pdf, 'binary');
   }
 
+  static _prepareStockProducts(products = []) {
+    const seenKodeInduk = new Set();
+    const list = [];
+    for (const p of products) {
+      const k = (p.kodeInduk || p.kode_induk || p.id || '').trim().toUpperCase();
+      if (!k) continue;
+      if (!seenKodeInduk.has(k)) {
+        seenKodeInduk.add(k);
+        list.push(p);
+      }
+    }
+    list.sort((a, b) => {
+      const ka = (a.kodeInduk || a.kode_induk || a.id || '').toUpperCase();
+      const kb = (b.kodeInduk || b.kode_induk || b.id || '').toUpperCase();
+      return ka.localeCompare(kb);
+    });
+    return list;
+  }
+
   /**
    * Bangun File PDF Master Data Stok Barang (100% Persis Format Gambar 1)
    * Dilengkapi Keterangan L-W.A.V.I.S (Lucifax-Whatsapp Assistant Vision Interactive System)
@@ -628,23 +647,7 @@ class WavisPdfGenerator {
    */
   static generateStockPdf(products = []) {
     // 1. Deduplikasi produk berdasarkan kodeInduk (sama seperti tampilan di web app Gambar 1)
-    const seenKodeInduk = new Set();
-    const pdfProducts = [];
-    for (const p of products) {
-      const k = (p.kodeInduk || p.id || '').trim().toUpperCase();
-      if (!k) continue;
-      if (!seenKodeInduk.has(k)) {
-        seenKodeInduk.add(k);
-        pdfProducts.push(p);
-      }
-    }
-
-    // Urutkan berdasarkan kodeInduk alfabetis
-    pdfProducts.sort((a, b) => {
-      const ka = (a.kodeInduk || a.id || '').toUpperCase();
-      const kb = (b.kodeInduk || b.id || '').toUpperCase();
-      return ka.localeCompare(kb);
-    });
+    const pdfProducts = this._prepareStockProducts(products);
 
     // 34 item per halaman muat rapi di kertas A4 (841.89 pt)
     const itemsPerPage = 34;
@@ -1218,6 +1221,294 @@ class WavisPdfGenerator {
       scale: 0.6,
       bold: true,
     });
+
+    return img.getBuffer(JimpMime.png);
+  }
+
+  /**
+   * Bangun Foto PNG Data Master Barang / Cek Stok (persis format DATA MASTER BARANG CABANG JAWA TENGAH)
+   * Pewarnaan baris otomatis berdasarkan stok karton:
+   * - Hijau lembut: >= 5 karton (stok aman)
+   * - Kuning lembut: > 0 pcs dan < 5 karton (1-4 karton / eceran menipis)
+   * - Merah lembut: qty == 0 pcs (stok kosong)
+   * @param {Array} products Daftar produk (keseluruhan atau varian cocok Opsi A)
+   * @param {Object} options { subtitle?: string, deduplicate?: boolean }
+   * @returns {Promise<Buffer|null>}
+   */
+  static async generateStockPng(products = [], options = {}) {
+    if (!JimpLib || !JimpLib.Jimp) return null;
+    const fonts = await this._loadPngFonts();
+    if (!fonts) return null;
+
+    const { Jimp, JimpMime, measureText } = JimpLib;
+    const safeAscii = (s) => String(s || '').replace(/[^\x20-\x7E]/g, ' ').trim();
+    const stockItems = options.deduplicate === false
+      ? [...(products || [])].sort((a, b) => {
+          const ka = (a.kodeInduk || a.kode_induk || a.id || '').toUpperCase();
+          const kb = (b.kodeInduk || b.kode_induk || b.id || '').toUpperCase();
+          return ka.localeCompare(kb);
+        })
+      : this._prepareStockProducts(products);
+
+    let dateStr = 'Hari ini';
+    try {
+      const d = new Date();
+      const dd = String(d.getDate()).padStart(2, '0');
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const yyyy = d.getFullYear();
+      const hh = String(d.getHours()).padStart(2, '0');
+      const min = String(d.getMinutes()).padStart(2, '0');
+      dateStr = `${dd}/${mm}/${yyyy} ${hh}:${min}`;
+    } catch (_) {}
+
+    const rowsMeta = stockItems.map((item) => {
+      const kode = safeAscii(item.kodeInduk || item.kode_induk || item.id || '-');
+      let nama = safeAscii(item.name || item.productName || 'PRODUK');
+      if (nama.includes(' 2 400G')) nama = nama.replace(' 2 400G', ' 400 G');
+      if (nama.includes(' 2 500G')) nama = nama.replace(' 2 500G', ' 500 G');
+      const price = Math.round(Number(item.price) || 0);
+      const harga = `Rp ${price.toLocaleString('id-ID')}`;
+      const stock = Math.max(0, Math.round(Number(item.stock) || 0));
+      const isiNum = Number(item.isiKarton) || 0;
+      const isi = `${isiNum} Pack`;
+      const ktn = isiNum > 0 ? stock / isiNum : 0;
+      const totalKtn = ktn.toFixed(1);
+      const grams = Math.round(Number(item.sizeGrams) || (/\b1000\b/.test(nama) ? 1000 : (/\b400\b/.test(nama) ? 400 : (/\b250\b/.test(nama) ? 250 : (/\b215\b/.test(nama) ? 215 : (/\b115\b/.test(nama) ? 115 : 500))))));
+      const berat = `${grams} G`;
+
+      // Warna background sesuai aturan user:
+      // Hijau (>= 5 karton), Kuning (> 0 pcs dan < 5 karton / 1-4 karton), Merah (qty == 0)
+      let bgRgb;
+      if (stock <= 0) {
+        bgRgb = [254, 226, 226]; // Merah lembut (#FEE2E2)
+      } else if (ktn < 5) {
+        bgRgb = [254, 249, 195]; // Kuning lembut (#FEF9C3)
+      } else {
+        bgRgb = [220, 252, 231]; // Hijau lembut (#DCFCE7)
+      }
+
+      return { kode, nama, harga, stok: String(stock), isi, totalKtn, berat, bgRgb };
+    });
+
+    const W = 1240;
+    const M = 36;
+    const contentW = W - M * 2; // 1168
+    const headerTopY = 30;
+    const dividerY = 148;
+    const tableY = 166;
+    const tableHeaderH = 44;
+    const rowH = 38;
+    const rowsHeight = rowsMeta.length * rowH;
+    const footerY = tableY + tableHeaderH + rowsHeight + 22;
+    const H = Math.max(360, footerY + 42);
+
+    const img = new Jimp({ width: W, height: H, color: 0xFFFFFFFF });
+
+    const fillRect = (x, y, w, h, r, g, b) => {
+      const x0 = Math.max(0, Math.round(x));
+      const y0 = Math.max(0, Math.round(y));
+      const x1 = Math.min(W, Math.round(x + w));
+      const y1 = Math.min(H, Math.round(y + h));
+      const buf = img.bitmap.data;
+      for (let py = y0; py < y1; py++) {
+        for (let px = x0; px < x1; px++) {
+          const i = (py * W + px) * 4;
+          buf[i] = r;
+          buf[i + 1] = g;
+          buf[i + 2] = b;
+          buf[i + 3] = 255;
+        }
+      }
+    };
+
+    const drawBox = (x, y, w, h, thickness, r = 0, g = 0, b = 0) => {
+      fillRect(x, y, w, thickness, r, g, b);
+      fillRect(x, y + h - thickness, w, thickness, r, g, b);
+      fillRect(x, y, thickness, h, r, g, b);
+      fillRect(x + w - thickness, y, thickness, h, r, g, b);
+    };
+
+    const drawHLine = (x1, x2, y, thickness, r = 0, g = 0, b = 0) => {
+      fillRect(x1, y, x2 - x1, thickness, r, g, b);
+    };
+
+    const drawVLine = (x, y1, y2, thickness, r = 0, g = 0, b = 0) => {
+      fillRect(x, y1, thickness, y2 - y1, r, g, b);
+    };
+
+    const drawText = (font, x, y, str, opts = {}) => {
+      const t = safeAscii(str);
+      if (!t) return;
+      const scale = opts.scale || 1;
+      const bold = Boolean(opts.bold);
+      const color = opts.color || null;
+
+      if (!color && !bold && scale === 1) {
+        img.print({ font, x: Math.round(x), y: Math.round(y), text: t });
+        return;
+      }
+
+      const rawW = Math.max(4, measureText(font, t) + 12);
+      const rawH = font === fonts.f32 ? 44 : 26;
+      const tmp = new Jimp({ width: rawW, height: rawH, color: 0x00000000 });
+      tmp.print({ font, x: 0, y: 0, text: t });
+
+      if (color) {
+        const [cr, cg, cb] = color;
+        const tb = tmp.bitmap.data;
+        for (let i = 0; i < tb.length; i += 4) {
+          if (tb[i + 3] > 0) {
+            tb[i] = cr;
+            tb[i + 1] = cg;
+            tb[i + 2] = cb;
+          }
+        }
+      }
+
+      if (scale !== 1) {
+        tmp.resize({
+          w: Math.max(1, Math.round(rawW * scale)),
+          h: Math.max(1, Math.round(rawH * scale)),
+        });
+      }
+
+      const rx = Math.round(x);
+      const ry = Math.round(y);
+      img.composite(tmp, rx, ry);
+      if (bold) {
+        img.composite(tmp, rx + 1, ry);
+      }
+    };
+
+    const clipToWidth = (font, str, maxPx, scale = 1) => {
+      let s = safeAscii(str);
+      if (!s) return '';
+      while (s.length > 3 && measureText(font, s) * scale > maxPx) {
+        s = `${s.slice(0, -4).trim()}...`;
+      }
+      return s;
+    };
+
+    const drawCentered = (font, colX, colW, y, str, opts = {}) => {
+      const scale = opts.scale || 1;
+      const t = clipToWidth(font, str, colW - 8, scale);
+      const tw = measureText(font, t) * scale;
+      drawText(font, colX + Math.max(4, (colW - tw) / 2), y, t, opts);
+    };
+
+    const drawRight = (font, rightX, y, str, maxPx = 300, opts = {}) => {
+      const scale = opts.scale || 1;
+      const t = clipToWidth(font, str, maxPx, scale);
+      const tw = measureText(font, t) * scale;
+      drawText(font, rightX - tw, y, t, opts);
+    };
+
+    // 1. HEADER DOKUMEN (Persis Data Master Barang Cabang Jawa Tengah)
+    const blueBrand = [13, 56, 140];
+    const darkSlate = [30, 36, 46];
+    const mutedSlate = [90, 98, 108];
+    const wavisMuted = [71, 97, 122];
+
+    drawText(fonts.f32, M, headerTopY, 'DATA MASTER BARANG CABANG JAWA TENGAH', {
+      scale: 0.78,
+      bold: true,
+      color: blueBrand,
+    });
+    drawText(fonts.f32, M, headerTopY + 34, 'PT PUTRA FIVA SEJAHTERA', {
+      scale: 0.58,
+      bold: true,
+      color: darkSlate,
+    });
+    drawText(fonts.f16, M, headerTopY + 62, `Tanggal Cetak: ${dateStr}`, { color: mutedSlate });
+    drawText(
+      fonts.f16,
+      M,
+      headerTopY + 84,
+      options.subtitle
+        ? `L-W.A.V.I.S | Filter Pencarian: ${safeAscii(options.subtitle)}`
+        : 'L-W.A.V.I.S (Lucifax-Whatsapp Assistant Vision Interactive System)',
+      { bold: true, color: wavisMuted }
+    );
+
+    // Header Kanan
+    drawRight(fonts.f32, M + contentW, headerTopY + 2, 'LUCIFAX PFS', 300, {
+      scale: 0.70,
+      bold: true,
+      color: blueBrand,
+    });
+    drawRight(fonts.f16, M + contentW, headerTopY + 34, `Total Items: ${rowsMeta.length}`, 300, {
+      color: mutedSlate,
+    });
+
+    // Garis pemisah tipis + Legenda warna stok
+    drawHLine(M, M + contentW, dividerY, 2, 180, 186, 194);
+
+    // 2. TABEL DATA MASTER BARANG (7 Kolom = 1168 px)
+    const cols = [
+      { label: 'Kode Induk', w: 134 },
+      { label: 'Nama Barang', w: 406 },
+      { label: 'Harga Unit', w: 156 },
+      { label: 'Stok', w: 92 },
+      { label: 'Isi Karton', w: 128 },
+      { label: 'Total Karton', w: 136 },
+      { label: 'Berat', w: 116 },
+    ];
+    let cx = M;
+    cols.forEach((c) => {
+      c.x = cx;
+      cx += c.w;
+    });
+
+    const tableTotalH = tableHeaderH + rowsHeight;
+
+    // Background header gelap (#2E3D47)
+    fillRect(M, tableY, contentW, tableHeaderH, 46, 61, 71);
+
+    // Background baris data per status stok (hijau / kuning / merah)
+    let curBgY = tableY + tableHeaderH;
+    rowsMeta.forEach((row) => {
+      fillRect(M, curBgY, contentW, rowH, row.bgRgb[0], row.bgRgb[1], row.bgRgb[2]);
+      curBgY += rowH;
+    });
+
+    // Border luar tabel + garis pemisah
+    drawBox(M, tableY, contentW, tableTotalH, 2, 38, 46, 56);
+    drawHLine(M, M + contentW, tableY + tableHeaderH, 2, 38, 46, 56);
+    cols.forEach((c, idx) => {
+      if (idx > 0) {
+        drawVLine(c.x, tableY, tableY + tableHeaderH, 1, 90, 102, 115);
+        drawVLine(c.x, tableY + tableHeaderH, tableY + tableTotalH, 1, 46, 56, 68);
+      }
+      drawCentered(fonts.f16, c.x, c.w, tableY + 12, c.label, { bold: true, color: [255, 255, 255] });
+    });
+
+    // Render teks tiap baris
+    let curY = tableY + tableHeaderH;
+    rowsMeta.forEach((row, idx) => {
+      if (idx > 0) {
+        drawHLine(M, M + contentW, curY, 1, 46, 56, 68);
+      }
+      const textY = curY + 10;
+
+      drawCentered(fonts.f16, cols[0].x, cols[0].w, textY, row.kode, { bold: true });
+      drawText(fonts.f16, cols[1].x + 12, textY, clipToWidth(fonts.f16, row.nama, cols[1].w - 22));
+      drawRight(fonts.f16, cols[2].x + cols[2].w - 12, textY, row.harga, cols[2].w - 20);
+      drawCentered(fonts.f16, cols[3].x, cols[3].w, textY, row.stok, { bold: true });
+      drawCentered(fonts.f16, cols[4].x, cols[4].w, textY, row.isi);
+      drawCentered(fonts.f16, cols[5].x, cols[5].w, textY, row.totalKtn, { bold: true });
+      drawCentered(fonts.f16, cols[6].x, cols[6].w, textY, row.berat);
+
+      curY += rowH;
+    });
+
+    // 3. FOOTER DOKUMEN + LEGENDA WARNA
+    drawText(
+      fonts.f14,
+      M,
+      footerY,
+      'Hijau: Aman (>=5 Ktn)  |  Kuning: Menipis (1-4 Ktn)  |  Merah: Habis (0 pcs)  |  L-W.A.V.I.S - PT PUTRA FIVA SEJAHTERA',
+      { color: [95, 105, 118] }
+    );
 
     return img.getBuffer(JimpMime.png);
   }

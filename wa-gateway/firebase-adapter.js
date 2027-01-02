@@ -981,6 +981,146 @@ class FirebaseAdapter {
     }
   }
 
+  /**
+   * Membangun daftar kandidat tagihan untuk pencocokan bukti transfer:
+   * - Guard Anti-#434/#436/#449/#465: Faktur berstatus 'DIKIRIM' yang sudah tidak ada di koleksi `receivables` (Menu Kartu Piutang)
+   *   otomatis dilewati agar faktur lama yang bukti/datanya sudah dibereskan tidak pernah salah cocok.
+   * - Faktur yang masih 'PENDING' / 'PARSIAL' tetap diikutkan meski belum tersinkron ke `receivables`.
+   * - Jika dokumen ada di `receivables`, status `isLunas` / `isLocked` pada `receivables` diprioritaskan.
+   */
+  _buildPaymentCandidatePool(trDocs = [], recDocs = [], amount = 0) {
+    const exactAmountUnpaidList = [];
+    const allUnpaidCandidates = [];
+    const allOpenInvoices = [];
+    const tokoToCustomerId = new Map();
+
+    const receivablesByNo = new Map();
+    for (const entry of (recDocs || [])) {
+      const d = entry?.data || entry || {};
+      const cleanNo = String(d.noInvoice || d.invoiceNo || '').replace(/\D/g, '');
+      if (cleanNo) {
+        receivablesByNo.set(cleanNo, { id: entry?.id || cleanNo, data: d });
+      }
+    }
+
+    for (const entry of (trDocs || [])) {
+      const id = entry?.id || entry?.invoiceNo || '';
+      const d = entry?.data || entry || {};
+      const statusTransfer = (d.statusTransfer || '').toUpperCase();
+      if (statusTransfer === 'PAID') continue;
+      if (d.isLocked === true) continue;
+      const status = (d.status || '').toUpperCase();
+      const note = (d.note || '').toUpperCase();
+      if (status === 'DIPINDAH' || note.startsWith('DIPINDAH') || d.movedToInvoice || Number(d.grandTotal || 0) <= 0) continue;
+
+      const noInvoice = String(d.invoiceNo || id || '').replace(/\D/g, '');
+      const toko = (d.aliasName || d.customerName || '').toUpperCase();
+      const fullCust = (d.customerName || '').toUpperCase();
+      const fullAlias = (d.aliasName || '').toUpperCase();
+      const custId = String(d.customerId || '').trim();
+      if (custId && toko) {
+        tokoToCustomerId.set(toko.replace(/\([^)]*\)/g, '').trim(), custId);
+        if (fullCust) tokoToCustomerId.set(fullCust.replace(/\([^)]*\)/g, '').trim(), custId);
+        if (fullAlias) tokoToCustomerId.set(fullAlias.replace(/\([^)]*\)/g, '').trim(), custId);
+      }
+
+      // Guard Menu Kartu Piutang (`receivables`):
+      const recEntry = noInvoice ? receivablesByNo.get(noInvoice) : null;
+      if (recEntry) {
+        const rd = recEntry.data || {};
+        if (rd.isLunas === true || rd.isLocked === true) continue;
+      } else if (status === 'DIKIRIM') {
+        // Faktur lama DIKIRIM yang tidak ada di koleksi `receivables` (seperti #434/#436/#449/#465) DIABAIKAN aman
+        continue;
+      }
+
+      const total = Number(d.grandTotal || 0) - Number(d.returnAmount || 0);
+      const paid = Number(d.paidAmount || 0);
+      const remaining = Math.max(0, total - paid);
+      const targetAmt = remaining > 0 ? remaining : total;
+
+      let trDate = null;
+      if (d.date && typeof d.date.toDate === 'function') trDate = d.date.toDate();
+      else if (d.date) trDate = new Date(d.date);
+
+      const item = {
+        noInvoice,
+        toko,
+        fullCust,
+        customerId: custId,
+        nominal: targetAmt,
+        isLunas: false,
+        docId: id,
+        fromTransaction: true,
+        trDate,
+      };
+
+      if (noInvoice && targetAmt > 0) {
+        allOpenInvoices.push(item);
+      }
+
+      const amountDiff = Math.abs(targetAmt - amount);
+      const isAmountMatch = amountDiff <= 150 || (targetAmt > 1000000 && amount > 10000 && Math.abs(Math.floor(targetAmt / 1000) - amount) <= 1);
+      if (!isAmountMatch) continue;
+
+      exactAmountUnpaidList.push(item);
+      allUnpaidCandidates.push(item);
+    }
+
+    for (const entry of (recDocs || [])) {
+      const docId = entry?.id || '';
+      const d = entry?.data || entry || {};
+      if (d.isLunas || d.isLocked) continue;
+      const noInvoice = String(d.noInvoice || d.invoiceNo || '').replace(/\D/g, '');
+      const toko = (d.toko || d.customerName || '').toUpperCase();
+      const nominal = Number(d.nominal || d.totalTagihan || d.total || 0);
+      const paid = Number(d.paidAmount || (Array.isArray(d.payments) ? d.payments.reduce((s, p) => s + (Number(p.amount) || 0), 0) : 0));
+      const remaining = Math.max(0, nominal - paid);
+      const targetAmt = remaining > 0 ? remaining : nominal;
+
+      let trDate = null;
+      if (d.tanggal && typeof d.tanggal.toDate === 'function') trDate = d.tanggal.toDate();
+      else if (d.tanggal) trDate = new Date(d.tanggal);
+
+      const resolvedCustId = String(d.customerId || tokoToCustomerId.get(toko.replace(/\([^)]*\)/g, '').trim()) || '').trim();
+      const item = {
+        noInvoice,
+        toko,
+        fullCust: toko,
+        customerId: resolvedCustId,
+        nominal: targetAmt,
+        isLunas: false,
+        docId,
+        fromTransaction: false,
+        trDate,
+      };
+
+      if (noInvoice && targetAmt > 0) {
+        const existingOpen = allOpenInvoices.find(x => x.noInvoice === noInvoice);
+        if (existingOpen) {
+          existingOpen.nominal = targetAmt;
+        } else {
+          allOpenInvoices.push(item);
+        }
+      }
+
+      if (allUnpaidCandidates.some(c => c.noInvoice === noInvoice)) continue;
+
+      const amountDiff = Math.abs(targetAmt - amount);
+      const isAmountMatch = amountDiff <= 150 || (targetAmt > 1000000 && amount > 10000 && Math.abs(Math.floor(targetAmt / 1000) - amount) <= 1);
+      if (!isAmountMatch) continue;
+
+      exactAmountUnpaidList.push(item);
+      allUnpaidCandidates.push(item);
+    }
+
+    return {
+      exactAmountUnpaidList,
+      allUnpaidCandidates,
+      allOpenInvoices,
+    };
+  }
+
   async findMatchingReceivable(customerHint, amount, rawOcrText = '', visualFeatures = null, referenceNo = '', options = {}) {
     if (!amount || amount <= 0) return null;
     const cleanHint = (customerHint || '').toUpperCase().trim();
@@ -1134,11 +1274,6 @@ class FirebaseAdapter {
         }
       }
 
-      const exactAmountUnpaidList = [];
-      const allUnpaidCandidates = [];
-      const allOpenInvoices = [];
-      const tokoToCustomerId = new Map();
-
       // 1. PRIORITAS UTAMA: Periksa transaksi & receivables
       let trDocs = [];
       if (this.mode === 'admin' && this.db) {
@@ -1165,113 +1300,22 @@ class FirebaseAdapter {
         }
       }
 
-      trDocs.forEach(({ id, data: d }) => {
-        const statusTransfer = (d.statusTransfer || '').toUpperCase();
-        if (statusTransfer === 'PAID') return;
-        const status = (d.status || '').toUpperCase();
-        const note = (d.note || '').toUpperCase();
-        if (status === 'DIPINDAH' || note.startsWith('DIPINDAH') || d.movedToInvoice || Number(d.grandTotal || 0) <= 0) return;
-
-        const noInvoice = String(d.invoiceNo || id || '').replace(/\D/g, '');
-        const toko = (d.aliasName || d.customerName || '').toUpperCase();
-        const fullCust = (d.customerName || '').toUpperCase();
-        const fullAlias = (d.aliasName || '').toUpperCase();
-        const total = Number(d.grandTotal || 0) - Number(d.returnAmount || 0);
-        const paid = Number(d.paidAmount || 0);
-        const remaining = Math.max(0, total - paid);
-        const targetAmt = remaining > 0 ? remaining : total;
-
-        let trDate = null;
-        if (d.date && typeof d.date.toDate === 'function') trDate = d.date.toDate();
-        else if (d.date) trDate = new Date(d.date);
-
-        const custId = String(d.customerId || '').trim();
-        if (custId && toko) {
-          tokoToCustomerId.set(toko.replace(/\([^)]*\)/g, '').trim(), custId);
-          if (fullCust) tokoToCustomerId.set(fullCust.replace(/\([^)]*\)/g, '').trim(), custId);
-          if (fullAlias) tokoToCustomerId.set(fullAlias.replace(/\([^)]*\)/g, '').trim(), custId);
-        }
-
-        const item = {
-          noInvoice,
-          toko,
-          fullCust,
-          customerId: custId,
-          nominal: targetAmt,
-          isLunas: false,
-          docId: id,
-          fromTransaction: true,
-          trDate,
-        };
-
-        if (noInvoice && targetAmt > 0) {
-          allOpenInvoices.push(item);
-        }
-
-        const amountDiff = Math.abs(targetAmt - amount);
-        const isAmountMatch = amountDiff <= 150 || (targetAmt > 1000000 && amount > 10000 && Math.abs(Math.floor(targetAmt / 1000) - amount) <= 1);
-        if (!isAmountMatch) return;
-
-        exactAmountUnpaidList.push(item);
-        allUnpaidCandidates.push(item);
-      });
-
-      // Also check receivables for remaining balances not reflected in transactions
-      let recSnap = null;
+      // Ambil juga koleksi receivables (Menu Kartu Piutang) agar faktur DIKIRIM lama yang sudah dihapus dari Kartu Piutang (#434/#436/#449/#465) tidak pernah ikut cocok
+      let recDocs = [];
       if (this.mode === 'admin' && this.db) {
-        recSnap = await this.db.collection('receivables').get();
+        const recSnap = await this.db.collection('receivables').get();
+        recDocs = recSnap.docs.map(doc => ({ id: doc.id, data: doc.data() }));
       } else if (this.mode === 'client' && this.clientDb) {
         const { collection, getDocs } = this.clientSdk;
-        recSnap = await getDocs(collection(this.clientDb, 'receivables'));
+        const recSnap = await getDocs(collection(this.clientDb, 'receivables'));
+        recDocs = recSnap.docs.map(doc => ({ id: doc.id, data: doc.data() }));
       }
-      if (recSnap) {
-        recSnap.forEach(doc => {
-          const d = doc.data();
-          if (d.isLunas) return;
-          const noInvoice = String(d.noInvoice || d.invoiceNo || '').replace(/\D/g, '');
-          const toko = (d.toko || d.customerName || '').toUpperCase();
-          const nominal = Number(d.nominal || d.totalTagihan || d.total || 0);
-          const paid = Number(d.paidAmount || (Array.isArray(d.payments) ? d.payments.reduce((s, p) => s + (Number(p.amount) || 0), 0) : 0));
-          const remaining = Math.max(0, nominal - paid);
-          const targetAmt = remaining > 0 ? remaining : nominal;
 
-          let trDate = null;
-          if (d.tanggal && typeof d.tanggal.toDate === 'function') trDate = d.tanggal.toDate();
-          else if (d.tanggal) trDate = new Date(d.tanggal);
-
-          const resolvedCustId = String(d.customerId || tokoToCustomerId.get(toko.replace(/\([^)]*\)/g, '').trim()) || '').trim();
-          const item = {
-            noInvoice,
-            toko,
-            fullCust: toko,
-            customerId: resolvedCustId,
-            nominal: targetAmt,
-            isLunas: false,
-            docId: doc.id,
-            fromTransaction: false,
-            trDate,
-          };
-
-          // Update exact remaining balance in allOpenInvoices if receivables has more accurate partial paidAmount
-          if (noInvoice && targetAmt > 0) {
-            const existingOpen = allOpenInvoices.find(x => x.noInvoice === noInvoice);
-            if (existingOpen) {
-              existingOpen.nominal = targetAmt;
-            } else {
-              allOpenInvoices.push(item);
-            }
-          }
-
-          if (allUnpaidCandidates.some(c => c.noInvoice === noInvoice)) return;
-
-          const amountDiff = Math.abs(targetAmt - amount);
-          const isAmountMatch = amountDiff <= 150 || (targetAmt > 1000000 && amount > 10000 && Math.abs(Math.floor(targetAmt / 1000) - amount) <= 1);
-          if (!isAmountMatch) return;
-
-          exactAmountUnpaidList.push(item);
-          allUnpaidCandidates.push(item);
-        });
-      }
+      const {
+        exactAmountUnpaidList,
+        allUnpaidCandidates,
+        allOpenInvoices,
+      } = this._buildPaymentCandidatePool(trDocs, recDocs, amount);
 
       // 2. MULTI-SIGNAL SCORING for all unpaid exact-amount candidates
       const scored = allUnpaidCandidates.map(c => {

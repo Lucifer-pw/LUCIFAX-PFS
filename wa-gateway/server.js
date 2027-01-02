@@ -33,7 +33,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.424'; // v3.3.424 - Foto PNG Kartu Piutang resmi saat cek piutang customer + sumber utama Menu Kartu Piutang & faktur PENDING
+const GATEWAY_VERSION = '3.3.425'; // v3.3.425 - PNG Cek Stok (hijau/kuning/merah & Opsi A), Guard #434-#465 Bukti Transfer, & Remote Control Termux
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
@@ -1031,8 +1031,23 @@ async function flushMessageBuffer(bufferKey) {
     } else if (interactiveIntent === 'QUERY_STOCK') {
       setTimeout(async () => {
         try {
-          const res = await wavisEngine.handleStockQuery(combinedText, buf.senderName);
-          await wavisEngine.sendReply(buf.senderJid, res, null, buf.senderPhone);
+          const res = await wavisEngine.handleStockQueryWithImage(combinedText, buf.senderName);
+          if (res && res.image && res.image.buffer) {
+            const sentImg = await wavisEngine.sendImageReply(
+              buf.senderJid,
+              res.image,
+              res.reply,
+              null,
+              buf.senderPhone
+            );
+            if (!sentImg && res.reply) {
+              await wavisEngine.sendReply(buf.senderJid, res.reply, null, buf.senderPhone);
+            }
+          } else if (res && res.reply) {
+            await wavisEngine.sendReply(buf.senderJid, res.reply, null, buf.senderPhone);
+          } else if (typeof res === 'string') {
+            await wavisEngine.sendReply(buf.senderJid, res, null, buf.senderPhone);
+          }
         } catch (err) {
           console.warn('[L-W.A.V.I.S QUERY ERROR]', err.message);
         }
@@ -3359,6 +3374,51 @@ firebaseAdapter.listenToCommands(async (cmd, data) => {
     });
     isConnecting = false;
     setTimeout(startBaileys, 2000);
+  } else if (cmd === 'CHECK_UPDATE' || cmd === 'FORCE_UPDATE') {
+    if (isStandby) {
+      console.log(`[COMMAND ${cmd}] Perangkat ini STANDBY, dilewati.`);
+      return;
+    }
+    console.log(`[COMMAND ${cmd}] 🔄 Memeriksa & menarik update gateway dari GitHub atas perintah Website/App...`);
+    await firebaseAdapter.updateGatewaySession({
+      lastRemoteCommandResult: 'Sedang memeriksa versi terbaru di GitHub...',
+      lastRemoteCommandAt: new Date(),
+    }).catch(() => {});
+    await checkForUpdates(true);
+  } else if (cmd === 'REBOOT_GATEWAY') {
+    if (isStandby) {
+      console.log('[COMMAND REBOOT_GATEWAY] Perangkat ini STANDBY, dilewati.');
+      return;
+    }
+    console.log('[COMMAND REBOOT_GATEWAY] 🔁 Merestart proses Node.js gateway via loop start.sh (exit code 42)...');
+    await firebaseAdapter.updateGatewaySession({
+      lastRemoteCommandResult: 'Merestart proses Gateway Termux...',
+      lastRemoteCommandAt: new Date(),
+    }).catch(() => {});
+    try {
+      await Promise.race([
+        flushAllBuffers().catch(() => {}),
+        new Promise(r => setTimeout(r, 1200)),
+      ]);
+    } catch (_) {}
+    cleanupSocket();
+    setTimeout(() => process.exit(42), 800);
+  } else if (cmd === 'REFRESH_CACHE') {
+    if (isStandby) {
+      console.log('[COMMAND REFRESH_CACHE] Perangkat ini STANDBY, dilewati.');
+      return;
+    }
+    console.log('[COMMAND REFRESH_CACHE] 🔄 Menyegarkan cache Master Data (Produk, Pelanggan, AI Knowledge)...');
+    if (autoPoProcessor) {
+      await autoPoProcessor.refreshCacheIfNeeded(true);
+      const prodCount = (autoPoProcessor.cachedProducts || []).length;
+      const custCount = (autoPoProcessor.cachedCustomers || []).length;
+      const ruleCount = (autoPoProcessor.cachedRules || []).length;
+      await firebaseAdapter.updateGatewaySession({
+        lastRemoteCommandResult: `Sync berhasil: ${prodCount} produk, ${custCount} pelanggan, ${ruleCount} aturan`,
+        lastRemoteCommandAt: new Date(),
+      }).catch(() => {});
+    }
   } else if (cmd === 'TRAIN_TRANSFER_PROFILES') {
     if (isStandby) {
       console.log('[COMMAND TRAIN_TRANSFER_PROFILES] Perangkat ini STANDBY, dilewati.');
@@ -3912,6 +3972,8 @@ async function performSelfUpdate(remote) {
         currentVersion: remote.gateway,
         latestVersion: remote.gateway,
         updateChangelog: remote.changelog || '',
+        lastRemoteCommandResult: `Berhasil update otomatis ke v${remote.gateway}, merestart...`,
+        lastRemoteCommandAt: new Date(),
         autoUpdatedAt: new Date()
       });
     } catch (_) {}
@@ -3932,7 +3994,7 @@ async function performSelfUpdate(remote) {
   }
 }
 
-async function checkForUpdates() {
+async function checkForUpdates(isManualTrigger = false) {
   try {
     const https = require('https');
     const remoteUrl = `https://raw.githubusercontent.com/Lucifer-pw/LUCIFAX-PFS/main/wa-gateway/version.json?t=${Date.now()}`;
@@ -3982,7 +4044,11 @@ async function checkForUpdates() {
           currentVersion: local.gateway,
           latestVersion: remote.gateway,
           updateChangelog: remote.changelog || '',
-          updateCheckedAt: new Date()
+          updateCheckedAt: new Date(),
+          ...(isManualTrigger ? {
+            lastRemoteCommandResult: `Ditemukan v${remote.gateway}! Mengunduh update otomatis...`,
+            lastRemoteCommandAt: new Date(),
+          } : {}),
         });
       } catch (_) {}
 
@@ -3990,10 +4056,26 @@ async function checkForUpdates() {
       await performSelfUpdate(remote);
     } else {
       console.log(`[UPDATE CHECK] ✅ Gateway sudah versi terbaru (v${local.gateway})`);
+      if (isManualTrigger) {
+        await firebaseAdapter.updateGatewaySession({
+          updateAvailable: false,
+          currentVersion: local.gateway,
+          latestVersion: local.gateway,
+          updateCheckedAt: new Date(),
+          lastRemoteCommandResult: `Gateway sudah versi terbaru (v${local.gateway})`,
+          lastRemoteCommandAt: new Date(),
+        }).catch(() => {});
+      }
     }
   } catch (e) {
     // Silent fail - jangan ganggu operasi gateway kalau check gagal
     console.log(`[UPDATE CHECK] ⚠️ Gagal cek update: ${e.message}`);
+    if (isManualTrigger) {
+      await firebaseAdapter.updateGatewaySession({
+        lastRemoteCommandResult: `Gagal cek update: ${e.message}`,
+        lastRemoteCommandAt: new Date(),
+      }).catch(() => {});
+    }
   }
 }
 

@@ -13,6 +13,10 @@ class WaGatewaySession {
   final DateTime? lastConnectedAt;
   final DateTime? lastHeartbeat;
   final String? lastDisconnectReason;
+  final bool updateAvailable;
+  final String? latestVersion;
+  final String? lastRemoteCommandResult;
+  final DateTime? lastRemoteCommandAt;
 
   WaGatewaySession({
     required this.status,
@@ -27,6 +31,10 @@ class WaGatewaySession {
     this.lastConnectedAt,
     this.lastHeartbeat,
     this.lastDisconnectReason,
+    this.updateAvailable = false,
+    this.latestVersion,
+    this.lastRemoteCommandResult,
+    this.lastRemoteCommandAt,
   });
 
   bool get isConnected => status == 'CONNECTED';
@@ -101,6 +109,10 @@ class WaGatewaySession {
       lastConnectedAt: parseDate(map['lastConnectedAt']),
       lastHeartbeat: parseDate(map['lastHeartbeat'] ?? map['updatedAt']),
       lastDisconnectReason: map['lastDisconnectReason'] as String?,
+      updateAvailable: map['updateAvailable'] == true,
+      latestVersion: map['latestVersion'] as String?,
+      lastRemoteCommandResult: map['lastRemoteCommandResult'] as String?,
+      lastRemoteCommandAt: parseDate(map['lastRemoteCommandAt']),
     );
   }
 }

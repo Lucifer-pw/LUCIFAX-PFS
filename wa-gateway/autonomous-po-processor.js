@@ -134,9 +134,9 @@ class AutonomousPoProcessor {
     return s;
   }
 
-  async refreshCacheIfNeeded() {
+  async refreshCacheIfNeeded(forceRefresh = false) {
     const now = Date.now();
-    if (now - this.lastCacheTime < this.CACHE_TTL_MS && this.cachedCustomers.length > 0) {
+    if (!forceRefresh && now - this.lastCacheTime < this.CACHE_TTL_MS && this.cachedCustomers.length > 0) {
       return;
     }
 

@@ -1,19 +1,19 @@
 {
-  "gateway": "3.3.424",
+  "gateway": "3.3.425",
   "files": {
-    "server.js": "3.3.424",
-    "autonomous-po-processor.js": "3.3.422",
-    "wavis-interactive-engine.js": "3.3.424",
-    "wavis-pdf-generator.js": "3.3.424",
-    "firebase-adapter.js": "3.3.422",
+    "server.js": "3.3.425",
+    "autonomous-po-processor.js": "3.3.425",
+    "wavis-interactive-engine.js": "3.3.425",
+    "wavis-pdf-generator.js": "3.3.425",
+    "firebase-adapter.js": "3.3.425",
     "notification-dispatcher.js": "3.3.272",
     "ocr-engine.js": "3.3.270",
     "bank-slip-parser.js": "3.3.397",
     "onnx-visual-matcher.js": "3.3.398",
-    "test-wavis-engine.js": "3.3.424",
+    "test-wavis-engine.js": "3.3.425",
     "update.sh": "3.3.398",
     "update.bat": "3.3.398"
   },
-  "updatedAt": "2027-01-01",
-  "changelog": "v3.3.424: Kirim foto PNG Kartu Piutang resmi + ringkasan teks dalam 1 gelembung chat saat tanya piutang customer (sumber Menu Kartu Piutang `receivables` + faktur PENDING baru; faktur DIKIRIM lama yang sudah tidak ada di Kartu Piutang seperti #434/#436/#449/#465 otomatis diabaikan)."
+  "updatedAt": "2027-01-02",
+  "changelog": "v3.3.425: PNG cek stok barang (Opsi A varian cocok) & stok keseluruhan (hijau >=5 ktn, kuning 1-4 ktn, merah 0 pcs), Guard #434-#465 di jalur bukti transfer matchBankSlipToReceivable, serta Remote Control Termux (Cek Update, Reboot Gateway, Sync Cache)."
 }
