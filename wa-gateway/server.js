@@ -33,7 +33,7 @@ console.error = function (...args) {
   _originalConsoleError.apply(console, args);
 };
 
-const GATEWAY_VERSION = '3.3.425'; // v3.3.425 - PNG Cek Stok (hijau/kuning/merah & Opsi A), Guard #434-#465 Bukti Transfer, & Remote Control Termux
+const GATEWAY_VERSION = '3.3.426'; // v3.3.426 - Deteksi kontekstual pelanggan singkatan 2 huruf (Piutang LG / LG FROZEN FOOD WONOSOBO) & memori follow-up pertanyaan 5 menit
 const express = require('express');
 const cors = require('cors');
 const qrcode = require('qrcode');
@@ -463,6 +463,60 @@ autoPoProcessor.setIsInteractiveChecker((phone, jid) => isInteractiveAllowed(pho
 autoPoProcessor.setRoleChecker((phone, jid) => getContactRole(phone, jid));
 const generalGreetingCooldown = new Map();
 
+// Memori follow-up klarifikasi interaktif (TTL 5 menit) jika bot baru bertanya nama toko/produk/faktur
+const pendingInteractivePromptMap = new Map();
+const INTERACTIVE_PROMPT_TTL_MS = 5 * 60 * 1000;
+
+function getPendingInteractiveKey(phone, jid) {
+  const cp = cleanPhone(phone);
+  if (cp && cp.length >= 7) return cp;
+  return String(jid || '').trim();
+}
+
+function recordPendingInteractivePromptIfNeeded(phone, jid, intent, replyText, originalText) {
+  const key = getPendingInteractiveKey(phone, jid);
+  if (!key || !replyText) return;
+  const needsFollowUp = /mohon sebutkan nama (?:toko|pelanggan|produk)|silakan sebutkan nomor faktur/i.test(String(replyText));
+  if (needsFollowUp) {
+    pendingInteractivePromptMap.set(key, {
+      intent,
+      originalText: String(originalText || '').trim(),
+      askedAt: Date.now(),
+    });
+  } else {
+    pendingInteractivePromptMap.delete(key);
+  }
+}
+
+function resolveFollowUpInteractivePrompt(phone, jid, rawText) {
+  const key = getPendingInteractiveKey(phone, jid);
+  if (!key) return null;
+  const pending = pendingInteractivePromptMap.get(key);
+  if (!pending) return null;
+  if (Date.now() - pending.askedAt > INTERACTIVE_PROMPT_TTL_MS) {
+    pendingInteractivePromptMap.delete(key);
+    return null;
+  }
+  const cleanFollowUp = String(rawText || '').trim();
+  if (!cleanFollowUp || cleanFollowUp.length > 120) return null;
+  pendingInteractivePromptMap.delete(key);
+
+  const prefixByIntent = {
+    QUERY_RECEIVABLES: 'piutang',
+    SEND_PDF_RECEIVABLES: 'pdf piutang',
+    QUERY_STOCK: 'stok',
+    QUERY_INVOICE: 'faktur',
+    SEND_PDF_INVOICE: 'pdf',
+    LIST_OPEN_POS: 'list po',
+  };
+  const prefix = prefixByIntent[pending.intent];
+  const mergedText = pending.intent === 'LIST_MONTHLY_INVOICES'
+    ? `${pending.originalText} ${cleanFollowUp}`.trim()
+    : `${prefix || pending.originalText} ${cleanFollowUp}`.trim();
+
+  return { intent: pending.intent, mergedText };
+}
+
 // Konteks chat keluar Admin terakhir per kontak (maks 12 jam) untuk membantu pencocokan bukti transfer polos
 const recentOutgoingContextMap = new Map();
 const OUTGOING_CTX_TTL_MS = 12 * 60 * 60 * 1000;
@@ -780,6 +834,7 @@ async function flushMessageBuffer(bufferKey) {
   const isOfficeAtFlush = (senderRoleAtFlush === 'OFFICE');
 
   let interactiveIntent = 'UNKNOWN';
+  let effectiveInteractiveText = combinedText;
   const hasPhotoInBuf = !!buf.hasImage;
   const interactiveQueryText = hasPhotoInBuf
     ? (buf.texts ? buf.texts.filter(t => !t.startsWith('[FOTO') && t.length < 180).join(' ') : '')
@@ -787,6 +842,23 @@ async function flushMessageBuffer(bufferKey) {
   if (isInteractive && !isTransfer && interactiveQueryText.trim().length > 0 && !_looksLikeScreenshot(interactiveQueryText.toLowerCase())) {
     const products = autoPoProcessor?.cachedProducts || [];
     interactiveIntent = wavisEngine.classifyIntent(interactiveQueryText, products);
+
+    // Jika pesan bukan order & barusan W.A.V.I.S meminta klarifikasi nama toko/produk/faktur (<= 5 menit),
+    // anggap balasan singkat ini sebagai jawaban lanjutan (misal: "LG FROZEN FOOD WONOSOBO" setelah "Piutang LG")
+    if (
+      interactiveIntent === 'UNKNOWN' &&
+      isOfficeAtFlush &&
+      !hasPhotoInBuf &&
+      !buf.isOrderDetected
+    ) {
+      const followUp = resolveFollowUpInteractivePrompt(buf.senderPhone, buf.senderJid, interactiveQueryText);
+      if (followUp) {
+        interactiveIntent = followUp.intent;
+        effectiveInteractiveText = followUp.mergedText;
+        console.log(`[L-W.A.V.I.S FOLLOW-UP] 🔗 Menggabungkan balasan "${interactiveQueryText}" ke intent ${interactiveIntent} → "${effectiveInteractiveText}"`);
+      }
+    }
+
     console.log(`[L-W.A.V.I.S CLASSIFY] 🧠 Intent dari ${buf.senderName}: ${interactiveIntent}`);
 
     if (interactiveIntent !== 'UNKNOWN') {
@@ -1007,8 +1079,9 @@ async function flushMessageBuffer(bufferKey) {
     if (interactiveIntent === 'QUERY_RECEIVABLES') {
       setTimeout(async () => {
         try {
-          const res = await wavisEngine.handleReceivablesQueryWithImage(combinedText, buf.senderName);
+          const res = await wavisEngine.handleReceivablesQueryWithImage(effectiveInteractiveText, buf.senderName);
           if (res && res.image && res.image.buffer) {
+            pendingInteractivePromptMap.delete(getPendingInteractiveKey(buf.senderPhone, buf.senderJid));
             const sentImg = await wavisEngine.sendImageReply(
               buf.senderJid,
               res.image,
@@ -1020,8 +1093,10 @@ async function flushMessageBuffer(bufferKey) {
               await wavisEngine.sendReply(buf.senderJid, res.reply, null, buf.senderPhone);
             }
           } else if (res && res.reply) {
+            recordPendingInteractivePromptIfNeeded(buf.senderPhone, buf.senderJid, interactiveIntent, res.reply, effectiveInteractiveText);
             await wavisEngine.sendReply(buf.senderJid, res.reply, null, buf.senderPhone);
           } else if (typeof res === 'string') {
+            recordPendingInteractivePromptIfNeeded(buf.senderPhone, buf.senderJid, interactiveIntent, res, effectiveInteractiveText);
             await wavisEngine.sendReply(buf.senderJid, res, null, buf.senderPhone);
           }
         } catch (err) {
@@ -1031,8 +1106,9 @@ async function flushMessageBuffer(bufferKey) {
     } else if (interactiveIntent === 'QUERY_STOCK') {
       setTimeout(async () => {
         try {
-          const res = await wavisEngine.handleStockQueryWithImage(combinedText, buf.senderName);
+          const res = await wavisEngine.handleStockQueryWithImage(effectiveInteractiveText, buf.senderName);
           if (res && res.image && res.image.buffer) {
+            pendingInteractivePromptMap.delete(getPendingInteractiveKey(buf.senderPhone, buf.senderJid));
             const sentImg = await wavisEngine.sendImageReply(
               buf.senderJid,
               res.image,
@@ -1044,8 +1120,10 @@ async function flushMessageBuffer(bufferKey) {
               await wavisEngine.sendReply(buf.senderJid, res.reply, null, buf.senderPhone);
             }
           } else if (res && res.reply) {
+            recordPendingInteractivePromptIfNeeded(buf.senderPhone, buf.senderJid, interactiveIntent, res.reply, effectiveInteractiveText);
             await wavisEngine.sendReply(buf.senderJid, res.reply, null, buf.senderPhone);
           } else if (typeof res === 'string') {
+            recordPendingInteractivePromptIfNeeded(buf.senderPhone, buf.senderJid, interactiveIntent, res, effectiveInteractiveText);
             await wavisEngine.sendReply(buf.senderJid, res, null, buf.senderPhone);
           }
         } catch (err) {
@@ -1055,7 +1133,8 @@ async function flushMessageBuffer(bufferKey) {
     } else if (interactiveIntent === 'QUERY_INVOICE') {
       setTimeout(async () => {
         try {
-          const res = await wavisEngine.handleInvoiceQuery(combinedText, buf.senderName);
+          const res = await wavisEngine.handleInvoiceQuery(effectiveInteractiveText, buf.senderName);
+          recordPendingInteractivePromptIfNeeded(buf.senderPhone, buf.senderJid, interactiveIntent, res, effectiveInteractiveText);
           await wavisEngine.sendReply(buf.senderJid, res, null, buf.senderPhone);
         } catch (err) {
           console.warn('[L-W.A.V.I.S INVOICE QUERY ERROR]', err.message);
@@ -1064,7 +1143,8 @@ async function flushMessageBuffer(bufferKey) {
     } else if (interactiveIntent === 'LIST_MONTHLY_INVOICES') {
       setTimeout(async () => {
         try {
-          const res = await wavisEngine.handleMonthlyInvoicesQuery(combinedText, buf.senderName);
+          const res = await wavisEngine.handleMonthlyInvoicesQuery(effectiveInteractiveText, buf.senderName);
+          recordPendingInteractivePromptIfNeeded(buf.senderPhone, buf.senderJid, interactiveIntent, res, effectiveInteractiveText);
           await wavisEngine.sendReply(buf.senderJid, res, null, buf.senderPhone);
         } catch (err) {
           console.warn('[L-W.A.V.I.S MONTHLY INVOICE ERROR]', err.message);
@@ -1073,7 +1153,8 @@ async function flushMessageBuffer(bufferKey) {
     } else if (interactiveIntent === 'LIST_OPEN_POS') {
       setTimeout(async () => {
         try {
-          const res = await wavisEngine.handleOpenPoListQuery(combinedText, buf.senderName);
+          const res = await wavisEngine.handleOpenPoListQuery(effectiveInteractiveText, buf.senderName);
+          recordPendingInteractivePromptIfNeeded(buf.senderPhone, buf.senderJid, interactiveIntent, res, effectiveInteractiveText);
           await wavisEngine.sendReply(buf.senderJid, res, null, buf.senderPhone);
         } catch (err) {
           console.warn('[L-W.A.V.I.S OPEN PO LIST ERROR]', err.message);
@@ -1082,10 +1163,12 @@ async function flushMessageBuffer(bufferKey) {
     } else if (interactiveIntent === 'SEND_PDF_INVOICE') {
       setTimeout(async () => {
         try {
-          const res = await wavisEngine.handleSendPdfInvoice(combinedText, buf.senderName, chatPayload);
+          const res = await wavisEngine.handleSendPdfInvoice(effectiveInteractiveText, buf.senderName, chatPayload);
           if (res && res.document) {
+            pendingInteractivePromptMap.delete(getPendingInteractiveKey(buf.senderPhone, buf.senderJid));
             await wavisEngine.sendDocumentReply(buf.senderJid, res.document, res.reply, null, buf.senderPhone);
           } else if (res && res.reply) {
+            recordPendingInteractivePromptIfNeeded(buf.senderPhone, buf.senderJid, interactiveIntent, res.reply, effectiveInteractiveText);
             await wavisEngine.sendReply(buf.senderJid, res.reply, null, buf.senderPhone);
           }
         } catch (err) {
@@ -1095,10 +1178,12 @@ async function flushMessageBuffer(bufferKey) {
     } else if (interactiveIntent === 'SEND_PDF_RECEIVABLES') {
       setTimeout(async () => {
         try {
-          const res = await wavisEngine.handleSendPdfReceivables(combinedText, buf.senderName);
+          const res = await wavisEngine.handleSendPdfReceivables(effectiveInteractiveText, buf.senderName);
           if (res && res.document) {
+            pendingInteractivePromptMap.delete(getPendingInteractiveKey(buf.senderPhone, buf.senderJid));
             await wavisEngine.sendDocumentReply(buf.senderJid, res.document, res.reply, null, buf.senderPhone);
           } else if (res && res.reply) {
+            recordPendingInteractivePromptIfNeeded(buf.senderPhone, buf.senderJid, interactiveIntent, res.reply, effectiveInteractiveText);
             await wavisEngine.sendReply(buf.senderJid, res.reply, null, buf.senderPhone);
           }
         } catch (err) {

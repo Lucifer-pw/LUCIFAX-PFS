@@ -2311,5 +2311,27 @@ Total 218.000+95.608 = 313.608`;
     console.log('✅ Test 37 PASSED: PNG Stok (Hijau/Kuning/Merah + Opsi A) & Guard #434-#465 Bukti Transfer terverifikasi 100%!');
   }
 
+  // 38. UJI PENCOCOKAN KONTEKSTUAL PELANGGAN SINGKATAN 2 HURUF ("Piutang LG" / "LG FROZEN FOOD WONOSOBO")
+  {
+    console.log('\n--- Test 38: Contextual Customer Match LG FF & Anti-Collision Slang "lg" ---');
+    const lgCustomers = [
+      { id: 'AA001', customerName: 'BAMBANG EKO RATIYATNO', aliasName: 'KK FF', city: 'WONOSOBO', odooNamePtSo: 'KK FROZEN (BAMBANG EKO RATIYATNO)' },
+      { id: 'AA002', customerName: 'WIMBO WIEK KUSTANTO', aliasName: 'LG FF', city: 'WONOSOBO', odooNamePtSo: 'LG FROZEN (WIMBO WIEK KUSTANTO)' }
+    ];
+
+    const mLgPiutang = engine.matchCustomerFromQuery('Piutang LG', lgCustomers);
+    assert(mLgPiutang && mLgPiutang.id === 'AA002', '"Piutang LG" harus cocok ke LG FF (AA002)!');
+
+    const mLgFrozen = engine.matchCustomerFromQuery('LG FROZEN FOOD WONOSOBO', lgCustomers);
+    assert(mLgFrozen && mLgFrozen.id === 'AA002', '"LG FROZEN FOOD WONOSOBO" harus cocok ke LG FF (AA002)!');
+
+    const mLgMulti = engine.matchCustomersFromQuery('Piutang LG', lgCustomers);
+    assert(mLgMulti.length === 1 && mLgMulti[0].customer.id === 'AA002', 'matchCustomersFromQuery "Piutang LG" harus mengembalikan LG FF (AA002)!');
+
+    assert.strictEqual(engine.matchCustomerFromQuery('lg otw kirim ke semarang', lgCustomers), null, 'Slang "lg otw" tidak boleh nyasar ke LG FF!');
+    assert.strictEqual(engine.matchCustomerFromQuery('stok lg kosong pak', lgCustomers), null, 'Slang "stok lg kosong" tidak boleh nyasar ke LG FF!');
+    console.log('✅ Test 38 PASSED: "Piutang LG" & "LG FROZEN FOOD WONOSOBO" cocok ke LG FF & slang "lg" tetap aman!');
+  }
+
   console.log('\n🎉 SEMUA PENGUJIAN UNIT WavisInteractiveEngine LULUS 100%! 🚀');
 })();

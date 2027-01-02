@@ -582,6 +582,39 @@ class WavisInteractiveEngine {
     return 'UNKNOWN';
   }
 
+  _matchesCustomerRootAlias(clean, rootAlias, customer) {
+    if (!clean || !rootAlias || rootAlias.length < 2) return null;
+    const esc = rootAlias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    const rootPattern = new RegExp('(^|\\s)(' + esc + ')(?=\\s|$)', 'i');
+    const m = clean.match(rootPattern);
+    if (!m) return null;
+
+    if (!isGenericCustomerToken(rootAlias)) {
+      return { token: m[2], pos: m.index };
+    }
+
+    // Jika rootAlias kebetulan bertabrakan dengan slang chat (misal "lg" dari "LG FF" vs slang "lagi"),
+    // wajib ada konteks pelanggan (FF/Frozen/Kota) ATAU kata perintah transaksi/piutang tanpa diikuti predikat slang.
+    const cityWords = normalizeText(customer?.city || '').split(/\s+/).filter(w => w.length >= 3);
+    const cityRegexPart = cityWords.length > 0 ? '|' + cityWords.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') : '';
+    const storeContextPat = new RegExp(`(?:^|\\s)(?:${esc})\\s+(?:ff|frozen|food|store|mart|market${cityRegexPart})(?=\\s|$)`, 'i');
+    if (storeContextPat.test(clean)) {
+      return { token: m[2], pos: m.index };
+    }
+
+    const afterPredicatePat = new RegExp(`(?:^|\\s)(?:${esc})\\s+(?:apa|di|ke|mau|otw|sibuk|kosong|habis|jalan|makan|tidur|kerja|rusak|error|proses|kirim|bongkar|event|ramai|sepi|tutup|buka|libur|masuk|keluar|cari|cek|bikin|buat|ada|ga|gak|nggak|ndak|ora|aja|saja|nih|dong|banget|bgt)\\b`, 'i');
+    if (afterPredicatePat.test(clean)) {
+      return null;
+    }
+
+    const queryContextPat = new RegExp(`\\b(?:piutang|utang|bon|tagihan|faktur|invoice|nota|po|order|pesanan|revisi|pdf|list|daftar|rekap|toko|customer|pelanggan|dari|untuk|kirim|kirimkan|cek|tampilkan|lihat)\\b[\\s\\S]*?(?:^|\\s)(?:${esc})(?=\\s|$)`, 'i');
+    if (queryContextPat.test(clean)) {
+      return { token: m[2], pos: m.index };
+    }
+
+    return null;
+  }
+
   /**
    * Cari SEMUA Pelanggan yang Cocok dari Teks Query beserta token yang cocok (urut kemunculan)
    */
@@ -673,11 +706,14 @@ class WavisInteractiveEngine {
         if (m) recordMatch(c, m[2], m.index);
 
         const rootAlias = alias.replace(/\b(ff|frozen|food)\b/g, '').trim();
-        if (!isGenericCustomerToken(rootAlias)) {
-          const rootPattern = new RegExp('(^|\\s)(' + rootAlias.replace(/\s+/g, '\\s+') + ')(?=\\s|$)', 'i');
-          const mr = clean.match(rootPattern);
-          if (mr) recordMatch(c, mr[2], mr.index);
-        }
+        const rootMatch = this._matchesCustomerRootAlias(clean, rootAlias, c);
+        if (rootMatch) recordMatch(c, rootMatch.token, rootMatch.pos);
+      }
+      const odooMain = normalizeText(c.odooNamePtSo || c.odooDeliveryAddressCvSo || '').split('(')[0].trim();
+      if (odooMain.includes(' ') && odooMain.length >= 5) {
+        const odooMainPat = new RegExp('(^|\\s)(' + odooMain.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+') + ')(?=\\s|$)', 'i');
+        const mo = clean.match(odooMainPat);
+        if (mo) recordMatch(c, mo[2], mo.index);
       }
     }
 
@@ -787,12 +823,14 @@ class WavisInteractiveEngine {
         const aliasPattern = new RegExp('(^|\\s)' + alias.replace(/\s+/g, '\\s+') + '(\\s|$)', 'i');
         if (aliasPattern.test(clean)) return c;
 
-        // Root alias tanpa 'ff' / 'frozen food'
+        // Root alias tanpa 'ff' / 'frozen food' (termasuk guard kontekstual untuk singkatan seperti "lg" -> "LG FF")
         const rootAlias = alias.replace(/\b(ff|frozen|food)\b/g, '').trim();
-        if (!isGenericCustomerToken(rootAlias)) {
-          const rootPattern = new RegExp('(^|\\s)' + rootAlias + '(\\s|$)', 'i');
-          if (rootPattern.test(clean)) return c;
-        }
+        if (this._matchesCustomerRootAlias(clean, rootAlias, c)) return c;
+      }
+      const odooMain = normalizeText(c.odooNamePtSo || c.odooDeliveryAddressCvSo || '').split('(')[0].trim();
+      if (odooMain.includes(' ') && odooMain.length >= 5) {
+        const odooMainPat = new RegExp('(^|\\s)' + odooMain.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+') + '(\\s|$)', 'i');
+        if (odooMainPat.test(clean)) return c;
       }
     }
 
